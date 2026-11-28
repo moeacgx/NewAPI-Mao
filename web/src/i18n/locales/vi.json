@@ -7826,6 +7826,7 @@
     "Could not submit the application.": "Không thể gửi đơn đăng ký.",
     "Could not update the application.": "Không thể cập nhật đơn đăng ký.",
     "Do not enter API keys here": "Không nhập khóa API tại đây",
+    "Supplier applications do not require API keys, passwords, or access credentials.": "??n ??ng k? nh? cung c?p kh?ng c?n kh?a API, m?t kh?u ho?c th?ng tin x?c th?c truy c?p.",
     "Enter a group name.": "Hãy nhập tên nhóm.",
     "Enter a ratio.": "Hãy nhập tỷ lệ.",
     "Enter a site name.": "Hãy nhập tên trang.",

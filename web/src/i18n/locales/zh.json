@@ -7826,6 +7826,7 @@
     "Could not submit the application.": "无法提交申请。",
     "Could not update the application.": "无法更新申请。",
     "Do not enter API keys here": "请勿在此填写 API 密钥",
+    "Supplier applications do not require API keys, passwords, or access credentials.": "??????? API ?????????????",
     "Enter a group name.": "请输入分组名称。",
     "Enter a ratio.": "请输入倍率。",
     "Enter a site name.": "请输入站点名称。",

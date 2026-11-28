@@ -7826,6 +7826,7 @@
     "Could not submit the application.": "Could not submit the application.",
     "Could not update the application.": "Could not update the application.",
     "Do not enter API keys here": "Do not enter API keys here",
+    "Supplier applications do not require API keys, passwords, or access credentials.": "Supplier applications do not require API keys, passwords, or access credentials.",
     "Enter a group name.": "Enter a group name.",
     "Enter a ratio.": "Enter a ratio.",
     "Enter a site name.": "Enter a site name.",

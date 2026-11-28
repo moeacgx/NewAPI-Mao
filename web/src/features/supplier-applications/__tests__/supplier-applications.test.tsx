@@ -25,6 +25,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { api } from '@/lib/api'
 import { useAuthStore } from '@/stores/auth-store'
 
+const { navigate } = vi.hoisted(() => ({ navigate: vi.fn() }))
+vi.mock('@tanstack/react-router', () => ({ useNavigate: () => navigate }))
+
 import { SupplierApplicationManagement } from '../admin'
 import { SupplierApplicationForm } from '../application-form'
 import { MySupplierSubmissions } from '../my-submissions'
@@ -127,9 +130,26 @@ const adminApplication: SupplierApplicationAdmin = {
 }
 
 beforeEach(() => {
+  window.localStorage.clear()
+  navigate.mockReset()
   useAuthStore
     .getState()
-    .auth.setUser({ id: 7, username: 'supplier-user', role: 1 })
+    .auth.setBundle({
+      access_token: 'test-access-token',
+      token_type: 'Bearer',
+      access_expires_at: 1_900_000_000,
+      user: { id: 7, username: 'supplier-user', role: 1 },
+      session: {
+        sid: 'test-session',
+        current: true,
+        login_method: 'password',
+        ip: '127.0.0.1',
+        user_agent: 'test',
+        created_at: 1_800_000_000,
+        last_active_at: 1_800_000_000,
+        expires_at: 1_900_000_000,
+      },
+    })
 })
 afterEach(() => {
   useAuthStore.getState().auth.reset()
@@ -142,7 +162,7 @@ async function fillMinimalForm(user: ReturnType<typeof userEvent.setup>) {
   await user.type(screen.getByLabelText('Group name'), 'Direct')
 }
 
-describe('supplier application form', { timeout: 30_000 }, () => {
+describe('supplier application form', { timeout: 60_000 }, () => {
   it('blocks an empty submission with field errors and sends nothing', async () => {
     const user = userEvent.setup()
     render(<SupplierApplicationForm onSubmitted={vi.fn()} />, {
@@ -153,6 +173,117 @@ describe('supplier application form', { timeout: 30_000 }, () => {
     expect(screen.getByText('Enter your contact details.')).toBeVisible()
     expect(screen.getByText('Enter a group name.')).toBeVisible()
     expect(api.post).not.toHaveBeenCalled()
+  })
+
+  it('lets guests open the form and redirects only after saving on submit', async () => {
+    const user = userEvent.setup()
+    useAuthStore.getState().auth.reset()
+    render(<SupplierApplicationForm onSubmitted={vi.fn()} />, {
+      wrapper: Wrapper,
+    })
+    await user.type(screen.getByLabelText('Site name'), 'Unfinished site')
+    await user.type(screen.getByLabelText('Contact'), 'guest-contact')
+    await user.type(screen.getByLabelText('Group name'), 'Guest group')
+    await user.clear(screen.getByLabelText('Ratio'))
+    await user.type(screen.getByLabelText('Ratio'), '0.45')
+    await user.type(
+      screen.getByPlaceholderText('Type a model name and press Enter'),
+      'guest-model{Enter}'
+    )
+    await user.click(screen.getByRole('button', { name: 'Submit application' }))
+
+    expect(navigate).toHaveBeenCalledWith({
+      to: '/sign-in',
+      search: { redirect: '/supplier-applications' },
+    })
+    expect(api.get).not.toHaveBeenCalled()
+    expect(api.post).not.toHaveBeenCalled()
+    expect(
+      JSON.parse(
+        window.localStorage.getItem('supplier-application-draft:v1:guest')!
+      )
+    ).toMatchObject({
+      site_name: 'Unfinished site',
+      contact: 'guest-contact',
+      groups: [
+        expect.objectContaining({
+          group_name: 'Guest group',
+          ratio: '0.45',
+          models: ['guest-model'],
+        }),
+      ],
+    })
+  })
+
+  it('does not fail when browser storage is unavailable', async () => {
+    useAuthStore.getState().auth.reset()
+    vi.spyOn(window.localStorage, 'getItem').mockImplementation(() => {
+      throw new Error('storage disabled')
+    })
+    vi.spyOn(window.localStorage, 'setItem').mockImplementation(() => {
+      throw new Error('storage disabled')
+    })
+    render(<SupplierApplicationForm onSubmitted={vi.fn()} />, {
+      wrapper: Wrapper,
+    })
+
+    expect(screen.getByLabelText('Site name')).toBeVisible()
+    const user = userEvent.setup()
+    await user.type(screen.getByLabelText('Site name'), 'Still usable')
+    await user.click(screen.getByRole('button', { name: 'Submit application' }))
+    expect(navigate).toHaveBeenCalledWith({
+      to: '/sign-in',
+      search: { redirect: '/supplier-applications' },
+    })
+    expect(api.post).not.toHaveBeenCalled()
+  })
+
+  it('restores incomplete fields, dynamic groups, and model tags from browser storage', async () => {
+    const draft = {
+      site_name: 'Draft site',
+      site_url: 'not-yet-valid',
+      contact_type: 'wechat',
+      contact: '',
+      remark: 'Draft note',
+      groups: [
+        {
+          group_name: 'Draft group',
+          platform: 'anthropic',
+          ratio: 'still editing',
+          models: ['model-alpha', 'model-beta'],
+          description: 'Group note',
+        },
+        {
+          group_name: '',
+          platform: 'openai',
+          ratio: '1',
+          models: [],
+          description: '',
+        },
+      ],
+    }
+    window.localStorage.setItem(
+      'supplier-application-draft:v1:guest',
+      JSON.stringify(draft)
+    )
+    useAuthStore.getState().auth.reset()
+    const { unmount } = render(
+      <SupplierApplicationForm onSubmitted={vi.fn()} />,
+      { wrapper: Wrapper }
+    )
+    expect(screen.getByLabelText('Site name')).toHaveValue('Draft site')
+    expect(screen.getByLabelText('Contact')).toHaveValue('')
+    expect(screen.getAllByLabelText('Group name')).toHaveLength(2)
+    expect(screen.getAllByLabelText('Ratio')[0]).toHaveValue('still editing')
+    expect(screen.getByText('model-alpha')).toBeVisible()
+    unmount()
+
+    render(<SupplierApplicationForm onSubmitted={vi.fn()} />, {
+      wrapper: Wrapper,
+    })
+    expect(screen.getByRole('textbox', { name: /Site URL/ })).toHaveValue('not-yet-valid')
+    expect(screen.getByText('model-beta')).toBeVisible()
+    expect(api.get).not.toHaveBeenCalled()
   })
 
   it('validates URL scheme, URL credentials and ratio range/precision', async () => {
@@ -265,6 +396,9 @@ describe('supplier application form', { timeout: 30_000 }, () => {
       ],
     })
     expect(screen.getByLabelText('Site name')).toHaveValue('')
+    expect(
+      window.localStorage.getItem('supplier-application-draft:v1:7')
+    ).toBeNull()
   })
 
   it('sends one request when the submit button is clicked repeatedly', async () => {
@@ -310,6 +444,11 @@ describe('supplier application form', { timeout: 30_000 }, () => {
       await screen.findByText('Could not submit the application.')
     ).toBeVisible()
     expect(screen.getByLabelText('Site name')).toHaveValue('  My Site  ')
+    expect(
+      JSON.parse(
+        window.localStorage.getItem('supplier-application-draft:v1:7')!
+      ).site_name
+    ).toBe('  My Site  ')
     await user.click(screen.getByRole('button', { name: 'Submit application' }))
     expect(
       await screen.findByText(

@@ -22,6 +22,18 @@ import i18next from 'i18next'
 import { initReactI18next } from 'react-i18next'
 import { afterEach, beforeAll } from 'vitest'
 
+const storageValues = new Map<string, string>()
+const memoryStorage: Storage = {
+  get length() { return storageValues.size },
+  clear: () => storageValues.clear(),
+  getItem: (key) => storageValues.get(String(key)) ?? null,
+  key: (index) => Array.from(storageValues.keys())[index] ?? null,
+  removeItem: (key) => { storageValues.delete(String(key)) },
+  setItem: (key, value) => { storageValues.set(String(key), String(value)) },
+}
+Object.defineProperty(window, 'localStorage', { configurable: true, value: memoryStorage })
+Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: memoryStorage })
+
 beforeAll(async () => {
   await i18next.use(initReactI18next).init({
     lng: 'en',
@@ -36,6 +48,7 @@ beforeAll(async () => {
 
 afterEach(() => {
   cleanup()
+  window.localStorage.clear()
 })
 
 Object.defineProperty(window, 'matchMedia', {

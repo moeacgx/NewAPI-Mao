@@ -2,10 +2,11 @@
 
 ## 目标与范围
 
-让有上游资源的登录用户提交站点资料和 1–20 个分组报价，平台统一比价后联系合作；申请人和有写权限的管理员可以在该申请下追加对话，记录议价、优惠和测试额度。流程：**提交报价 → 平台比价 → 对话协商 → 联系合作**。收集阶段不要求、也不接受 API 密钥。
+让访客或登录用户填写站点资料和 1–20 个分组报价，平台统一比价后联系合作；申请人和有写权限的管理员可以在该申请下追加对话，记录议价、优惠和测试额度。访客可以浏览并填写公开表单，只有提交时才要求登录；登录后返回表单并由用户再次确认提交。收集阶段不要求、也不接受 API 密钥。
 
 - 本期覆盖申请、报价展示、管理员处理，以及申请下的追加对话。处理状态和对话记录**不会**创建渠道、启用资源、增加余额、生成兑换码，或修改渠道、分组、计费配置；正式接入仍走渠道管理流程。
 - 站点地址仅作为资料保存，服务端和前端都不会请求该地址。
+- 两套模板都在浏览器本地保存申请草稿，包含站点资料、联系方式、备注、全部分组报价和模型标签；访客草稿与按用户 ID 隔离的登录草稿分开。无效旧草稿会忽略并尝试清除，浏览器存储不可用时表单仍可使用。成功提交后清除当前草稿，提交失败时保留。
 - Default（`web/src`）和 Classic（`web/classic`）都提供个人提交与管理入口。见[模板范围](#模板范围)。
 
 ## 数据与权限
@@ -22,7 +23,7 @@
 
 统一返回 `{success, message, data}`。所有接口 `Cache-Control: no-store`。
 
-个人接口（UserAuth）：
+个人接口（全部要求 UserAuth；公开申请页不开放这些 API）：
 
 - `GET /api/supplier-applications`：本人列表。`p`、`page_size`（默认 20，最大 100）、`status`。搜索词和 `user_id` 被忽略。data 为 `{page,page_size,total,items}`。
 - `POST /api/supplier-applications`：提交申请，写入按用户限流（`UserCriticalRateLimit("supplier-application-write")`）。请求体限 64 KiB，尾随第二段 JSON 返回 400，超限 413。
@@ -119,5 +120,6 @@
 - 对话（`router/supplier_application_message_test.go`）：申请人只能写自己的申请；管理员写权限才能走管理接口；四类消息保存后按时间回读；明显凭据 400；内部备注不出现在对话；优惠和测试额度不改变用户 `quota`、`used_quota`、`aff_quota`，也不改分组。`TestSupplierApplicationListMessageCountIgnoresInternalNotes` 覆盖列表 `message_count`：只有内部备注时为 0，两条对话时为 2，个人列表和详情不含 `admin_note` 等管理字段。`TestSupplierApplicationUnreadFollowsReadCursor` 覆盖未读：自己的消息不计、对方的消息计、内部备注不计、只打开详情不改变未读、打开对话的已读接口把当前用户未读清零且不影响对方、之后对方新消息重新计入、他人申请标记已读返回 404、只读管理员可以标记已读但不能发消息，余额不变。
 - 权限目录：`service/authz/authz_test.go` 的期望含新资源。
 - 前端（`web/src/features/supplier-applications/__tests__`）：原有表单、权限和只读覆盖之外，增加议价发送载荷，以及无写权限时不出现发送按钮。未读标记测试确认列表和详情标题都有带图标的对话按钮；只在 `unread_count > 0` 时按钮上显示数字，消息总数即使更大也不显示，数量为 0 时按钮仍在且没有数字。点击列表按钮直接打开弹窗，不展开详情、也不额外请求详情。详情默认没有对话记录和发送区；打开「对话」后才能看到记录并发送。打开详情不调用已读接口，打开弹窗才调用，成功后数字消失。自己发出的消息不会变成新的未读。管理详情的对话按钮在标题旁、处理块之前，不在资料滚动区里，处理状态初始折叠。弹窗内发送区在滚动对话之外，对话槽 `minHeight` 为 0 且 `overflow` 为 `hidden`。Classic 对应覆盖在 `web/classic/src/components/supplier/__tests__/message-count.compat.test.jsx`。
+- 公开表单与浏览器草稿（2026-11）：Default `/supplier-applications` 与 Classic `/console/supplier-applications` 均可匿名访问；顶栏导航不再将入口标记为需登录。访客提交时先保存草稿，再通过既有登录页及站内返回地址回到申请页，恢复后必须再次手动提交。草稿只保存在浏览器，不包含认证会话；接口个人查询与写入仍强制鉴权。默认与 Classic 的导航和表单验证记录见[公开申请表单与浏览器草稿](../workflows/2026-11/29_supplier_application_public_draft.md)。
 - 本次调整的问题、范围和未覆盖项见[消息数量与处理块位置](../workflows/2026-11/28_supplier_application_message_count.md)、[发送区固定与处理状态折叠](../workflows/2026-11/28_supplier_application_composer_dock.md)、[对话弹窗与未读数](../workflows/2026-11/28_supplier_application_conversation_dialog.md)和[列表上的对话按钮](../workflows/2026-11/28_supplier_application_list_conversation.md)。
 - 浏览器：隔离 SQLite 的真实服务加 Chromium，桌面 1280px 与手机 390px 走完 33 项真实路径检查，见[工作记录](../workflows/2026-11/26_supplier_applications.md)。

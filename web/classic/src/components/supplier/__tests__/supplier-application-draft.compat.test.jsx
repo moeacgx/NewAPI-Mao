@@ -1,0 +1,159 @@
+import React from 'react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+
+const { api, readUser, showError, showSuccess } = vi.hoisted(() => ({
+  api: { post: vi.fn(), get: vi.fn() },
+  readUser: vi.fn(),
+  showError: vi.fn(),
+  showSuccess: vi.fn(),
+}));
+
+vi.mock('../../../helpers', async (importOriginal) => ({
+  ...(await importOriginal()),
+  API: api,
+  readStoredUser: readUser,
+  showError,
+  showSuccess,
+}));
+
+import SupplierApplicationForm from '../SupplierApplicationForm';
+
+const draftKey = 'supplier-application-draft:v1:guest';
+
+beforeEach(() => {
+  localStorage.clear();
+  api.post.mockReset();
+  api.get.mockReset();
+  readUser.mockReset();
+  showError.mockReset();
+  showSuccess.mockReset();
+  readUser.mockReturnValue(null);
+});
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+test('guest submit saves all fields and group quotes before opening login', async () => {
+  const user = userEvent.setup();
+  render(<SupplierApplicationForm />);
+  await user.type(screen.getByLabelText('Site name'), 'Guest site');
+  await user.type(screen.getByLabelText('Site URL'), 'https://guest.example');
+  await user.type(screen.getByLabelText('Contact'), 'guest-contact');
+  await user.type(screen.getByLabelText('Remarks'), 'settlement terms');
+  await user.type(screen.getByPlaceholderText('Enter a group name.'), 'Guest group');
+  await user.clear(screen.getByPlaceholderText('1.0'));
+  await user.type(screen.getByPlaceholderText('1.0'), '0.45');
+  const modelInput = screen.getByPlaceholderText('Type a model name and press Enter');
+  fireEvent.change(modelInput, { target: { value: 'guest-model' } });
+  fireEvent.keyDown(modelInput, { key: 'Enter', code: 'Enter', keyCode: 13, which: 13 });
+  await user.click(screen.getByRole('button', { name: 'Submit application' }));
+
+  expect(api.post).not.toHaveBeenCalled();
+  expect(api.get).not.toHaveBeenCalled();
+  expect(JSON.parse(localStorage.getItem(draftKey))).toMatchObject({
+    values: {
+      site_name: 'Guest site',
+      site_url: 'https://guest.example',
+      contact: 'guest-contact',
+      remark: 'settlement terms',
+    },
+    groups: [expect.objectContaining({
+      group_name: 'Guest group',
+      ratio: '0.45',
+      models: ['guest-model'],
+    })],
+  });
+});
+
+test('authenticated submission restores drafts and clears only after success', async () => {
+  localStorage.setItem(draftKey, JSON.stringify({
+    values: {
+      site_name: 'Draft site',
+      site_url: '',
+      contact_type: 'wechat',
+      contact: 'draft-contact',
+      remark: 'draft remark',
+    },
+    groups: [{
+      group_name: 'Draft group',
+      platform: 'openai',
+      ratio: '0.5',
+      models: ['draft-model'],
+      description: 'draft group note',
+    }],
+  }));
+  readUser.mockReturnValue({ id: 17, token: 'session-token' });
+  api.post.mockResolvedValue({ data: { success: true } });
+  const user = userEvent.setup();
+  render(<SupplierApplicationForm />);
+
+  expect(screen.getByLabelText('Site name').value).toBe('Draft site');
+  expect(screen.getByLabelText('Contact').value).toBe('draft-contact');
+  expect(screen.getByText('draft-model').isConnected).toBe(true);
+  await user.click(screen.getByRole('button', { name: 'Submit application' }));
+
+  await waitFor(() => expect(api.post).toHaveBeenCalledWith(
+    '/api/supplier-applications',
+    expect.objectContaining({ site_name: 'Draft site' }),
+  ));
+  expect(localStorage.getItem(draftKey)).toBeNull();
+});
+
+test('failed authenticated submission retains its browser draft', async () => {
+  readUser.mockReturnValue({ id: 17, token: 'session-token' });
+  api.post.mockRejectedValue(new Error('offline'));
+  const user = userEvent.setup();
+  render(<SupplierApplicationForm />);
+  await user.type(screen.getByLabelText('Site name'), 'Retry later');
+  await user.type(screen.getByLabelText('Contact'), 'contact');
+  await user.type(screen.getByPlaceholderText('Enter a group name.'), 'Group');
+  await user.click(screen.getByRole('button', { name: 'Submit application' }));
+
+  await waitFor(() => expect(showError).toHaveBeenCalled());
+  expect(JSON.parse(localStorage.getItem('supplier-application-draft:v1:17')).values.site_name).toBe('Retry later');
+});
+
+test('malformed drafts are discarded without blocking the public form', () => {
+  localStorage.setItem(draftKey, '{broken json');
+  render(<SupplierApplicationForm />);
+  expect(screen.getByLabelText('Site name').isConnected).toBe(true);
+  expect(localStorage.getItem(draftKey)).toBeNull();
+});
+
+
+test('drafts stay scoped to the active account', () => {
+  localStorage.setItem('supplier-application-draft:v1:17', JSON.stringify({
+    values: { site_name: 'Account 17' },
+    groups: [{ group_name: 'Group 17', platform: 'openai', ratio: '1', models: [], description: '' }],
+  }));
+  localStorage.setItem('supplier-application-draft:v1:18', JSON.stringify({
+    values: { site_name: 'Account 18' },
+    groups: [{ group_name: 'Group 18', platform: 'openai', ratio: '1', models: [], description: '' }],
+  }));
+  localStorage.setItem(draftKey, JSON.stringify({
+    values: { site_name: 'Guest draft' },
+    groups: [{ group_name: 'Guest group', platform: 'openai', ratio: '1', models: [], description: '' }],
+  }));
+  readUser.mockReturnValue({ id: 18, token: 'session-token' });
+
+  render(<SupplierApplicationForm />);
+
+  expect(screen.getByLabelText('Site name').value).toBe('Account 18');
+  expect(localStorage.getItem('supplier-application-draft:v1:17')).not.toBeNull();
+  expect(localStorage.getItem(draftKey)).not.toBeNull();
+  expect(api.get).not.toHaveBeenCalled();
+});
+
+test('browser storage failures do not block editing the public form', async () => {
+  vi.spyOn(localStorage, 'setItem').mockImplementation(() => { throw new Error('storage disabled'); });
+  const user = userEvent.setup();
+  render(<SupplierApplicationForm />);
+
+  await user.type(screen.getByLabelText('Site name'), 'Still editable');
+
+  expect(screen.getByLabelText('Site name').value).toBe('Still editable');
+});

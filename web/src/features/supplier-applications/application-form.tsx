@@ -19,9 +19,10 @@ For commercial licensing, please contact support@quantumnous.com
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Plus, Trash2 } from 'lucide-react'
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useFieldArray, useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
+import { useNavigate } from '@tanstack/react-router'
 import { toast } from 'sonner'
 
 import { Alert, AlertDescription } from '@/components/ui/alert'
@@ -38,7 +39,9 @@ import {
 import { Input } from '@/components/ui/input'
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
 import { Textarea } from '@/components/ui/textarea'
+import { sanitizeAuthRedirect } from '@/features/auth/lib/auth-redirect'
 import { useAuthStore } from '@/stores/auth-store'
+import { z } from 'zod'
 
 import { createSupplierApplication } from './api'
 import { getSupplierErrorKey, isSupplierDuplicateError } from './errors'
@@ -69,17 +72,94 @@ const defaultValues: SupplierApplicationFormValues = {
   groups: [emptyGroup],
 }
 
+const DRAFT_PREFIX = 'supplier-application-draft:v1:'
+const SUPPLIER_APPLICATION_PATH = '/supplier-applications'
+const supplierApplicationDraftSchema = z.object({
+  site_name: z.string(),
+  site_url: z.string(),
+  contact_type: z.enum(supplierContactTypes),
+  contact: z.string(),
+  remark: z.string(),
+  groups: z.array(z.object({
+    group_name: z.string(),
+    platform: z.enum(supplierPlatforms),
+    ratio: z.string(),
+    models: z.array(z.string()),
+    description: z.string(),
+  })).min(1).max(SUPPLIER_MAX_GROUPS),
+})
+
+function readDraft(key: string): SupplierApplicationFormValues | undefined {
+  let raw: string | null
+  try {
+    raw = window.localStorage.getItem(key)
+  } catch {
+    return
+  }
+  if (!raw) return
+
+  try {
+    if (raw.length <= 256_000) {
+      const parsed = supplierApplicationDraftSchema.safeParse(JSON.parse(raw))
+      if (parsed.success) return parsed.data
+    }
+  } catch {
+    // A corrupt draft should not prevent the public form from loading.
+  }
+
+  try { window.localStorage.removeItem(key) } catch { /* storage unavailable */ }
+  return
+}
+
+function getInitialDraft(userId?: string | number) {
+  const normalizedUserId = userId === undefined ? undefined : String(userId)
+  const userKey = `${DRAFT_PREFIX}${normalizedUserId ?? 'guest'}`
+  const userDraft = readDraft(userKey)
+  if (userDraft || !normalizedUserId) return { key: userKey, values: userDraft }
+
+  const guestKey = `${DRAFT_PREFIX}guest`
+  const guestDraft = readDraft(guestKey)
+  if (!guestDraft) return { key: userKey, values: undefined }
+  try {
+    window.localStorage.setItem(userKey, JSON.stringify(guestDraft))
+    window.localStorage.removeItem(guestKey)
+    return { key: userKey, values: guestDraft }
+  } catch {
+    return { key: guestKey, values: guestDraft }
+  }
+}
+
 export function SupplierApplicationForm(props: { onSubmitted: () => void }) {
   const { t } = useTranslation()
+  const navigate = useNavigate()
+  const auth = useAuthStore((state) => state.auth)
   const queryClient = useQueryClient()
   const labels = getSupplierLabels(t)
   const [serverError, setServerError] = useState('')
   // A ref closes the gap between a second click and the pending re-render.
   const submitting = useRef(false)
+  const draftKey = `${DRAFT_PREFIX}${auth.user?.id ?? 'guest'}`
+  const [initialDraft] = useState(() => getInitialDraft(auth.user?.id))
   const form = useForm<SupplierApplicationFormValues>({
     resolver: zodResolver(supplierApplicationSchema),
-    defaultValues,
+    defaultValues: initialDraft.values ?? defaultValues,
   })
+  const draftSourceKey = useRef(initialDraft.key)
+  const activeDraftKey = useRef(draftKey)
+  useEffect(() => {
+    const subscription = form.watch((values) => {
+      if (activeDraftKey.current !== draftKey) return
+      try { window.localStorage.setItem(draftKey, JSON.stringify(values)) } catch { /* storage unavailable */ }
+    })
+    return () => subscription.unsubscribe()
+  }, [draftKey, form])
+  useEffect(() => {
+    if (activeDraftKey.current === draftKey) return
+    activeDraftKey.current = draftKey
+    const nextDraft = getInitialDraft(auth.user?.id)
+    draftSourceKey.current = nextDraft.key
+    form.reset(nextDraft.values ?? defaultValues)
+  }, [auth.user?.id, draftKey, form])
   const groups = useFieldArray({ control: form.control, name: 'groups' })
   const mutation = useMutation({
     mutationFn: createSupplierApplication,
@@ -96,6 +176,14 @@ export function SupplierApplicationForm(props: { onSubmitted: () => void }) {
         queryKey: ['supplier-applications', submittedUserId],
       })
       form.reset(defaultValues)
+      try {
+        window.localStorage.removeItem(draftKey)
+        if (draftSourceKey.current !== draftKey) {
+          window.localStorage.removeItem(draftSourceKey.current)
+        }
+      } catch {
+        // Storage may be disabled by the browser.
+      }
       setServerError('')
       toast.success(t('Application submitted.'))
       props.onSubmitted()
@@ -128,12 +216,32 @@ export function SupplierApplicationForm(props: { onSubmitted: () => void }) {
       <form
         className='space-y-6'
         noValidate
-        onSubmit={form.handleSubmit((values) => {
+        onSubmit={(event) => {
+          event.preventDefault()
           if (submitting.current) return
-          submitting.current = true
-          setServerError('')
-          mutation.mutate(values)
-        })}
+          if (!auth.user || !auth.accessToken) {
+            try {
+              window.localStorage.setItem(
+                `${DRAFT_PREFIX}guest`,
+                JSON.stringify(form.getValues())
+              )
+            } catch {
+              // Storage may be disabled by the browser.
+            }
+            const redirect =
+              sanitizeAuthRedirect(
+                SUPPLIER_APPLICATION_PATH,
+                window.location.origin
+              ) ?? SUPPLIER_APPLICATION_PATH
+            void navigate({ to: '/sign-in', search: { redirect } })
+            return
+          }
+          void form.handleSubmit((values) => {
+            submitting.current = true
+            setServerError('')
+            mutation.mutate(values)
+          })(event)
+        }}
       >
         <fieldset disabled={pending} className='min-w-0 space-y-4'>
           <legend className='text-base font-semibold'>
@@ -403,11 +511,6 @@ export function SupplierApplicationForm(props: { onSubmitted: () => void }) {
           <Button type='submit' disabled={pending}>
             {pending ? t('Submitting...') : t('Submit application')}
           </Button>
-          <p className='text-muted-foreground text-sm'>
-            {t(
-              'Submissions cannot be edited. Review everything before sending.'
-            )}
-          </p>
         </div>
       </form>
     </Form>

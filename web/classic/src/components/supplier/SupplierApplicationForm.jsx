@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Form,
   Input,
@@ -33,7 +33,7 @@ import {
 } from '@douyinfe/semi-ui';
 import { IconPlus, IconDeleteStroked, IconAlertCircle } from '@douyinfe/semi-icons';
 import { useTranslation } from 'react-i18next';
-import { API, showError, showSuccess } from '../../helpers';
+import { API, showError, showSuccess, readStoredUser } from '../../helpers';
 
 const { Text } = Typography;
 
@@ -41,6 +41,70 @@ const SUPPLIER_MAX_GROUPS = 20;
 const SUPPLIER_MAX_MODELS = 20;
 const SUPPLIER_RATIO_MIN = 0.0001;
 const SUPPLIER_RATIO_MAX = 1000;
+const DRAFT_PREFIX = 'supplier-application-draft:v1:';
+const EMPTY_GROUP = {
+  group_name: '',
+  platform: 'openai',
+  ratio: '1',
+  models: [],
+  description: '',
+};
+const EMPTY_VALUES = {
+  site_name: '',
+  site_url: '',
+  contact_type: 'wechat',
+  contact: '',
+  remark: '',
+};
+
+function readDraft(key) {
+  let raw;
+  try {
+    raw = globalThis.localStorage.getItem(key);
+  } catch (_) {
+    return null;
+  }
+  if (!raw) return null;
+
+  try {
+    if (raw.length <= 256_000) {
+      const draft = JSON.parse(raw);
+      if (
+        draft && typeof draft === 'object' && !Array.isArray(draft) &&
+        draft.values && typeof draft.values === 'object' && !Array.isArray(draft.values) &&
+        Array.isArray(draft.groups) && draft.groups.length >= 1 &&
+        draft.groups.length <= SUPPLIER_MAX_GROUPS
+      ) {
+        const groupsValid = draft.groups.every((group) =>
+          group && typeof group === 'object' && !Array.isArray(group) &&
+          typeof group.group_name === 'string' && group.group_name.length <= 64 &&
+          platforms.some((platform) => platform.value === group.platform) &&
+          typeof group.ratio === 'string' && group.ratio.length <= 32 &&
+          Array.isArray(group.models) && group.models.length <= SUPPLIER_MAX_MODELS &&
+          group.models.every((model) => typeof model === 'string' && model.length <= 100) &&
+          typeof group.description === 'string' && group.description.length <= 500
+        );
+        const values = Object.fromEntries(Object.keys(EMPTY_VALUES).map((field) => [
+          field, draft.values[field] ?? EMPTY_VALUES[field],
+        ]));
+        if (
+          groupsValid &&
+          contactTypes.some((contactType) => contactType.value === values.contact_type) &&
+          Object.keys(EMPTY_VALUES).every((field) => typeof values[field] === 'string') &&
+          values.site_name.length <= 100 && values.site_url.length <= 500 &&
+          values.contact.length <= 200 && values.remark.length <= 2000
+        ) {
+          return { values, groups: draft.groups.map((group) => ({ ...EMPTY_GROUP, ...group })) };
+        }
+      }
+    }
+  } catch (_) {
+    // Corrupt drafts must not prevent the public form from loading.
+  }
+
+  try { globalThis.localStorage.removeItem(key); } catch (_) { /* Browser storage is optional. */ }
+  return null;
+}
 
 const contactTypes = [
   { value: 'wechat', label: 'WeChat' },
@@ -86,24 +150,61 @@ function parseRatio(value) {
 
 const SupplierApplicationForm = () => {
   const { t } = useTranslation();
+  const user = readStoredUser();
+  const draftKey = `${DRAFT_PREFIX}${user?.id ?? 'guest'}`;
+  const guestDraftKey = `${DRAFT_PREFIX}guest`;
+  const userDraft = user ? readDraft(draftKey) : null;
+  const guestDraft = !userDraft ? readDraft(guestDraftKey) : null;
+  const draft = userDraft || guestDraft;
+  let draftSourceKey = guestDraft ? guestDraftKey : draftKey;
+  if (guestDraft && user) {
+    try {
+      globalThis.localStorage.setItem(draftKey, JSON.stringify(guestDraft));
+      globalThis.localStorage.removeItem(guestDraftKey);
+      draftSourceKey = draftKey;
+    } catch (_) { /* Keep the guest draft if migration is unavailable. */ }
+  }
   const [loading, setLoading] = useState(false);
   const [formApi, setFormApi] = useState(null);
-  const [groups, setGroups] = useState([
-    { group_name: '', platform: 'openai', ratio: '1', models: [], description: '' },
-  ]);
+  const [groups, setGroups] = useState(draft?.groups || [{ ...EMPTY_GROUP }]);
+  const activeDraftKey = useRef(draftKey);
+
+  useEffect(() => {
+    if (draft && formApi) formApi.setValues(draft.values);
+  }, [formApi]);
+
+  useEffect(() => {
+    if (activeDraftKey.current === draftKey) return;
+    activeDraftKey.current = draftKey;
+    const nextDraft = readDraft(draftKey);
+    if (nextDraft && formApi) formApi.setValues(nextDraft.values);
+    else if (formApi) formApi.setValues(EMPTY_VALUES);
+    setGroups(nextDraft?.groups || [{ ...EMPTY_GROUP }]);
+  }, [draftKey, formApi]);
+
+  const saveDraft = (values, nextGroups = groups) => {
+    if (activeDraftKey.current !== draftKey) return;
+    try {
+      const draftValues = Object.fromEntries(Object.keys(EMPTY_VALUES).map((field) => [
+        field, typeof values?.[field] === 'string' ? values[field] : EMPTY_VALUES[field],
+      ]));
+      globalThis.localStorage.setItem(draftKey, JSON.stringify({ values: draftValues, groups: nextGroups }));
+    } catch (_) { /* Browser storage is optional. */ }
+  };
 
   const addGroup = () => {
     if (groups.length < SUPPLIER_MAX_GROUPS) {
-      setGroups([
-        ...groups,
-        { group_name: '', platform: 'openai', ratio: '1', models: [], description: '' },
-      ]);
+      const nextGroups = [...groups, { ...EMPTY_GROUP }];
+      setGroups(nextGroups);
+      saveDraft(formApi?.getValues() || draft?.values || EMPTY_VALUES, nextGroups);
     }
   };
 
   const removeGroup = (index) => {
     if (groups.length > 1) {
-      setGroups(groups.filter((_, i) => i !== index));
+      const nextGroups = groups.filter((_, i) => i !== index);
+      setGroups(nextGroups);
+      saveDraft(formApi?.getValues() || draft?.values || EMPTY_VALUES, nextGroups);
     }
   };
 
@@ -111,9 +212,15 @@ const SupplierApplicationForm = () => {
     const updated = [...groups];
     updated[index] = { ...updated[index], [field]: value };
     setGroups(updated);
+    saveDraft(formApi?.getValues() || draft?.values || EMPTY_VALUES, updated);
   };
 
   const handleSubmit = async (values) => {
+    if (!user?.token) {
+      saveDraft(values);
+      window.location.assign(`/login?redirect=${encodeURIComponent('/console/supplier-applications')}`);
+      return;
+    }
     setLoading(true);
     try {
       // Build payload with numeric ratios
@@ -136,11 +243,12 @@ const SupplierApplicationForm = () => {
       const data = res.data;
       if (data.success) {
         showSuccess(t('Application submitted.'));
-        // Reset form
-        formApi?.reset();
-        setGroups([
-          { group_name: '', platform: 'openai', ratio: '1', models: [], description: '' },
-        ]);
+        formApi?.reset(EMPTY_VALUES);
+        setGroups([{ ...EMPTY_GROUP }]);
+        try {
+          globalThis.localStorage.removeItem(draftKey);
+          if (draftSourceKey !== draftKey) globalThis.localStorage.removeItem(draftSourceKey);
+        } catch (_) { /* Browser storage is optional. */ }
       } else {
         showError(data.message || t('Could not submit the application.'));
       }
@@ -181,25 +289,14 @@ const SupplierApplicationForm = () => {
       <Banner
         type='warning'
         icon={<IconAlertCircle />}
-        description={
-          <div>
-            <div>{t('Do not enter API keys here')}</div>
-            <div className='mt-1'>
-              {t('Submissions cannot be edited. Review everything before sending.')}
-            </div>
-          </div>
-        }
+        description={t('Do not enter API keys here')}
         className='mb-4'
       />
 
-      <div className='mb-4 text-sm text-gray-600'>
-        {t(
-          'Tell us your site and the groups you can supply with a ratio for each. We compare quotes across sites and contact you through the details you leave when there is a fit.'
-        )}
-      </div>
-
       <Form
+        initValues={draft?.values || EMPTY_VALUES}
         getFormApi={(api) => setFormApi(api)}
+        onValueChange={(values) => saveDraft(values)}
         onSubmit={handleSubmit}
         labelPosition='top'
         disabled={loading}
@@ -378,10 +475,6 @@ const SupplierApplicationForm = () => {
           {t('Add group')}
         </Button>
 
-        <div className='text-sm text-gray-500 mb-4'>
-          {t('Every submission is kept as its own record. To correct one, submit a new version.')}
-        </div>
-
         <Button
           htmlType='submit'
           type='primary'
@@ -389,6 +482,16 @@ const SupplierApplicationForm = () => {
           block
           loading={loading}
           size='large'
+          onClick={(event) => {
+            if (user?.token) return
+            event.preventDefault()
+            event.stopPropagation()
+            saveDraft(
+              formApi?.getValues() || draft?.values || EMPTY_VALUES,
+              groups
+            )
+            window.location.assign(`/login?redirect=${encodeURIComponent('/console/supplier-applications')}`)
+          }}
         >
           {loading ? t('Submitting...') : t('Submit application')}
         </Button>

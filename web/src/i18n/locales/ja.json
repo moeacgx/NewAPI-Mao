@@ -7826,6 +7826,7 @@
     "Could not submit the application.": "申請を送信できませんでした。",
     "Could not update the application.": "申請を更新できませんでした。",
     "Do not enter API keys here": "ここにAPIキーを入力しないでください",
+    "Supplier applications do not require API keys, passwords, or access credentials.": "?????? API ???????????????????????",
     "Enter a group name.": "グループ名を入力してください。",
     "Enter a ratio.": "倍率を入力してください。",
     "Enter a site name.": "サイト名を入力してください。",
