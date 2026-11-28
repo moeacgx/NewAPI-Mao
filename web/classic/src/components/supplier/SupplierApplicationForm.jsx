@@ -34,6 +34,7 @@ import {
 import { IconPlus, IconDeleteStroked, IconAlertCircle } from '@douyinfe/semi-icons';
 import { useTranslation } from 'react-i18next';
 import { API, showError, showSuccess, readStoredUser } from '../../helpers';
+import { sanitizeSupplierDraft } from '../../../../src/features/supplier-applications/draft-security';
 
 const { Text } = Typography;
 
@@ -67,7 +68,7 @@ function readDraft(key) {
   if (!raw) return null;
 
   try {
-    if (raw.length <= 256_000) {
+    if (raw.length <= 256000) {
       const draft = JSON.parse(raw);
       if (
         draft && typeof draft === 'object' && !Array.isArray(draft) &&
@@ -94,7 +95,12 @@ function readDraft(key) {
           values.site_name.length <= 100 && values.site_url.length <= 500 &&
           values.contact.length <= 200 && values.remark.length <= 2000
         ) {
-          return { values, groups: draft.groups.map((group) => ({ ...EMPTY_GROUP, ...group })) };
+          const normalized = { values, groups: draft.groups.map((group) => ({ ...EMPTY_GROUP, ...group })) };
+          const sanitized = sanitizeSupplierDraft(normalized);
+          if (sanitized.containsCredential) {
+            try { globalThis.localStorage.setItem(key, JSON.stringify(sanitized.value)); } catch (_) { /* Browser storage is optional. */ }
+          }
+          return { ...sanitized.value, containsCredential: sanitized.containsCredential };
         }
       }
     }
@@ -159,13 +165,14 @@ const SupplierApplicationForm = () => {
   let draftSourceKey = guestDraft ? guestDraftKey : draftKey;
   if (guestDraft && user) {
     try {
-      globalThis.localStorage.setItem(draftKey, JSON.stringify(guestDraft));
+      globalThis.localStorage.setItem(draftKey, JSON.stringify({ values: guestDraft.values, groups: guestDraft.groups }));
       globalThis.localStorage.removeItem(guestDraftKey);
       draftSourceKey = draftKey;
     } catch (_) { /* Keep the guest draft if migration is unavailable. */ }
   }
   const [loading, setLoading] = useState(false);
   const [formApi, setFormApi] = useState(null);
+  const [draftWarning, setDraftWarning] = useState(Boolean(draft?.containsCredential));
   const [groups, setGroups] = useState(draft?.groups || [{ ...EMPTY_GROUP }]);
   const activeDraftKey = useRef(draftKey);
 
@@ -177,6 +184,7 @@ const SupplierApplicationForm = () => {
     if (activeDraftKey.current === draftKey) return;
     activeDraftKey.current = draftKey;
     const nextDraft = readDraft(draftKey);
+    setDraftWarning(Boolean(nextDraft?.containsCredential));
     if (nextDraft && formApi) formApi.setValues(nextDraft.values);
     else if (formApi) formApi.setValues(EMPTY_VALUES);
     setGroups(nextDraft?.groups || [{ ...EMPTY_GROUP }]);
@@ -188,7 +196,9 @@ const SupplierApplicationForm = () => {
       const draftValues = Object.fromEntries(Object.keys(EMPTY_VALUES).map((field) => [
         field, typeof values?.[field] === 'string' ? values[field] : EMPTY_VALUES[field],
       ]));
-      globalThis.localStorage.setItem(draftKey, JSON.stringify({ values: draftValues, groups: nextGroups }));
+      const sanitized = sanitizeSupplierDraft({ values: draftValues, groups: nextGroups });
+      setDraftWarning((current) => current || sanitized.containsCredential);
+      globalThis.localStorage.setItem(draftKey, JSON.stringify(sanitized.value));
     } catch (_) { /* Browser storage is optional. */ }
   };
 
@@ -292,6 +302,14 @@ const SupplierApplicationForm = () => {
         description={t('Do not enter API keys here')}
         className='mb-4'
       />
+      {draftWarning && (
+        <Banner
+          type='warning'
+          icon={<IconAlertCircle />}
+          description={t('Values that look like credentials are omitted from browser drafts. They remain in this form, but detection is limited; do not enter API keys or other secrets.')}
+          className='mb-4'
+        />
+      )}
 
       <Form
         initValues={draft?.values || EMPTY_VALUES}

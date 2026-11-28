@@ -103,6 +103,53 @@ test('authenticated submission restores drafts and clears only after success', a
   expect(localStorage.getItem(draftKey)).toBeNull();
 });
 
+test('obvious credentials are omitted from drafts while the form retains the original value', async () => {
+  const user = userEvent.setup();
+  render(<SupplierApplicationForm />);
+  const syntheticCredential = 'sk-proj-' + 'B'.repeat(20);
+  await user.type(screen.getByLabelText('Site name'), 'Normal supplier site');
+  await user.type(screen.getByLabelText('Contact'), syntheticCredential);
+  await user.type(screen.getByPlaceholderText('Enter a group name.'), 'Normal group');
+  const modelInput = screen.getByPlaceholderText('Type a model name and press Enter');
+  fireEvent.change(modelInput, { target: { value: 'normal-model' } });
+  fireEvent.keyDown(modelInput, { key: 'Enter', code: 'Enter', keyCode: 13, which: 13 });
+
+  const serialized = localStorage.getItem(draftKey);
+  expect(serialized).not.toContain(syntheticCredential);
+  expect(JSON.parse(serialized)).toMatchObject({
+    values: { site_name: 'Normal supplier site', contact: '' },
+    groups: [expect.objectContaining({ group_name: 'Normal group', models: ['normal-model'] })],
+  });
+  expect(screen.getByLabelText('Contact').value).toBe(syntheticCredential);
+  expect(screen.getByText(/detection is limited/i).isConnected).toBe(true);
+});
+
+test('historical drafts are cleaned and safe site details and quotes are restored', () => {
+  const syntheticCredential = 'sk-proj-' + 'B'.repeat(20);
+  localStorage.setItem(draftKey, JSON.stringify({
+    values: {
+      site_name: 'Recovered supplier', site_url: 'https://supplier.example',
+      contact_type: 'wechat', contact: syntheticCredential, remark: 'Normal note',
+    },
+    groups: [{
+      group_name: 'Recovered group', platform: 'openai', ratio: '0.35',
+      models: ['model-alpha'], description: 'Normal quote',
+    }],
+  }));
+  render(<SupplierApplicationForm />);
+
+  expect(screen.getByLabelText('Site name').value).toBe('Recovered supplier');
+  expect(screen.getByLabelText('Contact').value).toBe('');
+  expect(screen.getByText('model-alpha').isConnected).toBe(true);
+  const sanitized = localStorage.getItem(draftKey);
+  expect(sanitized).not.toContain(syntheticCredential);
+  expect(JSON.parse(sanitized)).toMatchObject({
+    values: { site_name: 'Recovered supplier', site_url: 'https://supplier.example', contact: '', remark: 'Normal note' },
+    groups: [expect.objectContaining({ ratio: '0.35', models: ['model-alpha'], description: 'Normal quote' })],
+  });
+  expect(screen.getByText(/detection is limited/i).isConnected).toBe(true);
+});
+
 test('failed authenticated submission retains its browser draft', async () => {
   readUser.mockReturnValue({ id: 17, token: 'session-token' });
   api.post.mockRejectedValue(new Error('offline'));
@@ -123,7 +170,6 @@ test('malformed drafts are discarded without blocking the public form', () => {
   expect(screen.getByLabelText('Site name').isConnected).toBe(true);
   expect(localStorage.getItem(draftKey)).toBeNull();
 });
-
 
 test('drafts stay scoped to the active account', () => {
   localStorage.setItem('supplier-application-draft:v1:17', JSON.stringify({

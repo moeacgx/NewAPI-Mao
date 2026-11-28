@@ -46,6 +46,7 @@ import { z } from 'zod'
 import { createSupplierApplication } from './api'
 import { getSupplierErrorKey, isSupplierDuplicateError } from './errors'
 import { getSupplierLabels } from './labels'
+import { sanitizeSupplierDraft } from './draft-security'
 import { ModelTagInput } from './model-tag-input'
 import {
   SUPPLIER_MAX_GROUPS,
@@ -89,7 +90,7 @@ const supplierApplicationDraftSchema = z.object({
   })).min(1).max(SUPPLIER_MAX_GROUPS),
 })
 
-function readDraft(key: string): SupplierApplicationFormValues | undefined {
+function readDraft(key: string): { values: SupplierApplicationFormValues; containsCredential: boolean } | undefined {
   let raw: string | null
   try {
     raw = window.localStorage.getItem(key)
@@ -101,7 +102,13 @@ function readDraft(key: string): SupplierApplicationFormValues | undefined {
   try {
     if (raw.length <= 256_000) {
       const parsed = supplierApplicationDraftSchema.safeParse(JSON.parse(raw))
-      if (parsed.success) return parsed.data
+      if (parsed.success) {
+        const sanitized = sanitizeSupplierDraft(parsed.data)
+        if (sanitized.containsCredential) {
+          try { window.localStorage.setItem(key, JSON.stringify(sanitized.value)) } catch { /* storage unavailable */ }
+        }
+        return { values: sanitized.value as SupplierApplicationFormValues, containsCredential: sanitized.containsCredential }
+      }
     }
   } catch {
     // A corrupt draft should not prevent the public form from loading.
@@ -115,17 +122,17 @@ function getInitialDraft(userId?: string | number) {
   const normalizedUserId = userId === undefined ? undefined : String(userId)
   const userKey = `${DRAFT_PREFIX}${normalizedUserId ?? 'guest'}`
   const userDraft = readDraft(userKey)
-  if (userDraft || !normalizedUserId) return { key: userKey, values: userDraft }
+  if (userDraft || !normalizedUserId) return { key: userKey, ...userDraft, values: userDraft?.values }
 
   const guestKey = `${DRAFT_PREFIX}guest`
   const guestDraft = readDraft(guestKey)
-  if (!guestDraft) return { key: userKey, values: undefined }
+  if (!guestDraft) return { key: userKey, values: undefined, containsCredential: false }
   try {
-    window.localStorage.setItem(userKey, JSON.stringify(guestDraft))
+    window.localStorage.setItem(userKey, JSON.stringify(guestDraft.values))
     window.localStorage.removeItem(guestKey)
-    return { key: userKey, values: guestDraft }
+    return { key: userKey, ...guestDraft, values: guestDraft.values }
   } catch {
-    return { key: guestKey, values: guestDraft }
+    return { key: guestKey, ...guestDraft, values: guestDraft.values }
   }
 }
 
@@ -140,6 +147,7 @@ export function SupplierApplicationForm(props: { onSubmitted: () => void }) {
   const submitting = useRef(false)
   const draftKey = `${DRAFT_PREFIX}${auth.user?.id ?? 'guest'}`
   const [initialDraft] = useState(() => getInitialDraft(auth.user?.id))
+  const [draftWarning, setDraftWarning] = useState(Boolean(initialDraft.containsCredential))
   const form = useForm<SupplierApplicationFormValues>({
     resolver: zodResolver(supplierApplicationSchema),
     defaultValues: initialDraft.values ?? defaultValues,
@@ -149,7 +157,9 @@ export function SupplierApplicationForm(props: { onSubmitted: () => void }) {
   useEffect(() => {
     const subscription = form.watch((values) => {
       if (activeDraftKey.current !== draftKey) return
-      try { window.localStorage.setItem(draftKey, JSON.stringify(values)) } catch { /* storage unavailable */ }
+      const sanitized = sanitizeSupplierDraft(values)
+      setDraftWarning((current) => current || sanitized.containsCredential)
+      try { window.localStorage.setItem(draftKey, JSON.stringify(sanitized.value)) } catch { /* storage unavailable */ }
     })
     return () => subscription.unsubscribe()
   }, [draftKey, form])
@@ -159,6 +169,7 @@ export function SupplierApplicationForm(props: { onSubmitted: () => void }) {
     const nextDraft = getInitialDraft(auth.user?.id)
     draftSourceKey.current = nextDraft.key
     form.reset(nextDraft.values ?? defaultValues)
+    setDraftWarning(Boolean(nextDraft.containsCredential))
   }, [auth.user?.id, draftKey, form])
   const groups = useFieldArray({ control: form.control, name: 'groups' })
   const mutation = useMutation({
@@ -220,10 +231,12 @@ export function SupplierApplicationForm(props: { onSubmitted: () => void }) {
           event.preventDefault()
           if (submitting.current) return
           if (!auth.user || !auth.accessToken) {
+            const sanitized = sanitizeSupplierDraft(form.getValues())
+            setDraftWarning((current) => current || sanitized.containsCredential)
             try {
               window.localStorage.setItem(
                 `${DRAFT_PREFIX}guest`,
-                JSON.stringify(form.getValues())
+                JSON.stringify(sanitized.value)
               )
             } catch {
               // Storage may be disabled by the browser.
@@ -502,6 +515,13 @@ export function SupplierApplicationForm(props: { onSubmitted: () => void }) {
           </Button>
         </fieldset>
 
+        {draftWarning && (
+          <Alert role='alert'>
+            <AlertDescription>
+              {t('Values that look like credentials are omitted from browser drafts. They remain in this form, but detection is limited; do not enter API keys or other secrets.')}
+            </AlertDescription>
+          </Alert>
+        )}
         {serverError && (
           <Alert variant='destructive'>
             <AlertDescription>{t(serverError)}</AlertDescription>

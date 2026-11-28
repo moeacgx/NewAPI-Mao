@@ -215,6 +215,59 @@ describe('supplier application form', { timeout: 60_000 }, () => {
     })
   })
 
+  it('omits obvious credentials from drafts without changing the current form', async () => {
+    useAuthStore.getState().auth.reset()
+    const user = userEvent.setup()
+    render(<SupplierApplicationForm onSubmitted={vi.fn()} />, { wrapper: Wrapper })
+    const syntheticCredential = 'sk-proj-' + 'A'.repeat(20)
+    await user.type(screen.getByLabelText('Site name'), 'Normal supplier site')
+    await user.type(screen.getByLabelText('Contact'), syntheticCredential)
+    await user.type(screen.getByLabelText('Group name'), 'Normal group')
+    await user.type(screen.getByPlaceholderText('Type a model name and press Enter'), 'normal-model{Enter}')
+
+    const serialized = window.localStorage.getItem('supplier-application-draft:v1:guest')
+    expect(serialized).not.toBeNull()
+    if (serialized === null) throw new Error('Draft was not stored')
+    expect(serialized).not.toContain(syntheticCredential)
+    expect(JSON.parse(serialized)).toMatchObject({
+      site_name: 'Normal supplier site',
+      contact: '',
+      groups: [{ group_name: 'Normal group', models: ['normal-model'] }],
+    })
+    expect(screen.getByLabelText('Contact')).toHaveValue(syntheticCredential)
+    expect(screen.getByText(/detection is limited/i)).toBeVisible()
+  })
+
+  it('cleans obvious credentials from historical drafts and restores safe fields', () => {
+    const syntheticCredential = 'sk-proj-' + 'A'.repeat(20)
+    window.localStorage.setItem('supplier-application-draft:v1:guest', JSON.stringify({
+      site_name: 'Recovered supplier',
+      site_url: 'https://supplier.example',
+      contact_type: 'wechat',
+      contact: syntheticCredential,
+      remark: 'Normal note',
+      groups: [{
+        group_name: 'Recovered group', platform: 'openai', ratio: '0.35',
+        models: ['model-alpha'], description: 'Normal quote',
+      }],
+    }))
+    useAuthStore.getState().auth.reset()
+    render(<SupplierApplicationForm onSubmitted={vi.fn()} />, { wrapper: Wrapper })
+
+    expect(screen.getByLabelText('Site name')).toHaveValue('Recovered supplier')
+    expect(screen.getByLabelText('Contact')).toHaveValue('')
+    expect(screen.getByText('model-alpha')).toBeVisible()
+    const stored = window.localStorage.getItem('supplier-application-draft:v1:guest')
+    expect(stored).not.toBeNull()
+    if (stored === null) throw new Error('Draft was not stored')
+    expect(stored).not.toContain(syntheticCredential)
+    expect(JSON.parse(stored)).toMatchObject({
+      site_name: 'Recovered supplier', site_url: 'https://supplier.example',
+      remark: 'Normal note', groups: [{ ratio: '0.35', models: ['model-alpha'], description: 'Normal quote' }],
+    })
+    expect(screen.getByText(/detection is limited/i)).toBeVisible()
+  })
+
   it('does not fail when browser storage is unavailable', async () => {
     useAuthStore.getState().auth.reset()
     vi.spyOn(window.localStorage, 'getItem').mockImplementation(() => {
