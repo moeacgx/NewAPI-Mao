@@ -1,4 +1,5 @@
 # NewAPI-Mao 开发文档
+- [Classic 供货商申请旧提交响应竞态](../workflows/2026-11/30_supplier_application_stale_submission.md)：过期回包不再覆盖切换后账号的表单或新请求状态。
 
 - [供货商申请与分组报价（#408）](supplier-applications.md)：访客可访问 Default 与 Classic 申请表并保存完整浏览器草稿，提交时才要求登录并安全返回；成功提交清理草稿，失败保留，个人 API 仍强制鉴权。登录申请、管理权限、报价、处理记录与对话说明见专题文档。权限资源 `supplier_applications`；数据库对话隔离仅 SQLite 实测。
 - [网关模型准入（#417）](model-admission.md)：模型广场和模型管理目录、路由前拒绝及日志契约。

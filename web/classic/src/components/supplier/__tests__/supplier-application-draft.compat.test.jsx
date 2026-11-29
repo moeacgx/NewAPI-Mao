@@ -290,6 +290,98 @@ test('successful submission clears the guest source when account draft migration
   expect(localStorage.getItem(accountDraftKey)).toBeNull();
 });
 
+
+const makeAccountDraft = (name) => ({
+  values: { site_name: name, site_url: '', contact_type: 'wechat', contact: name + ' contact', remark: name + ' note' },
+  groups: [{ group_name: name + ' group', platform: 'openai', ratio: '0.4', models: [name + '-model'], description: name + ' quote' }],
+});
+
+const deferred = () => {
+  let resolve;
+  let reject;
+  const promise = new Promise((resolvePromise, rejectPromise) => { resolve = resolvePromise; reject = rejectPromise; });
+  return { promise, resolve, reject };
+};
+
+test('stale success after switching accounts preserves active form and draft', async () => {
+  const aKey = 'supplier-application-draft:v1:17';
+  const bKey = 'supplier-application-draft:v1:18';
+  localStorage.setItem(aKey, JSON.stringify(makeAccountDraft('A')));
+  localStorage.setItem(bKey, JSON.stringify(makeAccountDraft('B')));
+  const request = deferred();
+  const requestB = deferred();
+  api.post.mockImplementationOnce(() => request.promise).mockImplementationOnce(() => requestB.promise);
+  readUser.mockReturnValue({ id: 17, token: 'session-a' });
+  const user = userEvent.setup();
+  const view = render(<SupplierApplicationForm />);
+  await user.click(screen.getByRole('button', { name: 'Submit application' }));
+  await waitFor(() => expect(api.post).toHaveBeenCalledTimes(1));
+  readUser.mockReturnValue({ id: 18, token: 'session-b' });
+  view.rerender(<SupplierApplicationForm />);
+  await waitFor(() => expect(screen.getByLabelText('Site name').value).toBe('B'));
+  await user.click(screen.getByRole('button', { name: 'Submit application' }));
+  await waitFor(() => expect(api.post).toHaveBeenCalledTimes(2));
+  request.resolve({ data: { success: true } });
+  await waitFor(() => expect(localStorage.getItem(aKey)).toBeNull());
+  expect(screen.getByLabelText('Site name').value).toBe('B');
+  expect(screen.getByLabelText('Contact').value).toBe('B contact');
+  expect(screen.getByText('B-model').isConnected).toBe(true);
+  expect(localStorage.getItem(bKey)).not.toBeNull();
+  await user.click(screen.getByRole('button', { name: 'Submitting...' }));
+  expect(api.post).toHaveBeenCalledTimes(2);
+  expect(showSuccess).not.toHaveBeenCalled();
+  requestB.resolve({ data: { success: true } });
+  await waitFor(() => expect(localStorage.getItem(bKey)).toBeNull());
+});
+
+test('stale failure after switching accounts preserves active form and drafts', async () => {
+  const aKey = 'supplier-application-draft:v1:17';
+  const bKey = 'supplier-application-draft:v1:18';
+  localStorage.setItem(aKey, JSON.stringify(makeAccountDraft('A')));
+  localStorage.setItem(bKey, JSON.stringify(makeAccountDraft('B')));
+  const request = deferred();
+  api.post.mockReturnValue(request.promise);
+  readUser.mockReturnValue({ id: 17, token: 'session-a' });
+  const user = userEvent.setup();
+  const view = render(<SupplierApplicationForm />);
+  await user.click(screen.getByRole('button', { name: 'Submit application' }));
+  await waitFor(() => expect(api.post).toHaveBeenCalledTimes(1));
+  readUser.mockReturnValue({ id: 18, token: 'session-b' });
+  view.rerender(<SupplierApplicationForm />);
+  await waitFor(() => expect(screen.getByLabelText('Site name').value).toBe('B'));
+  request.reject(new Error('synthetic failure'));
+  await waitFor(() => expect(showError).not.toHaveBeenCalled());
+  expect(screen.getByLabelText('Site name').value).toBe('B');
+  expect(localStorage.getItem(aKey)).not.toBeNull();
+  expect(localStorage.getItem(bKey)).not.toBeNull();
+});
+
+test('old success after switching away and back preserves edited form and draft', async () => {
+  const aKey = 'supplier-application-draft:v1:17';
+  localStorage.setItem(aKey, JSON.stringify(makeAccountDraft('A')));
+  const request = deferred();
+  api.post.mockReturnValue(request.promise);
+  readUser.mockReturnValue({ id: 17, token: 'session-a' });
+  const user = userEvent.setup();
+  const view = render(<SupplierApplicationForm />);
+  await user.click(screen.getByRole('button', { name: 'Submit application' }));
+  await waitFor(() => expect(api.post).toHaveBeenCalledTimes(1));
+  readUser.mockReturnValue({ id: 18, token: 'session-b' });
+  view.rerender(<SupplierApplicationForm />);
+  await waitFor(() => expect(screen.getByLabelText('Site name').value).not.toBe('A'));
+  readUser.mockReturnValue({ id: 17, token: 'session-a' });
+  view.rerender(<SupplierApplicationForm />);
+  await waitFor(() => expect(screen.getByLabelText('Site name').value).toBe('A'));
+  await user.clear(screen.getByLabelText('Site name'));
+  await user.type(screen.getByLabelText('Site name'), 'Edited A');
+  const editedDraft = localStorage.getItem(aKey);
+  request.resolve({ data: { success: true } });
+  await waitFor(() => expect(api.post).toHaveBeenCalledTimes(1));
+  expect(screen.getByLabelText('Site name').value).toBe('Edited A');
+  expect(localStorage.getItem(aKey)).toBe(editedDraft);
+  expect(showSuccess).not.toHaveBeenCalled();
+});
+
 test('malformed drafts are discarded without blocking the public form', () => {
   localStorage.setItem(draftKey, '{broken json');
   render(<SupplierApplicationForm />);

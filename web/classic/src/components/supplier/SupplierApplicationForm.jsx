@@ -159,7 +159,15 @@ const SupplierApplicationForm = () => {
   const user = readStoredUser();
   const draftKey = `${DRAFT_PREFIX}${user?.id ?? 'guest'}`;
   const guestDraftKey = `${DRAFT_PREFIX}guest`;
-  const [loading, setLoading] = useState(false);
+  const [loadingSubmission, setLoadingSubmission] = useState(null);
+  const accountIdentity = useRef({ id: user?.id ?? null, generation: 0 });
+  const activeSubmission = useRef(null);
+  const submissionSequence = useRef(0);
+  const accountId = user?.id ?? null;
+  if (accountIdentity.current.id !== accountId) {
+    accountIdentity.current = { id: accountId, generation: accountIdentity.current.generation + 1 };
+  }
+  const loading = loadingSubmission?.identity === accountIdentity.current && activeSubmission.current === loadingSubmission;
   const [formApi, setFormApi] = useState(null);
   const [draftWarning, setDraftWarning] = useState(false);
   const [groups, setGroups] = useState([{ ...EMPTY_GROUP }]);
@@ -240,6 +248,7 @@ const SupplierApplicationForm = () => {
   };
 
   const handleSubmit = async (values) => {
+    if (loading) return;
     if (!user?.token) {
       saveDraft(values);
       window.location.assign(`/login?redirect=${encodeURIComponent('/console/supplier-applications')}`);
@@ -250,7 +259,17 @@ const SupplierApplicationForm = () => {
     const submittedSourceKey = activeDraftKey.current === submittedDraftKey
       ? activeDraftSourceKey.current || submittedDraftKey
       : submittedDraftKey;
-    setLoading(true);
+    const submittedIdentity = accountIdentity.current;
+    const submission = { id: ++submissionSequence.current, identity: submittedIdentity };
+    const submittedKeys = [...new Set([submittedDraftKey, submittedSourceKey])];
+    const submittedDraftSnapshots = submittedKeys.map((key) => {
+      try { return [key, globalThis.localStorage.getItem(key)]; } catch (_) { return [key, null]; }
+    });
+    const isCurrentSubmission = () => (
+      activeSubmission.current === submission && accountIdentity.current === submittedIdentity
+    );
+    activeSubmission.current = submission;
+    setLoadingSubmission(submission);
     try {
       // Build payload with numeric ratios
       const payload = {
@@ -271,26 +290,36 @@ const SupplierApplicationForm = () => {
       const res = await API.post('/api/supplier-applications', payload);
       const data = res.data;
       if (data.success) {
-        showSuccess(t('Application submitted.'));
-        restoringDraft.current = true;
-        formApi?.reset(Object.keys(EMPTY_VALUES));
-        restoringDraft.current = false;
-        setGroups([{ ...EMPTY_GROUP }]);
-        try {
-          globalThis.localStorage.removeItem(submittedDraftKey);
-          if (submittedSourceKey !== submittedDraftKey) globalThis.localStorage.removeItem(submittedSourceKey);
-        } catch (_) { /* Browser storage is optional. */ }
-      } else {
+        for (const [key, submittedValue] of submittedDraftSnapshots) {
+          try {
+            if (globalThis.localStorage.getItem(key) === submittedValue) {
+              globalThis.localStorage.removeItem(key);
+            }
+          } catch (_) { /* Browser storage is optional. */ }
+        }
+        if (isCurrentSubmission()) {
+          showSuccess(t('Application submitted.'));
+          restoringDraft.current = true;
+          formApi?.reset(Object.keys(EMPTY_VALUES));
+          restoringDraft.current = false;
+          setGroups([{ ...EMPTY_GROUP }]);
+        }
+      } else if (isCurrentSubmission()) {
         showError(data.message || t('Could not submit the application.'));
       }
     } catch (error) {
-      if (error.response?.data?.message) {
-        showError(error.response.data.message);
-      } else {
-        showError(t('Could not submit the application.'));
+      if (isCurrentSubmission()) {
+        if (error.response?.data?.message) {
+          showError(error.response.data.message);
+        } else {
+          showError(t('Could not submit the application.'));
+        }
       }
     } finally {
-      setLoading(false);
+      if (activeSubmission.current === submission) {
+        activeSubmission.current = null;
+        if (accountIdentity.current === submittedIdentity) setLoadingSubmission(null);
+      }
     }
   };
 
