@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState, type ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -238,6 +238,56 @@ describe('supplier application form', { timeout: 60_000 }, () => {
     expect(screen.getByText(/detection is limited/i)).toBeVisible()
   })
 
+  it('filters URL userinfo from autosaved drafts without changing the form', () => {
+    useAuthStore.getState().auth.reset()
+    render(<SupplierApplicationForm onSubmitted={vi.fn()} />, { wrapper: Wrapper })
+    const urlWithUserInfo = 'https://user:password@example.com'
+    const encodedUserInfoUrl = new URL(urlWithUserInfo).href.replace('user:', '%75ser:')
+    const siteUrl = screen.getByLabelText(/Site URL/)
+    for (const candidate of [urlWithUserInfo, encodedUserInfoUrl, `${urlWithUserInfo}:port`]) {
+      fireEvent.change(siteUrl, { target: { value: candidate } })
+      const stored = window.localStorage.getItem('supplier-application-draft:v1:guest')
+      expect(stored).not.toBeNull()
+      expect(stored).not.toContain(candidate)
+      expect(JSON.parse(stored!).site_url).toBe('')
+      expect(siteUrl).toHaveValue(candidate)
+    }
+    expect(screen.getByText(/detection is limited/i)).toBeVisible()
+
+    const publicUrl = 'https://example.com/@supplier?contact=a@example.com#%40docs'
+    fireEvent.change(siteUrl, { target: { value: publicUrl } })
+    fireEvent.change(screen.getByLabelText('Contact'), { target: { value: 'a@example.com' } })
+    fireEvent.change(screen.getByLabelText(/Remarks/), {
+      target: { value: `Supplier portal: ${urlWithUserInfo}` },
+    })
+    expect(JSON.parse(window.localStorage.getItem('supplier-application-draft:v1:guest')!)).toMatchObject({
+      site_url: publicUrl, contact: 'a@example.com', remark: '',
+    })
+  })
+
+  it.each([false, true])('clears historical URL credentials on login (mounted: %s)', (mounted) => {
+    useAuthStore.getState().auth.reset()
+    const urlWithUserInfo = 'https://user:password@example.com'
+    window.localStorage.setItem('supplier-application-draft:v1:guest', JSON.stringify({
+      site_name: 'Recovered supplier', site_url: urlWithUserInfo, contact_type: 'wechat',
+      contact: 'safe-contact', remark: 'Safe note',
+      groups: [{ group_name: 'Recovered group', platform: 'openai', ratio: '0.35', models: ['model-alpha'], description: 'Safe quote' }],
+    }))
+    if (mounted) render(<SupplierApplicationForm onSubmitted={vi.fn()} />, { wrapper: Wrapper })
+    const writeDraft = vi.spyOn(window.localStorage, 'setItem')
+    act(() => { useAuthStore.getState().auth.setUser({ id: 37, username: 'test-user', role: 1 }) })
+    if (!mounted) render(<SupplierApplicationForm onSubmitted={vi.fn()} />, { wrapper: Wrapper })
+
+    expect(screen.getByLabelText(/Site name/)).toHaveValue('Recovered supplier')
+    expect(screen.getByLabelText(/Site URL/)).toHaveValue('')
+    expect(screen.getByLabelText('Contact')).toHaveValue('safe-contact')
+    expect(screen.getByText('model-alpha')).toBeVisible()
+    expect(screen.getByText(/detection is limited/i)).toBeVisible()
+    expect(window.localStorage.getItem('supplier-application-draft:v1:guest')).toBeNull()
+    expect(window.localStorage.getItem('supplier-application-draft:v1:37')).toBeNull()
+    expect(writeDraft.mock.calls.filter(([key]) => key.startsWith('supplier-application-draft:'))).toEqual([])
+  })
+
   it('cleans obvious credentials from historical drafts and restores safe fields', () => {
     const syntheticCredential = 'sk-proj-' + 'A'.repeat(20)
     window.localStorage.setItem('supplier-application-draft:v1:guest', JSON.stringify({
@@ -257,14 +307,7 @@ describe('supplier application form', { timeout: 60_000 }, () => {
     expect(screen.getByLabelText('Site name')).toHaveValue('Recovered supplier')
     expect(screen.getByLabelText('Contact')).toHaveValue('')
     expect(screen.getByText('model-alpha')).toBeVisible()
-    const stored = window.localStorage.getItem('supplier-application-draft:v1:guest')
-    expect(stored).not.toBeNull()
-    if (stored === null) throw new Error('Draft was not stored')
-    expect(stored).not.toContain(syntheticCredential)
-    expect(JSON.parse(stored)).toMatchObject({
-      site_name: 'Recovered supplier', site_url: 'https://supplier.example',
-      remark: 'Normal note', groups: [{ ratio: '0.35', models: ['model-alpha'], description: 'Normal quote' }],
-    })
+    expect(window.localStorage.getItem('supplier-application-draft:v1:guest')).toBeNull()
     expect(screen.getByText(/detection is limited/i)).toBeVisible()
   })
 

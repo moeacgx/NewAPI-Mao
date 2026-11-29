@@ -105,7 +105,7 @@ function readDraft(key: string): { values: SupplierApplicationFormValues; contai
       if (parsed.success) {
         const sanitized = sanitizeSupplierDraft(parsed.data)
         if (sanitized.containsCredential) {
-          try { window.localStorage.setItem(key, JSON.stringify(sanitized.value)) } catch { /* storage unavailable */ }
+          try { window.localStorage.removeItem(key) } catch { /* storage unavailable */ }
         }
         return { values: sanitized.value as SupplierApplicationFormValues, containsCredential: sanitized.containsCredential }
       }
@@ -127,6 +127,9 @@ function getInitialDraft(userId?: string | number) {
   const guestKey = `${DRAFT_PREFIX}guest`
   const guestDraft = readDraft(guestKey)
   if (!guestDraft) return { key: userKey, values: undefined, containsCredential: false }
+  if (guestDraft.containsCredential) {
+    return { key: guestKey, ...guestDraft, values: guestDraft.values }
+  }
   try {
     window.localStorage.setItem(userKey, JSON.stringify(guestDraft.values))
     window.localStorage.removeItem(guestKey)
@@ -153,10 +156,16 @@ export function SupplierApplicationForm(props: { onSubmitted: () => void }) {
     defaultValues: initialDraft.values ?? defaultValues,
   })
   const draftSourceKey = useRef(initialDraft.key)
+  const historicalCredentialDraft = useRef(
+    initialDraft.containsCredential && initialDraft.values
+      ? { key: initialDraft.key, values: initialDraft.values }
+      : undefined
+  )
   const activeDraftKey = useRef(draftKey)
   useEffect(() => {
-    const subscription = form.watch((values) => {
+    const subscription = form.watch((values, info) => {
       if (activeDraftKey.current !== draftKey) return
+      if (info.name === undefined && info.type === undefined) return
       const sanitized = sanitizeSupplierDraft(values)
       setDraftWarning((current) => current || sanitized.containsCredential)
       try { window.localStorage.setItem(draftKey, JSON.stringify(sanitized.value)) } catch { /* storage unavailable */ }
@@ -165,11 +174,19 @@ export function SupplierApplicationForm(props: { onSubmitted: () => void }) {
   }, [draftKey, form])
   useEffect(() => {
     if (activeDraftKey.current === draftKey) return
-    activeDraftKey.current = draftKey
     const nextDraft = getInitialDraft(auth.user?.id)
-    draftSourceKey.current = nextDraft.key
-    form.reset(nextDraft.values ?? defaultValues)
-    setDraftWarning(Boolean(nextDraft.containsCredential))
+    const retainedGuestDraft = activeDraftKey.current === `${DRAFT_PREFIX}guest` &&
+      nextDraft.values === undefined &&
+      historicalCredentialDraft.current?.key === `${DRAFT_PREFIX}guest`
+        ? historicalCredentialDraft.current
+        : undefined
+    const restoredDraft = retainedGuestDraft
+      ? { ...nextDraft, key: retainedGuestDraft.key, values: retainedGuestDraft.values, containsCredential: true }
+      : nextDraft
+    draftSourceKey.current = restoredDraft.key
+    form.reset(restoredDraft.values ?? defaultValues)
+    activeDraftKey.current = draftKey
+    setDraftWarning(Boolean(restoredDraft.containsCredential))
   }, [auth.user?.id, draftKey, form])
   const groups = useFieldArray({ control: form.control, name: 'groups' })
   const mutation = useMutation({

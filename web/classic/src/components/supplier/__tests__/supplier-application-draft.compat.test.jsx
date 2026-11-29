@@ -124,6 +124,54 @@ test('obvious credentials are omitted from drafts while the form retains the ori
   expect(screen.getByText(/detection is limited/i).isConnected).toBe(true);
 });
 
+test('filters URL userinfo from autosaved drafts without changing the form', () => {
+  render(<SupplierApplicationForm />);
+  const urlWithUserInfo = 'https://user:password@example.com';
+  const encodedUserInfoUrl = new URL(urlWithUserInfo).href.replace('user:', '%75ser:');
+  const siteUrl = screen.getByLabelText('Site URL');
+  for (const candidate of [urlWithUserInfo, encodedUserInfoUrl, `${urlWithUserInfo}:port`]) {
+    fireEvent.change(siteUrl, { target: { value: candidate } });
+    const stored = localStorage.getItem(draftKey);
+    expect(stored).not.toBeNull();
+    expect(stored).not.toContain(candidate);
+    expect(JSON.parse(stored).values.site_url).toBe('');
+    expect(siteUrl.value).toBe(candidate);
+  }
+  expect(screen.getByText(/detection is limited/i).isConnected).toBe(true);
+
+  const publicUrl = 'https://example.com/@supplier?contact=a@example.com#%40docs';
+  fireEvent.change(siteUrl, { target: { value: publicUrl } });
+  fireEvent.change(screen.getByLabelText('Contact'), { target: { value: 'a@example.com' } });
+  fireEvent.change(screen.getByLabelText('Remarks'), {
+    target: { value: `Supplier portal: ${urlWithUserInfo}` },
+  });
+  expect(JSON.parse(localStorage.getItem(draftKey)).values).toMatchObject({
+    site_url: publicUrl, contact: 'a@example.com', remark: '',
+  });
+});
+
+test.each([false, true])('clears historical URL credentials on login (mounted: %s)', (mounted) => {
+  const urlWithUserInfo = 'https://user:password@example.com';
+  localStorage.setItem(draftKey, JSON.stringify({
+    values: { site_name: 'Recovered supplier', site_url: urlWithUserInfo, contact_type: 'wechat', contact: 'safe-contact', remark: 'Safe note' },
+    groups: [{ group_name: 'Recovered group', platform: 'openai', ratio: '0.35', models: ['model-alpha'], description: 'Safe quote' }],
+  }));
+  const view = mounted ? render(<SupplierApplicationForm />) : null;
+  const writeDraft = vi.spyOn(localStorage, 'setItem');
+  readUser.mockReturnValue({ id: 19, token: 'session-token' });
+  if (view) view.rerender(<SupplierApplicationForm />);
+  else render(<SupplierApplicationForm />);
+
+  expect(screen.getByLabelText('Site name').value).toBe('Recovered supplier');
+  expect(screen.getByLabelText('Site URL').value).toBe('');
+  expect(screen.getByLabelText('Contact').value).toBe('safe-contact');
+  expect(screen.getByText('model-alpha').isConnected).toBe(true);
+  expect(screen.getByText(/detection is limited/i).isConnected).toBe(true);
+  expect(localStorage.getItem(draftKey)).toBeNull();
+  expect(localStorage.getItem('supplier-application-draft:v1:19')).toBeNull();
+  expect(writeDraft.mock.calls.filter(([key]) => key.startsWith('supplier-application-draft:'))).toEqual([]);
+});
+
 test('historical drafts are cleaned and safe site details and quotes are restored', () => {
   const syntheticCredential = 'sk-proj-' + 'B'.repeat(20);
   localStorage.setItem(draftKey, JSON.stringify({
@@ -141,12 +189,7 @@ test('historical drafts are cleaned and safe site details and quotes are restore
   expect(screen.getByLabelText('Site name').value).toBe('Recovered supplier');
   expect(screen.getByLabelText('Contact').value).toBe('');
   expect(screen.getByText('model-alpha').isConnected).toBe(true);
-  const sanitized = localStorage.getItem(draftKey);
-  expect(sanitized).not.toContain(syntheticCredential);
-  expect(JSON.parse(sanitized)).toMatchObject({
-    values: { site_name: 'Recovered supplier', site_url: 'https://supplier.example', contact: '', remark: 'Normal note' },
-    groups: [expect.objectContaining({ ratio: '0.35', models: ['model-alpha'], description: 'Normal quote' })],
-  });
+  expect(localStorage.getItem(draftKey)).toBeNull();
   expect(screen.getByText(/detection is limited/i).isConnected).toBe(true);
 });
 

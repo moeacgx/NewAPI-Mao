@@ -11,6 +11,15 @@ const credentialPatterns = [
 ]
 
 export function isObviousSupplierCredential(value: string): boolean {
+  for (const [urlText] of value.matchAll(/\b[a-z][a-z\d+.-]*:\/\/[^\s<>"`]+/gi)) {
+    try {
+      const url = new URL(urlText)
+      if (url.username || url.password) return true
+    } catch {
+      const authority = urlText.match(/^[^:]+:\/\/([^/\\?#]*)/)?.[1]
+      if (authority && authority.lastIndexOf('@') > 0) return true
+    }
+  }
   const placeholderPattern = /(?:example|placeholder|redacted|your[-_ ]|xxx|<[^>]+>|\$\{?[^} ]+\}?)/i
   return credentialPatterns.some((pattern) => {
     const match = value.match(pattern)

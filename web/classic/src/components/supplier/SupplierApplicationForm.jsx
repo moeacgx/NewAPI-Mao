@@ -98,7 +98,7 @@ function readDraft(key) {
           const normalized = { values, groups: draft.groups.map((group) => ({ ...EMPTY_GROUP, ...group })) };
           const sanitized = sanitizeSupplierDraft(normalized);
           if (sanitized.containsCredential) {
-            try { globalThis.localStorage.setItem(key, JSON.stringify(sanitized.value)); } catch (_) { /* Browser storage is optional. */ }
+            try { globalThis.localStorage.removeItem(key); } catch (_) { /* Browser storage is optional. */ }
           }
           return { ...sanitized.value, containsCredential: sanitized.containsCredential };
         }
@@ -163,7 +163,7 @@ const SupplierApplicationForm = () => {
   const guestDraft = !userDraft ? readDraft(guestDraftKey) : null;
   const draft = userDraft || guestDraft;
   let draftSourceKey = guestDraft ? guestDraftKey : draftKey;
-  if (guestDraft && user) {
+  if (guestDraft && user && !guestDraft.containsCredential) {
     try {
       globalThis.localStorage.setItem(draftKey, JSON.stringify({ values: guestDraft.values, groups: guestDraft.groups }));
       globalThis.localStorage.removeItem(guestDraftKey);
@@ -174,24 +174,28 @@ const SupplierApplicationForm = () => {
   const [formApi, setFormApi] = useState(null);
   const [draftWarning, setDraftWarning] = useState(Boolean(draft?.containsCredential));
   const [groups, setGroups] = useState(draft?.groups || [{ ...EMPTY_GROUP }]);
+  const previousDraft = useRef(draft ? { ...draft, key: draftSourceKey } : null);
   const activeDraftKey = useRef(draftKey);
+  const restoringDraft = useRef(false);
 
   useEffect(() => {
-    if (draft && formApi) formApi.setValues(draft.values);
-  }, [formApi]);
-
-  useEffect(() => {
-    if (activeDraftKey.current === draftKey) return;
-    activeDraftKey.current = draftKey;
+    if (!formApi || activeDraftKey.current === draftKey) return;
     const nextDraft = readDraft(draftKey);
-    setDraftWarning(Boolean(nextDraft?.containsCredential));
-    if (nextDraft && formApi) formApi.setValues(nextDraft.values);
-    else if (formApi) formApi.setValues(EMPTY_VALUES);
-    setGroups(nextDraft?.groups || [{ ...EMPTY_GROUP }]);
+    const retainedGuestDraft = activeDraftKey.current === guestDraftKey && !nextDraft && previousDraft.current?.key === guestDraftKey && previousDraft.current.containsCredential
+      ? previousDraft.current
+      : null;
+    const restoredDraft = nextDraft || retainedGuestDraft;
+    activeDraftKey.current = draftKey;
+    restoringDraft.current = true;
+    formApi.setValues(restoredDraft?.values || EMPTY_VALUES);
+    restoringDraft.current = false;
+    setDraftWarning(Boolean(restoredDraft?.containsCredential));
+    setGroups(restoredDraft?.groups || [{ ...EMPTY_GROUP }]);
+    previousDraft.current = restoredDraft ? { ...restoredDraft, key: restoredDraft === nextDraft ? draftKey : guestDraftKey } : null;
   }, [draftKey, formApi]);
 
   const saveDraft = (values, nextGroups = groups) => {
-    if (activeDraftKey.current !== draftKey) return;
+    if (activeDraftKey.current !== draftKey || restoringDraft.current) return;
     try {
       const draftValues = Object.fromEntries(Object.keys(EMPTY_VALUES).map((field) => [
         field, typeof values?.[field] === 'string' ? values[field] : EMPTY_VALUES[field],
