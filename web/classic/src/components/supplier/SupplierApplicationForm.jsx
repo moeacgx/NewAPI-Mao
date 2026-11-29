@@ -165,6 +165,7 @@ const SupplierApplicationForm = () => {
   const [groups, setGroups] = useState([{ ...EMPTY_GROUP }]);
   const previousDraft = useRef(null);
   const activeDraftKey = useRef(null);
+  const activeDraftSourceKey = useRef(null);
   const restoringDraft = useRef(false);
 
   useEffect(() => {
@@ -177,8 +178,12 @@ const SupplierApplicationForm = () => {
         try {
           globalThis.localStorage.setItem(draftKey, JSON.stringify({ values: guestDraft.values, groups: guestDraft.groups }));
           restoredDraft = guestDraft;
+          draftSourceKey = draftKey;
           globalThis.localStorage.removeItem(guestDraftKey);
-        } catch (_) { /* Keep the guest draft if migration is unavailable. */ }
+        } catch (_) {
+          restoredDraft = guestDraft;
+          draftSourceKey = guestDraftKey;
+        }
       }
       if (!restoredDraft && activeDraftKey.current === null) {
         restoredDraft = guestDraft;
@@ -190,6 +195,7 @@ const SupplierApplicationForm = () => {
       }
     }
     activeDraftKey.current = draftKey;
+    activeDraftSourceKey.current = restoredDraft ? draftSourceKey : draftKey;
     restoringDraft.current = true;
     formApi.setValues(restoredDraft?.values || EMPTY_VALUES);
     restoringDraft.current = false;
@@ -239,6 +245,11 @@ const SupplierApplicationForm = () => {
       window.location.assign(`/login?redirect=${encodeURIComponent('/console/supplier-applications')}`);
       return;
     }
+    const submittedAccountId = user?.id ?? null;
+    const submittedDraftKey = `${DRAFT_PREFIX}${submittedAccountId ?? 'guest'}`;
+    const submittedSourceKey = activeDraftKey.current === submittedDraftKey
+      ? activeDraftSourceKey.current || submittedDraftKey
+      : submittedDraftKey;
     setLoading(true);
     try {
       // Build payload with numeric ratios
@@ -261,11 +272,13 @@ const SupplierApplicationForm = () => {
       const data = res.data;
       if (data.success) {
         showSuccess(t('Application submitted.'));
-        formApi?.reset(EMPTY_VALUES);
+        restoringDraft.current = true;
+        formApi?.reset(Object.keys(EMPTY_VALUES));
+        restoringDraft.current = false;
         setGroups([{ ...EMPTY_GROUP }]);
         try {
-          globalThis.localStorage.removeItem(draftKey);
-          if (draftSourceKey !== draftKey) globalThis.localStorage.removeItem(draftSourceKey);
+          globalThis.localStorage.removeItem(submittedDraftKey);
+          if (submittedSourceKey !== submittedDraftKey) globalThis.localStorage.removeItem(submittedSourceKey);
         } catch (_) { /* Browser storage is optional. */ }
       } else {
         showError(data.message || t('Could not submit the application.'));
@@ -513,7 +526,7 @@ const SupplierApplicationForm = () => {
             event.preventDefault()
             event.stopPropagation()
             saveDraft(
-              formApi?.getValues() || draft?.values || EMPTY_VALUES,
+              formApi?.getValues() || EMPTY_VALUES,
               groups
             )
             window.location.assign(`/login?redirect=${encodeURIComponent('/console/supplier-applications')}`)

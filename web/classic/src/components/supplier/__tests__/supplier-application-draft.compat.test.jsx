@@ -261,6 +261,35 @@ test('failed authenticated submission retains its browser draft', async () => {
   expect(JSON.parse(localStorage.getItem('supplier-application-draft:v1:17')).values.site_name).toBe('Retry later');
 });
 
+test('successful submission clears the guest source when account draft migration cannot be written', async () => {
+  const guestDraft = {
+    values: {
+      site_name: 'Guest source draft', site_url: 'https://supplier.example',
+      contact_type: 'wechat', contact: 'guest-contact', remark: 'guest note',
+    },
+    groups: [{ group_name: 'Guest group', platform: 'openai', ratio: '0.4', models: ['guest-model'], description: 'guest quote' }],
+  };
+  const accountDraftKey = 'supplier-application-draft:v1:19';
+  localStorage.setItem(draftKey, JSON.stringify(guestDraft));
+  vi.spyOn(localStorage, 'setItem').mockImplementation((key, value) => {
+    if (key === accountDraftKey) throw new Error('storage quota exceeded');
+    Storage.prototype.setItem.call(localStorage, key, value);
+  });
+  const removeDraft = vi.spyOn(localStorage, 'removeItem');
+  const view = render(<SupplierApplicationForm />);
+  await waitFor(() => expect(screen.getByLabelText('Site name').value).toBe('Guest source draft'));
+
+  readUser.mockReturnValue({ id: 19, token: 'session-token' });
+  api.post.mockResolvedValue({ data: { success: true } });
+  view.rerender(<SupplierApplicationForm />);
+  await waitFor(() => expect(screen.getByLabelText('Site name').value).toBe('Guest source draft'));
+  await userEvent.setup().click(screen.getByRole('button', { name: 'Submit application' }));
+
+  await waitFor(() => expect(showSuccess).toHaveBeenCalled());
+  expect(localStorage.getItem(draftKey)).toBeNull();
+  expect(localStorage.getItem(accountDraftKey)).toBeNull();
+});
+
 test('malformed drafts are discarded without blocking the public form', () => {
   localStorage.setItem(draftKey, '{broken json');
   render(<SupplierApplicationForm />);
