@@ -172,6 +172,60 @@ test.each([false, true])('clears historical URL credentials on login (mounted: %
   expect(writeDraft.mock.calls.filter(([key]) => key.startsWith('supplier-application-draft:'))).toEqual([]);
 });
 
+test.each(['sensitive', 'ordinary', 'missing'])(
+  'restores drafts when the mounted guest form logs into an account with a %s draft',
+  (accountDraftKind) => {
+    const accountDraftKey = 'supplier-application-draft:v1:19';
+    const guestDraft = {
+      values: { site_name: 'Guest supplier', site_url: 'https://guest.example', contact_type: 'wechat', contact: 'guest-contact', remark: 'Guest note' },
+      groups: [{ group_name: 'Guest group', platform: 'openai', ratio: '0.45', models: ['guest-model'], description: 'Guest quote' }],
+    };
+    const accountDraft = {
+      values: { site_name: 'Account supplier', site_url: 'https://account.example', contact_type: 'wechat', contact: 'account-contact', remark: 'Account note' },
+      groups: [{ group_name: 'Account group', platform: 'openai', ratio: '0.35', models: ['account-model'], description: 'Account quote' }],
+    };
+    const hasAccountDraft = accountDraftKind !== 'missing';
+    const hasCredential = accountDraftKind === 'sensitive';
+    const syntheticUrl = 'https://draft-user:synthetic-test-password@example.com';
+    localStorage.setItem(draftKey, JSON.stringify(guestDraft));
+    if (hasAccountDraft) {
+      localStorage.setItem(accountDraftKey, JSON.stringify({
+        ...accountDraft,
+        values: { ...accountDraft.values, site_url: hasCredential ? syntheticUrl : accountDraft.values.site_url },
+      }));
+    }
+
+    const view = render(<SupplierApplicationForm />);
+    const siteName = screen.getByLabelText('Site name');
+    expect(siteName.value).toBe('Guest supplier');
+    expect(screen.queryByText(/detection is limited/i)).toBeNull();
+    const writeDraft = vi.spyOn(localStorage, 'setItem');
+
+    readUser.mockReturnValue({ id: 19, token: 'test-session-token' });
+    view.rerender(<SupplierApplicationForm />);
+
+    const { values, groups: [group] } = hasAccountDraft ? accountDraft : guestDraft;
+    expect(screen.getByLabelText('Site name')).toBe(siteName);
+    expect(siteName.value).toBe(values.site_name);
+    expect(screen.getByLabelText('Site URL').value).toBe(hasCredential ? '' : values.site_url);
+    expect(screen.getByLabelText('Contact').value).toBe(values.contact);
+    expect(screen.getByLabelText('Remarks').value).toBe(values.remark);
+    expect(screen.getByPlaceholderText('Enter a group name.').value).toBe(group.group_name);
+    expect(screen.getByPlaceholderText('1.0').value).toBe(group.ratio);
+    expect(screen.getByText(group.models[0]).isConnected).toBe(true);
+    expect(screen.getByPlaceholderText(/for example: genuine upstream/i).value).toBe(group.description);
+    expect(Boolean(screen.queryByText(/detection is limited/i))).toBe(hasCredential);
+    expect(localStorage.getItem(draftKey)).toBe(hasAccountDraft ? JSON.stringify(guestDraft) : null);
+    if (hasCredential) {
+      expect(localStorage.getItem(accountDraftKey)).toBeNull();
+      expect(writeDraft.mock.calls.filter(([key]) => key === accountDraftKey)).toEqual([]);
+    } else {
+      expect(JSON.parse(localStorage.getItem(accountDraftKey))).toEqual(hasAccountDraft ? accountDraft : guestDraft);
+    }
+    expect(api.post).not.toHaveBeenCalled();
+  },
+);
+
 test('historical drafts are cleaned and safe site details and quotes are restored', () => {
   const syntheticCredential = 'sk-proj-' + 'B'.repeat(20);
   localStorage.setItem(draftKey, JSON.stringify({

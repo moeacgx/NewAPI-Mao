@@ -159,40 +159,44 @@ const SupplierApplicationForm = () => {
   const user = readStoredUser();
   const draftKey = `${DRAFT_PREFIX}${user?.id ?? 'guest'}`;
   const guestDraftKey = `${DRAFT_PREFIX}guest`;
-  const userDraft = user ? readDraft(draftKey) : null;
-  const guestDraft = !userDraft ? readDraft(guestDraftKey) : null;
-  const draft = userDraft || guestDraft;
-  let draftSourceKey = guestDraft ? guestDraftKey : draftKey;
-  if (guestDraft && user && !guestDraft.containsCredential) {
-    try {
-      globalThis.localStorage.setItem(draftKey, JSON.stringify({ values: guestDraft.values, groups: guestDraft.groups }));
-      globalThis.localStorage.removeItem(guestDraftKey);
-      draftSourceKey = draftKey;
-    } catch (_) { /* Keep the guest draft if migration is unavailable. */ }
-  }
   const [loading, setLoading] = useState(false);
   const [formApi, setFormApi] = useState(null);
-  const [draftWarning, setDraftWarning] = useState(Boolean(draft?.containsCredential));
-  const [groups, setGroups] = useState(draft?.groups || [{ ...EMPTY_GROUP }]);
-  const previousDraft = useRef(draft ? { ...draft, key: draftSourceKey } : null);
-  const activeDraftKey = useRef(draftKey);
+  const [draftWarning, setDraftWarning] = useState(false);
+  const [groups, setGroups] = useState([{ ...EMPTY_GROUP }]);
+  const previousDraft = useRef(null);
+  const activeDraftKey = useRef(null);
   const restoringDraft = useRef(false);
 
   useEffect(() => {
     if (!formApi || activeDraftKey.current === draftKey) return;
-    const nextDraft = readDraft(draftKey);
-    const retainedGuestDraft = activeDraftKey.current === guestDraftKey && !nextDraft && previousDraft.current?.key === guestDraftKey && previousDraft.current.containsCredential
-      ? previousDraft.current
-      : null;
-    const restoredDraft = nextDraft || retainedGuestDraft;
+    let restoredDraft = readDraft(draftKey);
+    let draftSourceKey = draftKey;
+    if (!restoredDraft && draftKey !== guestDraftKey) {
+      const guestDraft = readDraft(guestDraftKey);
+      if (guestDraft && !guestDraft.containsCredential) {
+        try {
+          globalThis.localStorage.setItem(draftKey, JSON.stringify({ values: guestDraft.values, groups: guestDraft.groups }));
+          restoredDraft = guestDraft;
+          globalThis.localStorage.removeItem(guestDraftKey);
+        } catch (_) { /* Keep the guest draft if migration is unavailable. */ }
+      }
+      if (!restoredDraft && activeDraftKey.current === null) {
+        restoredDraft = guestDraft;
+        draftSourceKey = guestDraftKey;
+      }
+      if (!restoredDraft && activeDraftKey.current === guestDraftKey && previousDraft.current?.containsCredential) {
+        restoredDraft = previousDraft.current;
+        draftSourceKey = guestDraftKey;
+      }
+    }
     activeDraftKey.current = draftKey;
     restoringDraft.current = true;
     formApi.setValues(restoredDraft?.values || EMPTY_VALUES);
     restoringDraft.current = false;
     setDraftWarning(Boolean(restoredDraft?.containsCredential));
     setGroups(restoredDraft?.groups || [{ ...EMPTY_GROUP }]);
-    previousDraft.current = restoredDraft ? { ...restoredDraft, key: restoredDraft === nextDraft ? draftKey : guestDraftKey } : null;
-  }, [draftKey, formApi]);
+    previousDraft.current = restoredDraft && draftSourceKey === guestDraftKey ? restoredDraft : null;
+  }, [draftKey, formApi, guestDraftKey]);
 
   const saveDraft = (values, nextGroups = groups) => {
     if (activeDraftKey.current !== draftKey || restoringDraft.current) return;
@@ -210,7 +214,7 @@ const SupplierApplicationForm = () => {
     if (groups.length < SUPPLIER_MAX_GROUPS) {
       const nextGroups = [...groups, { ...EMPTY_GROUP }];
       setGroups(nextGroups);
-      saveDraft(formApi?.getValues() || draft?.values || EMPTY_VALUES, nextGroups);
+      saveDraft(formApi?.getValues() || EMPTY_VALUES, nextGroups);
     }
   };
 
@@ -218,7 +222,7 @@ const SupplierApplicationForm = () => {
     if (groups.length > 1) {
       const nextGroups = groups.filter((_, i) => i !== index);
       setGroups(nextGroups);
-      saveDraft(formApi?.getValues() || draft?.values || EMPTY_VALUES, nextGroups);
+      saveDraft(formApi?.getValues() || EMPTY_VALUES, nextGroups);
     }
   };
 
@@ -226,7 +230,7 @@ const SupplierApplicationForm = () => {
     const updated = [...groups];
     updated[index] = { ...updated[index], [field]: value };
     setGroups(updated);
-    saveDraft(formApi?.getValues() || draft?.values || EMPTY_VALUES, updated);
+    saveDraft(formApi?.getValues() || EMPTY_VALUES, updated);
   };
 
   const handleSubmit = async (values) => {
@@ -316,7 +320,7 @@ const SupplierApplicationForm = () => {
       )}
 
       <Form
-        initValues={draft?.values || EMPTY_VALUES}
+        initValues={EMPTY_VALUES}
         getFormApi={(api) => setFormApi(api)}
         onValueChange={(values) => saveDraft(values)}
         onSubmit={handleSubmit}
