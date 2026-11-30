@@ -1,16 +1,20 @@
 package controller
 
 import (
+	"bytes"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // TestLimitLogTimeRange verifies time range limiting logic
@@ -28,11 +32,11 @@ func TestLimitLogTimeRange(t *testing.T) {
 	now := common.GetTimestamp()
 
 	tests := []struct {
-		name          string
-		start         int64
-		end           int64
-		expectError   bool
-		expectStart   int64
+		name        string
+		start       int64
+		end         int64
+		expectError bool
+		expectStart int64
 	}{
 		{
 			name:        "within range",
@@ -266,61 +270,6 @@ func BenchmarkLimitLogTimeRange(b *testing.B) {
 }
 
 // TestLogFilterApply verifies that skill and user_id filters are properly included in filter struct
-func TestLogFilterApply(t *testing.T) {
-	tests := []struct {
-		name       string
-		filter     model.LogFilter
-		hasSkill   bool
-		hasUserId  bool
-	}{
-		{
-			name: "skill filter with 'used' value",
-			filter: model.LogFilter{
-				Skill: "used",
-			},
-			hasSkill:  true,
-			hasUserId: false,
-		},
-		{
-			name: "skill filter with specific value",
-			filter: model.LogFilter{
-				Skill: "code-interpreter",
-			},
-			hasSkill:  true,
-			hasUserId: false,
-		},
-		{
-			name: "user_id filter",
-			filter: model.LogFilter{
-				UserId: 123,
-			},
-			hasSkill:  false,
-			hasUserId: true,
-		},
-		{
-			name: "combined user_id and skill filters",
-			filter: model.LogFilter{
-				UserId: 456,
-				Skill:  "vision",
-			},
-			hasSkill:  true,
-			hasUserId: true,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			// Verify filter struct contains expected fields
-			if tt.hasSkill {
-				assert.NotEmpty(t, tt.filter.Skill)
-			}
-			if tt.hasUserId {
-				assert.NotZero(t, tt.filter.UserId)
-			}
-		})
-	}
-}
-
 // TestAdminUserIDPrivilege verifies normal users cannot export with user_id filter
 func TestAdminUserIDPrivilege(t *testing.T) {
 	gin.SetMode(gin.TestMode)
@@ -411,90 +360,121 @@ func TestSkillFilterValidation(t *testing.T) {
 	}
 }
 
-// TestExportEndpointUserIsolation verifies regular users cannot export by user_id
-func TestExportEndpointUserIsolation(t *testing.T) {
-	gin.SetMode(gin.TestMode)
+func TestLogExportHTTP(t *testing.T) {
+	oldLogDBType := common.LogDatabaseType()
+	t.Cleanup(func() {
+		common.SetLogDatabaseType(oldLogDBType)
+		model.InitDBColumns()
+	})
+	db := setupAuthCompatibilityDB(t)
+	common.SetLogDatabaseType(common.DatabaseTypeSQLite)
+	model.InitDBColumns()
+	logSetting := operation_setting.GetLogSetting()
+	originalSetting := *logSetting
+	logSetting.UserExportEnabled = true
+	logSetting.MaxRangeDays = 7
+	t.Cleanup(func() { *logSetting = originalSetting })
 
-	// Test that logFilterFromQuery properly isolates user_id for non-admin
-	adminQuery := "user_id=100&skill=used&start_timestamp=1000000&end_timestamp=2000000"
-	adminReq := httptest.NewRequest(http.MethodGet, "/api/log?"+adminQuery, nil)
-	adminCtx, _ := gin.CreateTestContext(httptest.NewRecorder())
-	adminCtx.Request = adminReq
-	adminFilter, adminErr := logFilterFromQuery(adminCtx, true)
+	member := model.User{Username: "export-member", AffCode: "exm1", Status: common.UserStatusEnabled, Role: common.RoleCommonUser, AuthVersion: 1}
+	admin := model.User{Username: "export-admin", AffCode: "exa1", Status: common.UserStatusEnabled, Role: common.RoleAdminUser, AuthVersion: 1}
+	require.NoError(t, db.Create(&member).Error)
+	require.NoError(t, db.Create(&admin).Error)
+	memberSession, err := service.CreateLoginSession(member.Id, "password", "127.0.0.1", "test")
+	require.NoError(t, err)
+	adminSession, err := service.CreateLoginSession(admin.Id, "password", "127.0.0.1", "test")
+	require.NoError(t, err)
 
-	userReq := httptest.NewRequest(http.MethodGet, "/api/log?"+adminQuery, nil)
-	userCtx, _ := gin.CreateTestContext(httptest.NewRecorder())
-	userCtx.Request = userReq
-	userFilter, userErr := logFilterFromQuery(userCtx, false)
+	createdAt := common.GetTimestamp() - 60
+	const legacySkill = `{"prompt_templates":[{"id":8}]}`
+	const generatedSkill = `{"gateway_skills":{"stage":"generation","files":[{"template_id":9,"skill_id":"demo"}]}}`
+	const discoveryOnly = `{"gateway_skills":{"stage":"discovery"},"prompt_templates":[{"id":8}]}`
+	logs := []model.Log{
+		{UserId: member.Id, Group: "target", Other: legacySkill, RequestId: "member-template"},
+		{UserId: member.Id, Group: "target", Other: generatedSkill, RequestId: "member-generation"},
+		{UserId: member.Id, Group: "target", Other: discoveryOnly, RequestId: "member-discovery"},
+		{UserId: member.Id, Group: "target", Other: `{}`, RequestId: "member-no-skill"},
+		{UserId: member.Id, Group: "other", Other: legacySkill, RequestId: "member-other-group"},
+		{UserId: admin.Id, Group: "target", Other: legacySkill, RequestId: "admin-template"},
+	}
+	for index := range logs {
+		logs[index].Type = model.LogTypeConsume
+		logs[index].CreatedAt = createdAt + int64(index)
+	}
+	require.NoError(t, db.Create(&logs).Error)
 
-	// Admin should have no error
-	assert.NoError(t, adminErr)
-	// Admin should have user_id filter
-	assert.Equal(t, 100, adminFilter.UserId)
-	assert.Equal(t, "used", adminFilter.Skill)
+	router := gin.New()
+	router.GET("/api/log/export", middleware.AdminAuth(), ExportAllLogs)
+	router.GET("/api/log/self/export", middleware.UserAuth(), ExportUserLogs)
 
-	// Regular user should NOT have error (skill is valid)
-	assert.NoError(t, userErr)
-	// Regular user should NOT have user_id filter even if passed in query
-	assert.Equal(t, 0, userFilter.UserId)
-	// But skill filter should still work for regular users
-	assert.Equal(t, "used", userFilter.Skill)
-}
-
-// TestExportEndpointInvalidSkillRejection verifies export endpoint returns error for invalid skill
-func TestExportEndpointInvalidSkillRejection(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
-	// Test that invalid skill is rejected in export endpoint, matching list endpoint validation
-	tests := []struct {
-		name        string
-		skill       string
-		expectError bool
+	for _, test := range []struct {
+		name      string
+		path      string
+		token     string
+		wantUser  int
+		wantIDs   []string
+		wantError string
 	}{
 		{
-			name:        "empty skill is valid",
-			skill:       "",
-			expectError: false,
+			name: "reject-invalid-skill-self", path: "/api/log/self/export?skill=invalid",
+			token: memberSession.AccessToken, wantError: "invalid skill filter",
 		},
 		{
-			name:        "skill=used is valid",
-			skill:       "used",
-			expectError: false,
+			name: "reject-invalid-skill-admin", path: "/api/log/export?skill=invalid",
+			token: adminSession.AccessToken, wantError: "invalid skill filter",
 		},
 		{
-			name:        "invalid skill is rejected",
-			skill:       "invalid-value",
-			expectError: true,
+			name: "self-ignores-foreign-user-id", path: fmt.Sprintf("/api/log/self/export?user_id=%d", admin.Id),
+			token: memberSession.AccessToken, wantUser: member.Id,
+			wantIDs: []string{"member-other-group", "member-no-skill", "member-discovery", "member-generation", "member-template"},
 		},
 		{
-			name:        "random skill is rejected",
-			skill:       "random",
-			expectError: true,
+			name: "self-can-filter-skill", path: fmt.Sprintf("/api/log/self/export?user_id=%d&skill=used", admin.Id),
+			token: memberSession.AccessToken, wantUser: member.Id,
+			wantIDs: []string{"member-other-group", "member-generation", "member-template"},
 		},
-	}
+		{
+			name: "admin-intersects-user-skill-group", path: fmt.Sprintf("/api/log/export?user_id=%d&skill=used&group=target", member.Id),
+			token: adminSession.AccessToken, wantUser: member.Id,
+			wantIDs: []string{"member-generation", "member-template"},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			request := httptest.NewRequest(http.MethodGet, test.path, nil)
+			request.Header.Set("Authorization", "Bearer "+test.token)
+			response := httptest.NewRecorder()
+			router.ServeHTTP(response, request)
+			require.Equal(t, http.StatusOK, response.Code, response.Body.String())
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			query := "start_timestamp=1000000&end_timestamp=2000000"
-			if tt.skill != "" {
-				query += "&skill=" + tt.skill
+			lines := bytes.Split(bytes.TrimSpace(response.Body.Bytes()), []byte("\n"))
+			var result struct {
+				Success *bool  `json:"success"`
+				Message string `json:"message"`
+				Data    struct {
+					Count *int `json:"count"`
+				} `json:"data"`
+			}
+			require.NoError(t, common.Unmarshal(lines[len(lines)-1], &result))
+			require.NotNil(t, result.Success, response.Body.String())
+			if test.wantError != "" {
+				assert.False(t, *result.Success)
+				assert.Equal(t, test.wantError, result.Message)
+				assert.Len(t, lines, 1, "非法条件不应输出任何日志行")
+				assert.Contains(t, response.Header().Get("Content-Type"), "application/json")
+				return
 			}
 
-			req := httptest.NewRequest(http.MethodGet, "/api/log/export?"+query, nil)
-			ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
-			ctx.Request = req
-
-			filter, err := logFilterFromQuery(ctx, false)
-
-			if tt.expectError {
-				// Invalid skill should return error, not silently clear
-				assert.Error(t, err, "expected error for skill=%s", tt.skill)
-				assert.Equal(t, model.LogFilter{}, filter, "filter should be empty on error")
-			} else {
-				// Valid skill should not error
-				assert.NoError(t, err, "expected no error for skill=%s", tt.skill)
-				assert.Equal(t, tt.skill, filter.Skill, "skill should be preserved")
+			require.True(t, *result.Success, result.Message)
+			require.NotNil(t, result.Data.Count)
+			assert.Equal(t, len(test.wantIDs), *result.Data.Count)
+			assert.Contains(t, response.Header().Get("Content-Type"), "application/x-ndjson")
+			requestIDs := make([]string, 0, len(lines)-1)
+			for _, line := range lines[:len(lines)-1] {
+				var log model.Log
+				require.NoError(t, common.Unmarshal(line, &log))
+				assert.Equal(t, test.wantUser, log.UserId)
+				requestIDs = append(requestIDs, log.RequestId)
 			}
+			assert.Equal(t, test.wantIDs, requestIDs)
 		})
 	}
 }

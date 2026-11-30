@@ -17,180 +17,135 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 
-import React, { useState } from 'react'
-import { render, waitFor } from '@testing-library/react'
-import { afterEach, test, expect, vi, beforeEach } from 'vitest'
-import { API } from '../../../../../helpers'
+import React from 'react';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { Toast } from '@douyinfe/semi-ui';
+import { API } from '../../../../../helpers';
+import ExportLogsModal from '../ExportLogsModal';
 
-// REAL component import - will catch Hook violations if permission guard before effects
-import ExportLogsModal from '../ExportLogsModal'
+vi.mock('../../../../../helpers/export', async (importOriginal) => ({
+  ...(await importOriginal()),
+  downloadCsv: vi.fn(),
+}));
+
+const fetchExport = vi.fn();
+
+function statusResponse(enabled) {
+  return {
+    data: {
+      success: true,
+      data: { user_log_export_enabled: enabled, log_max_range_days: 7 },
+    },
+  };
+}
+
+function translate(key, options = {}) {
+  return key.replace(/\{\{(\w+)\}\}/g, (_, name) => String(options[name]));
+}
+
+function renderModal(admin) {
+  const onClose = vi.fn();
+  render(
+    <ExportLogsModal
+      showExportModal
+      setShowExportModal={onClose}
+      filters={{
+        model_name: 'export-model',
+        group: 'group-code',
+        skill: 'used',
+        ...(admin ? { user_id: '42' } : {}),
+        start_timestamp: 1,
+        end_timestamp: 2,
+      }}
+      isAdminUser={admin}
+      t={translate}
+    />,
+  );
+  return onClose;
+}
 
 beforeEach(() => {
-  // Mock localStorage if not available in test environment
-  if (!globalThis.localStorage) {
-    globalThis.localStorage = {
-      getItem: vi.fn(),
-      setItem: vi.fn(),
-      removeItem: vi.fn(),
-      clear: vi.fn(),
-    }
-  }
-})
+  fetchExport
+    .mockReset()
+    .mockImplementation(
+      async () => new Response('{"success":true,"data":{"count":0}}\n'),
+    );
+  vi.stubGlobal('fetch', fetchExport);
+});
 
 afterEach(() => {
-  vi.useRealTimers()
-  vi.restoreAllMocks()
-  if (globalThis.localStorage && typeof globalThis.localStorage.clear === 'function') {
-    globalThis.localStorage.clear()
-  }
-})
+  vi.unstubAllGlobals();
+});
 
-test('ExportLogsModal: real mount - async status toggle triggers re-render without Hook errors', async () => {
-  // This test verifies that when userExportEnabled state changes from true to false,
-  // React does NOT error with "Rendered fewer hooks than before" because:
-  // - All hooks (useState, useEffect) are called unconditionally at lines 52-88
-  // - Permission guard (line 91-92) is AFTER hooks, not before
-  // - Component can safely return null without Hook violations
+test('状态在挂载后关闭普通用户导出，移除确认按钮且不产生请求', async () => {
+  const error = vi.spyOn(console, 'error');
+  let resolveStatus;
+  vi.spyOn(API, 'get').mockReturnValue(
+    new Promise((resolve) => {
+      resolveStatus = resolve;
+    }),
+  );
 
-  vi.spyOn(API, 'get').mockResolvedValue({
-    data: {
-      user_log_export_enabled: true,
-      log_max_range_days: 365,
-    },
-  })
+  renderModal(false);
+  const dialog = within(await screen.findByRole('dialog'));
+  const submit = dialog.getByRole('button', { name: '导出' });
+  expect(submit.disabled).toBe(false);
+  expect(API.get).toHaveBeenCalledWith('/api/status');
 
-  function TestWrapper() {
-    const [show, setShow] = useState(true)
+  await act(async () => resolveStatus(statusResponse(false)));
+  await waitFor(() =>
+    expect(screen.queryByRole('button', { name: '导出' })).toBeNull(),
+  );
+  expect(document.body.contains(submit)).toBe(false);
+  fireEvent.click(submit);
+  expect(fetchExport).not.toHaveBeenCalled();
+  expect(error.mock.calls.flat().join(' ')).not.toMatch(
+    /order of Hooks|Rendered (?:fewer|more) hooks/i,
+  );
+});
 
-    return (
-      <ExportLogsModal
-        showExportModal={show}
-        setShowExportModal={setShow}
-        filters={{}}
-        isAdminUser={false}
-        stat={{}}
-        onExport={() => {}}
-        t={(key) => key}
-      />
-    )
-  }
+test.each([
+  { admin: false, endpoint: '/api/log/self/export' },
+  { admin: true, endpoint: '/api/log/export' },
+])(
+  '在 $endpoint 拒绝八天，合法范围保留当前筛选',
+  async ({ admin, endpoint }) => {
+    vi.spyOn(API, 'get').mockResolvedValue(statusResponse(!admin));
+    const showError = vi.spyOn(Toast, 'error');
+    const onClose = renderModal(admin);
+    const dialog = within(await screen.findByRole('dialog'));
+    await dialog.findByText(/最多 7 天/);
 
-  // Initial render: showExportModal=true, API returns userExportEnabled=true
-  // Expected: component renders (guard: !false && !true = false)
-  const { rerender, container } = render(<TestWrapper />)
+    const [start, end] = dialog.getAllByRole('textbox');
+    const submit = dialog.getByRole('button', { name: '导出' });
+    fireEvent.change(start, { target: { value: '2026-01-10' } });
+    fireEvent.change(end, { target: { value: '2026-01-18' } });
+    fireEvent.click(submit);
+    expect(showError).toHaveBeenCalledTimes(1);
+    expect(showError).toHaveBeenCalledWith('时间范围不能超过 7 天');
+    expect(fetchExport).not.toHaveBeenCalled();
 
-  await waitFor(() => {
-    expect(API.get).toHaveBeenCalledWith('/api/status')
-  })
-
-  // If we got here without Hook errors, permission guard is correctly placed
-  // Component should render on first mount
-  expect(container).toBeDefined()
-})
-
-test('ExportLogsModal: 7-day max range configuration limits export request', async () => {
-  // This test verifies that maxDays from /api/status is used in validation
-  // When maxDays=7, date ranges > 7 days should be rejected
-
-  vi.spyOn(API, 'get').mockResolvedValue({
-    data: {
-      user_log_export_enabled: true,
-      log_max_range_days: 7,
-    },
-  })
-
-  const { container } = render(
-    <ExportLogsModal
-      showExportModal={true}
-      setShowExportModal={() => {}}
-      filters={{}}
-      isAdminUser={false}
-      stat={{}}
-      onExport={() => {}}
-      t={(key, vars) => {
-        // Provide i18n for validation errors
-        const translations = {
-          '时间范围不能超过 {{days}} 天': `Range cannot exceed ${vars?.days || 7} days`,
-          '已导出': 'Exported',
-          '选择时间范围': 'Select range',
-        }
-        return translations[key] || key
-      }}
-    />
-  )
-
-  // Wait for async /api/status to complete and state update
-  await waitFor(() => {
-    expect(API.get).toHaveBeenCalledWith('/api/status')
-  })
-
-  // Component receives maxDays=7 from state (line 68)
-  // User interface should show "最多 7 天" limit
-  // When validateDateRange() is called (line 110):
-  //   if (rangeMs > maxDays * 24 * 60 * 60 * 1000) return error
-  expect(container).toBeDefined()
-})
-
-test('ExportLogsModal: permission guard blocks non-admin when userExportEnabled=false', async () => {
-  // This test verifies that after async status update sets userExportEnabled=false,
-  // permission guard at line 91 returns null, triggering re-render.
-  // No Hook errors should occur because hooks were all called before the guard.
-
-  vi.spyOn(API, 'get').mockResolvedValue({
-    data: {
-      user_log_export_enabled: false,
-      log_max_range_days: 365,
-    },
-  })
-
-  const { container } = render(
-    <ExportLogsModal
-      showExportModal={true}
-      setShowExportModal={() => {}}
-      filters={{}}
-      isAdminUser={false}
-      stat={{}}
-      onExport={() => {}}
-      t={(key) => key}
-    />
-  )
-
-  await waitFor(() => {
-    expect(API.get).toHaveBeenCalledWith('/api/status')
-  })
-
-  // After state update: userExportEnabled=false (from API)
-  // Guard check: !false && !false = true, so return null (line 91-92)
-  // Component should return null without Hook errors
-  expect(container).toBeDefined()
-})
-
-test('ExportLogsModal: admin override renders even when userExportEnabled=false', async () => {
-  // Admin should render even when export is disabled (line 91: !isAdminUser is false for admin)
-
-  vi.spyOn(API, 'get').mockResolvedValue({
-    data: {
-      user_log_export_enabled: false,
-      log_max_range_days: 365,
-    },
-  })
-
-  const { container } = render(
-    <ExportLogsModal
-      showExportModal={true}
-      setShowExportModal={() => {}}
-      filters={{}}
-      isAdminUser={true}
-      stat={{}}
-      onExport={() => {}}
-      t={(key) => key}
-    />
-  )
-
-  await waitFor(() => {
-    expect(API.get).toHaveBeenCalledWith('/api/status')
-  })
-
-  // Admin render: !true && !false = false, so does NOT return null
-  expect(container).toBeDefined()
-})
+    fireEvent.change(end, { target: { value: '2026-01-16' } });
+    fireEvent.click(submit);
+    await waitFor(() => expect(onClose).toHaveBeenCalledWith(false));
+    expect(fetchExport).toHaveBeenCalledTimes(1);
+    const url = new URL(fetchExport.mock.calls[0][0], 'http://localhost');
+    expect(url.pathname).toBe(endpoint);
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      model_name: 'export-model',
+      group: 'group-code',
+      skill: 'used',
+      ...(admin ? { user_id: '42' } : {}),
+      start_timestamp: String(new Date(2026, 0, 10).getTime() / 1000),
+      end_timestamp: String(new Date(2026, 0, 16).getTime() / 1000),
+    });
+  },
+);

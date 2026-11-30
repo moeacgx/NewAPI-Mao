@@ -64,11 +64,12 @@ const ExportLogsModal = ({
     const loadConfig = async () => {
       try {
         const res = await API.get('/api/status')
-        if (res?.data?.log_max_range_days) {
-          setMaxDays(res.data.log_max_range_days)
+        const config = res?.data?.success ? res.data.data : undefined
+        if (config?.log_max_range_days) {
+          setMaxDays(config.log_max_range_days)
         }
-        if (typeof res?.data?.user_log_export_enabled === 'boolean') {
-          setUserExportEnabled(res.data.user_log_export_enabled)
+        if (typeof config?.user_log_export_enabled === 'boolean') {
+          setUserExportEnabled(config.user_log_export_enabled)
         }
       } catch {
         // Keep default if config fetch fails

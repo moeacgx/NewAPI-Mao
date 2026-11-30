@@ -1028,13 +1028,6 @@ func (f LogFilter) Apply(tx *gorm.DB) (*gorm.DB, error) {
 	if f.Group != "" {
 		tx = tx.Where("logs."+logGroupCol+" = ?", f.Group)
 	}
-	if f.Skill != "" {
-		if f.Skill == "used" {
-			tx = tx.Where("logs.skill != '' AND logs.skill IS NOT NULL")
-		} else {
-			tx = tx.Where("logs.skill = ?", f.Skill)
-		}
-	}
 	if f.UserId != 0 {
 		tx = tx.Where("logs.user_id = ?", f.UserId)
 	}
@@ -1050,7 +1043,7 @@ func StreamAllLogs(ctx context.Context, filter LogFilter, role int, fn func(*Log
 		return err
 	}
 	channelNames := make(map[int]string)
-	return streamLogs(tx, "logs.created_at desc, logs.id desc", func(log *Log) error {
+	return streamLogs(tx, "logs.created_at desc, logs.id desc", filter.Skill, func(log *Log) error {
 		stripTopupLogIP(log)
 		if log.ChannelId != 0 {
 			name, ok := channelNames[log.ChannelId]
@@ -1087,7 +1080,7 @@ func StreamUserLogs(ctx context.Context, userId int, filter LogFilter, fn func(*
 		return err
 	}
 	count := 0
-	return streamLogs(tx, "logs.id desc", func(log *Log) error {
+	return streamLogs(tx, "logs.id desc", filter.Skill, func(log *Log) error {
 		count++
 		log.Id = count
 		stripTopupLogIP(log)
@@ -1112,11 +1105,15 @@ func StreamUserLogs(ctx context.Context, userId int, filter LogFilter, fn func(*
 	})
 }
 
-func streamLogs(tx *gorm.DB, order string, fn func(*Log) error) error {
+func streamLogs(tx *gorm.DB, order, skill string, fn func(*Log) error) error {
 	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
 		order = clickHouseLogOrder("logs.")
 	}
-	rows, err := tx.Model(&Log{}).Order(order).Rows()
+	tx = tx.Order(order)
+	if skill == "used" {
+		return visitSkillLogs(tx, fn)
+	}
+	rows, err := tx.Model(&Log{}).Rows()
 	if err != nil {
 		return err
 	}
