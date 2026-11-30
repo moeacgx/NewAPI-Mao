@@ -203,6 +203,7 @@ export const useLogsData = () => {
     useState(null);
   const [showParamOverrideModal, setShowParamOverrideModal] = useState(false);
   const [paramOverrideTarget, setParamOverrideTarget] = useState(null);
+  const [showExportModal, setShowExportModal] = useState(false);
 
   // Initialize default column visibility
   const initDefaultColumns = () => {
@@ -1140,6 +1141,8 @@ export const useLogsData = () => {
     showParamOverrideModal,
     setShowParamOverrideModal,
     paramOverrideTarget,
+    showExportModal,
+    setShowExportModal,
 
     // Functions
     loadLogs,
