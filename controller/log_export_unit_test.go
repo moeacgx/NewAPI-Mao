@@ -85,59 +85,73 @@ func TestLogFilterFromQuery(t *testing.T) {
 		name        string
 		query       map[string]string
 		all         bool
+		expectError bool
 		check       func(*testing.T, model.LogFilter)
 	}{
 		{
-			name:  "basic filter",
-			query: map[string]string{"model_name": "gpt-4", "type": "1"},
-			all:   false,
+			name:        "basic filter",
+			query:       map[string]string{"model_name": "gpt-4", "type": "1"},
+			all:         false,
+			expectError: false,
 			check: func(t *testing.T, f model.LogFilter) {
 				assert.Equal(t, "gpt-4", f.ModelName)
 				assert.Equal(t, 1, f.Type)
 			},
 		},
 		{
-			name:  "admin filter with username",
-			query: map[string]string{"username": "alice", "type": "2"},
-			all:   true,
+			name:        "admin filter with username",
+			query:       map[string]string{"username": "alice", "type": "2"},
+			all:         true,
+			expectError: false,
 			check: func(t *testing.T, f model.LogFilter) {
 				assert.Equal(t, "alice", f.Username)
 				assert.Equal(t, 2, f.Type)
 			},
 		},
 		{
-			name:  "user_id filter admin only",
-			query: map[string]string{"user_id": "123"},
-			all:   true,
+			name:        "user_id filter admin only",
+			query:       map[string]string{"user_id": "123"},
+			all:         true,
+			expectError: false,
 			check: func(t *testing.T, f model.LogFilter) {
 				assert.Equal(t, 123, f.UserId)
 			},
 		},
 		{
-			name:  "user_id filter ignored for non-admin",
-			query: map[string]string{"user_id": "123"},
-			all:   false,
+			name:        "user_id filter ignored for non-admin",
+			query:       map[string]string{"user_id": "123"},
+			all:         false,
+			expectError: false,
 			check: func(t *testing.T, f model.LogFilter) {
 				assert.Equal(t, 0, f.UserId)
 			},
 		},
 		{
-			name:  "skill filter available to all",
-			query: map[string]string{"skill": "used"},
-			all:   false,
+			name:        "skill filter available to all",
+			query:       map[string]string{"skill": "used"},
+			all:         false,
+			expectError: false,
 			check: func(t *testing.T, f model.LogFilter) {
 				assert.Equal(t, "used", f.Skill)
 			},
 		},
 		{
-			name:  "admin combined user_id and skill filter",
-			query: map[string]string{"user_id": "456", "skill": "used", "group": "default"},
-			all:   true,
+			name:        "admin combined user_id and skill filter",
+			query:       map[string]string{"user_id": "456", "skill": "used", "group": "default"},
+			all:         true,
+			expectError: false,
 			check: func(t *testing.T, f model.LogFilter) {
 				assert.Equal(t, 456, f.UserId)
 				assert.Equal(t, "used", f.Skill)
 				assert.Equal(t, "default", f.Group)
 			},
+		},
+		{
+			name:        "invalid skill is rejected",
+			query:       map[string]string{"skill": "invalid-value"},
+			all:         false,
+			expectError: true,
+			check:       func(t *testing.T, f model.LogFilter) {},
 		},
 	}
 
@@ -156,8 +170,13 @@ func TestLogFilterFromQuery(t *testing.T) {
 			ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
 			ctx.Request = req
 
-			filter := logFilterFromQuery(ctx, tt.all)
-			tt.check(t, filter)
+			filter, err := logFilterFromQuery(ctx, tt.all)
+			if tt.expectError {
+				assert.Error(t, err)
+			} else {
+				assert.NoError(t, err)
+				tt.check(t, filter)
+			}
 		})
 	}
 }
@@ -229,7 +248,7 @@ func BenchmarkLogFilterFromQuery(b *testing.B) {
 
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		_ = logFilterFromQuery(ctx, false)
+		_, _ = logFilterFromQuery(ctx, false)
 	}
 }
 
@@ -332,7 +351,8 @@ func TestAdminUserIDPrivilege(t *testing.T) {
 			ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
 			ctx.Request = req
 
-			filter := logFilterFromQuery(ctx, tt.isAdmin)
+			filter, err := logFilterFromQuery(ctx, tt.isAdmin)
+			assert.NoError(t, err)
 			assert.Equal(t, tt.expectID, filter.UserId)
 		})
 	}
@@ -343,29 +363,34 @@ func TestSkillFilterValidation(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
 	tests := []struct {
-		name       string
-		query      string
+		name        string
+		query       string
 		expectSkill string
+		expectError bool
 	}{
 		{
 			name:        "empty skill",
 			query:       "skill=",
 			expectSkill: "",
+			expectError: false,
 		},
 		{
 			name:        "skill=used",
-			expectSkill: "used",
 			query:       "skill=used",
+			expectSkill: "used",
+			expectError: false,
 		},
 		{
 			name:        "invalid skill is rejected",
 			query:       "skill=invalid-value",
 			expectSkill: "",
+			expectError: true,
 		},
 		{
 			name:        "no skill param",
 			query:       "",
 			expectSkill: "",
+			expectError: false,
 		},
 	}
 
@@ -375,8 +400,13 @@ func TestSkillFilterValidation(t *testing.T) {
 			ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
 			ctx.Request = req
 
-			filter := logFilterFromQuery(ctx, false)
-			assert.Equal(t, tt.expectSkill, filter.Skill)
+			filter, err := logFilterFromQuery(ctx, false)
+			if tt.expectError {
+				assert.Error(t, err)
+			} else {
+				assert.NoError(t, err)
+				assert.Equal(t, tt.expectSkill, filter.Skill)
+			}
 		})
 	}
 }
@@ -390,17 +420,21 @@ func TestExportEndpointUserIsolation(t *testing.T) {
 	adminReq := httptest.NewRequest(http.MethodGet, "/api/log?"+adminQuery, nil)
 	adminCtx, _ := gin.CreateTestContext(httptest.NewRecorder())
 	adminCtx.Request = adminReq
-	adminFilter := logFilterFromQuery(adminCtx, true)
+	adminFilter, adminErr := logFilterFromQuery(adminCtx, true)
 
 	userReq := httptest.NewRequest(http.MethodGet, "/api/log?"+adminQuery, nil)
 	userCtx, _ := gin.CreateTestContext(httptest.NewRecorder())
 	userCtx.Request = userReq
-	userFilter := logFilterFromQuery(userCtx, false)
+	userFilter, userErr := logFilterFromQuery(userCtx, false)
 
+	// Admin should have no error
+	assert.NoError(t, adminErr)
 	// Admin should have user_id filter
 	assert.Equal(t, 100, adminFilter.UserId)
 	assert.Equal(t, "used", adminFilter.Skill)
 
+	// Regular user should NOT have error (skill is valid)
+	assert.NoError(t, userErr)
 	// Regular user should NOT have user_id filter even if passed in query
 	assert.Equal(t, 0, userFilter.UserId)
 	// But skill filter should still work for regular users
