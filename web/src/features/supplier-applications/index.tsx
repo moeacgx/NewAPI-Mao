@@ -20,7 +20,6 @@ import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { AuthenticatedLayout } from '@/components/layout/components/authenticated-layout'
-import { PublicLayout } from '@/components/layout/components/public-layout'
 import { SectionPageLayout } from '@/components/layout/components/section-page-layout'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Card, CardContent } from '@/components/ui/card'
@@ -28,6 +27,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useAuthStore } from '@/stores/auth-store'
 
 import { SupplierApplicationForm } from './application-form'
+import { SupplierApplicationsGuestLayout } from './guest-layout'
 import { MySupplierSubmissions } from './my-submissions'
 
 export function SupplierApplications() {
@@ -62,20 +62,25 @@ export function SupplierApplications() {
     </>
   )
 
-  // Anonymous visitors keep the public site navigation. The signed-in app shell
-  // pulls account-scoped sidebar data, so it only mounts after authentication.
+  // Anonymous visitors keep the public navigation in the same console shell.
+  // The signed-in app shell pulls account-scoped sidebar data, so it only
+  // mounts after authentication.
   if (!isAuthenticated) {
     return (
-      <PublicLayout>
-        <div className='mx-auto w-full max-w-3xl space-y-4'>
-          <h1 className='text-xl font-bold tracking-tight sm:text-2xl'>
+      <SupplierApplicationsGuestLayout>
+        <SectionPageLayout>
+          <SectionPageLayout.Title>
             {t('Supplier Application')}
-          </h1>
-          <Card>
-            <CardContent>{panels}</CardContent>
-          </Card>
-        </div>
-      </PublicLayout>
+          </SectionPageLayout.Title>
+          <SectionPageLayout.Content>
+            <div className='space-y-4'>
+              <Card>
+                <CardContent>{panels}</CardContent>
+              </Card>
+            </div>
+          </SectionPageLayout.Content>
+        </SectionPageLayout>
+      </SupplierApplicationsGuestLayout>
     )
   }
 

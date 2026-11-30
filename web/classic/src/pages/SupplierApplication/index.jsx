@@ -30,14 +30,10 @@ const { Title } = Typography;
 const SupplierApplication = () => {
   const { t } = useTranslation();
   const user = readStoredUser();
-  // 未登录访问时页面没有控制台侧栏，内容收束到公开页面的可读列宽。
-  const pageContainerClassName = user?.token
-    ? 'classic-console-page-container'
-    : 'classic-console-page-container is-public';
 
   return (
     <main className='classic-console-page'>
-      <div className={pageContainerClassName}>
+      <div className='classic-console-page-container'>
         <section className='classic-console-panel'>
           <div className='classic-console-panel-header flex items-center gap-2 px-4 py-3 text-blue-500'>
             <Briefcase size={20} />
@@ -46,25 +42,18 @@ const SupplierApplication = () => {
             </Title>
           </div>
           <div className='classic-console-panel-content'>
-            {user?.token ? (
-              <Tabs
-                type='line'
-                className='supplier-application-tabs'
-                defaultActiveKey='submit'
-              >
-                <Tabs.TabPane tab={t('Submit a quote')} itemKey='submit'>
-                  <SupplierApplicationForm />
-                </Tabs.TabPane>
-                <Tabs.TabPane
-                  tab={t('My submissions')}
-                  itemKey='my-submissions'
-                >
-                  <MySupplierSubmissions />
-                </Tabs.TabPane>
-              </Tabs>
-            ) : (
-              <SupplierApplicationForm />
-            )}
+            {user?.token ? <Tabs
+              type='line'
+              className='supplier-application-tabs'
+              defaultActiveKey='submit'
+            >
+              <Tabs.TabPane tab={t('Submit a quote')} itemKey='submit'>
+                <SupplierApplicationForm />
+              </Tabs.TabPane>
+              <Tabs.TabPane tab={t('My submissions')} itemKey='my-submissions'>
+                <MySupplierSubmissions />
+              </Tabs.TabPane>
+            </Tabs> : <SupplierApplicationForm />}
           </div>
         </section>
       </div>

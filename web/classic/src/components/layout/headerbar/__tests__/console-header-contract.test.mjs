@@ -5,6 +5,7 @@ import {
   getConsoleSidebarToggleState,
   isConsolePath,
   isConsoleHomePath,
+  isPublicConsolePath,
   shouldRenderConsoleSidebar,
   shouldRenderConsoleSidebarToggle,
 } from '../consoleHeaderBehavior.js';
@@ -135,14 +136,36 @@ test('PageLayout 将唯一侧栏状态传给 HeaderBar 和 SiderBar', () => {
   assert.doesNotMatch(headerHookSource, /useSidebarCollapsed/);
 });
 
-test('公开控制台路由（供货商申请）未登录时不挂载侧栏，登录后恢复既有行为', () => {
-  // 匿名：桌面和移动端都不挂载侧栏，避免触发 /api/user/self 等账号级请求。
+test('公开控制台路径只匹配供货商申请页', () => {
+  assert.equal(isPublicConsolePath('/console/supplier-applications'), true);
+  assert.equal(isPublicConsolePath('/console/supplier-applications/'), true);
+  assert.equal(
+    isPublicConsolePath('/console/supplier-application-management'),
+    false,
+  );
+  assert.equal(isPublicConsolePath('/console/token'), false);
+  assert.equal(isPublicConsolePath('/console'), false);
+});
+
+test('访客在公开控制台路由上保留侧栏，登录后沿用既有桌面/移动规则', () => {
+  // 匿名访客在公开路由桌面常驻，移动端仅在抽屉展开时出现。
   assert.equal(
     shouldRenderConsoleSidebar({
       isConsoleRoute: true,
       isMobile: false,
       drawerOpen: false,
       hasUser: false,
+      allowGuest: true,
+    }),
+    true,
+  );
+  assert.equal(
+    shouldRenderConsoleSidebar({
+      isConsoleRoute: true,
+      isMobile: true,
+      drawerOpen: false,
+      hasUser: false,
+      allowGuest: true,
     }),
     false,
   );
@@ -152,10 +175,22 @@ test('公开控制台路由（供货商申请）未登录时不挂载侧栏，�
       isMobile: true,
       drawerOpen: true,
       hasUser: false,
+      allowGuest: true,
+    }),
+    true,
+  );
+  // 其它控制台路由没有访客许可，匿名时不挂载侧栏。
+  assert.equal(
+    shouldRenderConsoleSidebar({
+      isConsoleRoute: true,
+      isMobile: false,
+      drawerOpen: false,
+      hasUser: false,
+      allowGuest: false,
     }),
     false,
   );
-  // 登录：沿用原有桌面常驻、移动端抽屉展开的规则。
+  // 登录后与原规则一致。
   assert.equal(
     shouldRenderConsoleSidebar({
       isConsoleRoute: true,
@@ -173,15 +208,6 @@ test('公开控制台路由（供货商申请）未登录时不挂载侧栏，�
       hasUser: true,
     }),
     false,
-  );
-  assert.equal(
-    shouldRenderConsoleSidebar({
-      isConsoleRoute: true,
-      isMobile: true,
-      drawerOpen: true,
-      hasUser: true,
-    }),
-    true,
   );
   assert.equal(
     shouldRenderConsoleSidebar({
@@ -194,18 +220,25 @@ test('公开控制台路由（供货商申请）未登录时不挂载侧栏，�
   );
 });
 
-test('PageLayout 与 HeaderBar 用登录态决定公开路由的控制台外壳', () => {
+test('PageLayout 在公开路由切换访客侧栏，HeaderBar 保持控制台页头', () => {
   const pageLayoutSource = readSource('../../PageLayout.jsx');
   const headerBarSource = readSource('../index.jsx');
+  const guestSiderSource = readSource('../../GuestSiderBar.jsx');
 
   assert.match(pageLayoutSource, /shouldRenderConsoleSidebar\(\{/);
-  assert.match(pageLayoutSource, /hasUser: Boolean\(userState\?\.user\)/);
-  assert.doesNotMatch(
+  assert.match(pageLayoutSource, /allowGuest: isGuestConsoleRoute/);
+  assert.match(
     pageLayoutSource,
-    /const showSider = isConsoleRoute && \(!isMobile \|\| drawerOpen\)/,
+    /!hasUser && isPublicConsolePath\(location\.pathname\)/,
   );
+  assert.match(pageLayoutSource, /<SiderBar[\s\S]*?<GuestSiderBar/);
+  // 访客侧栏不挂载账号侧栏，因此没有用户、扩展等账号级请求。
+  assert.doesNotMatch(guestSiderSource, /helpers\/api/i);
+  assert.doesNotMatch(guestSiderSource, /\bAPI\.(get|post|put|delete)\b/);
+  assert.doesNotMatch(guestSiderSource, /useSidebar\b/);
+  assert.doesNotMatch(guestSiderSource, /useUserPermissions/);
   assert.match(
     headerBarSource,
-    /location\.pathname === '\/notification-center'\) &&\s*Boolean\(userState\.user\)/,
+    /const isConsoleShellRoute =\s*isConsoleRoute \|\| location\.pathname === '\/notification-center';/,
   );
 });

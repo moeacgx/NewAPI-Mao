@@ -17,7 +17,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { createElement, forwardRef, type ComponentProps, type MouseEvent } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -87,8 +88,10 @@ vi.mock('@/hooks/use-notifications', () => ({
 }))
 vi.mock('@/hooks/use-top-nav-links', () => ({
   useTopNavLinks: () => [
-    { title: 'Supplier Application', href: '/supplier-applications' },
     { title: 'Home', href: '/' },
+    { title: 'Console', href: '/dashboard' },
+    { title: 'Supplier Application', href: '/supplier-applications' },
+    { title: 'Private Reports', href: '/private-reports', requiresAuth: true },
   ],
 }))
 
@@ -111,28 +114,55 @@ afterEach(() => {
 })
 
 describe('Default 供货商申请页面外框', () => {
-  it('匿名访问使用站点公共导航，不挂载控制台侧栏、不重定向也不读取私有申请数据', async () => {
+  it('匿名访问复用控制台侧栏与公共导航，隐藏私有菜单且不读取账号数据', async () => {
     renderPage()
 
+    const sidebar = document.querySelector('[data-sidebar="sidebar"]')
+    expect(sidebar).toBeInstanceOf(HTMLElement)
     expect(screen.getByRole('banner')).toBeInTheDocument()
+    const sidebarQueries = within(sidebar as HTMLElement)
     expect(
-      screen.getByRole('link', { name: 'Supplier Application' })
+      sidebarQueries.getByRole('link', { name: 'Supplier Application' })
     ).toHaveAttribute('href', '/supplier-applications')
+    expect(sidebarQueries.getByRole('link', { name: 'Home' })).toBeVisible()
+    // Private entries stay out of the guest sidebar and the guest top navigation.
+    expect(sidebarQueries.queryByRole('link', { name: 'Console' })).toBeNull()
     expect(
-      screen.getByRole('heading', { level: 1, name: 'Supplier Application' })
+      sidebarQueries.queryByRole('link', { name: 'Private Reports' })
+    ).toBeNull()
+    expect(screen.queryByRole('link', { name: 'Private Reports' })).toBeNull()
+
+    expect(
+      screen.getByRole('heading', { level: 2, name: 'Supplier Application' })
     ).toBeInTheDocument()
     expect(screen.getByText('Site information')).toBeInTheDocument()
-
-    expect(document.querySelector('[data-sidebar="sidebar"]')).toBeNull()
     expect(screen.queryByRole('tab', { name: 'My submissions' })).toBeNull()
-    expect(screen.queryByRole('link', { name: 'Skip to Main' })).toBeNull()
     expect(navigate).not.toHaveBeenCalled()
     expect(api.get).not.toHaveBeenCalledWith(
       '/api/supplier-applications',
       expect.anything()
     )
     expect(api.get).not.toHaveBeenCalledWith('/api/user/self', expect.anything())
+    expect(api.get).not.toHaveBeenCalledWith('/api/extensions', expect.anything())
     expect(api.post).not.toHaveBeenCalled()
+  })
+
+  it('匿名访问时侧栏开关可用，能收起与展开侧栏', async () => {
+    const user = userEvent.setup()
+    renderPage()
+
+    const shell = document.querySelector('[data-slot="sidebar"]')
+    expect(shell).toHaveAttribute('data-state', 'expanded')
+    // The header trigger is the entry visitors use on narrow screens; the rail
+    // duplicates the same action on desktop, so target the header button.
+    const toggle = document.querySelector<HTMLElement>(
+      '[data-slot="sidebar-trigger"]'
+    )
+    if (!toggle) throw new Error('Sidebar trigger was not rendered')
+    await user.click(toggle)
+    expect(shell).toHaveAttribute('data-state', 'collapsed')
+    await user.click(toggle)
+    expect(shell).toHaveAttribute('data-state', 'expanded')
   })
 
   it('登录后换用正常控制台外框，保留侧栏与我的提交标签', async () => {

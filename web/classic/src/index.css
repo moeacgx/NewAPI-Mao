@@ -53,12 +53,6 @@ body {
   padding: 0 8px;
 }
 
-/* 允许匿名访问的公开控制台页面没有侧栏，内容收束为公开页面的可读列宽。 */
-.classic-console-page-container.is-public {
-  max-width: 960px;
-  margin: 0 auto;
-}
-
 /* 后台业务模块统一使用明确边界，页面外壳平铺不影响模块可识别性。 */
 .classic-console-panel {
   overflow: hidden;
