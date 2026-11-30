@@ -1,12 +1,18 @@
 package common
 
 import (
+	"bufio"
+	"context"
+	"io"
+	"net"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/alicebob/miniredis/v2"
+	miniredisserver "github.com/alicebob/miniredis/v2/server"
 	"github.com/go-redis/redis/v8"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -23,6 +29,99 @@ func setupEmailVerificationRedisTest(t *testing.T) (*miniredis.Miniredis, *redis
 	})
 	t.Cleanup(func() { require.NoError(t, client.Close()) })
 	return server, client
+}
+
+type emailVerificationDropConsumeReplyConn struct {
+	net.Conn
+	reader  *bufio.Reader
+	dropped *atomic.Bool
+}
+
+func (conn *emailVerificationDropConsumeReplyConn) Read(buffer []byte) (int, error) {
+	if !conn.dropped.Load() {
+		const successReply = ":1\r\n"
+		reply, err := conn.reader.Peek(len(successReply))
+		if err == nil && string(reply) == successReply && conn.dropped.CompareAndSwap(false, true) {
+			_ = conn.Close()
+			return 0, io.EOF
+		}
+	}
+	return conn.reader.Read(buffer)
+}
+
+func TestConsumeEmailVerificationCodeRedisLostReplyIsStorageFailure(t *testing.T) {
+	for _, test := range []struct {
+		name         string
+		scriptCached bool
+	}{
+		{name: "cached_script", scriptCached: true},
+		{name: "first_use"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			server, client := setupEmailVerificationRedisTest(t)
+			const email, code = "lost-reply@example.com", "987654"
+			require.NoError(t, RegisterEmailVerificationCode(email, code))
+			if test.scriptCached {
+				require.NoError(t, consumeEmailVerificationCodeScript.Load(context.Background(), client).Err())
+			}
+			var evalShaCalls, evalCalls atomic.Int32
+			server.Server().SetPreHook(func(_ *miniredisserver.Peer, command string, _ ...string) bool {
+				switch command {
+				case "EVALSHA":
+					evalShaCalls.Add(1)
+				case "EVAL":
+					evalCalls.Add(1)
+				}
+				return false
+			})
+			var dropped atomic.Bool
+			dialer := net.Dialer{}
+			faultClient := redis.NewClient(&redis.Options{
+				Addr: server.Addr(),
+				Dialer: func(ctx context.Context, network, address string) (net.Conn, error) {
+					conn, err := dialer.DialContext(ctx, network, address)
+					if err != nil {
+						return nil, err
+					}
+					return &emailVerificationDropConsumeReplyConn{Conn: conn, reader: bufio.NewReader(conn), dropped: &dropped}, nil
+				},
+			})
+			RDB = faultClient
+			t.Cleanup(func() { require.NoError(t, faultClient.Close()) })
+			require.Positive(t, faultClient.Options().MaxRetries)
+
+			consumed, err := ConsumeEmailVerificationCode(email, code)
+			assert.True(t, dropped.Load())
+			assert.False(t, consumed)
+			assert.ErrorIs(t, err, ErrEmailVerificationStoreUnavailable)
+			assert.EqualValues(t, 1, evalShaCalls.Load())
+			if test.scriptCached {
+				assert.Zero(t, evalCalls.Load())
+			} else {
+				assert.EqualValues(t, 1, evalCalls.Load())
+			}
+			assert.Equal(t, client.Options().MaxRetries, faultClient.Options().MaxRetries)
+			valid, err := VerifyEmailVerificationCode(email, code)
+			require.NoError(t, err)
+			assert.False(t, valid)
+		})
+	}
+}
+
+func TestConsumeEmailVerificationCodeRedisFirstUse(t *testing.T) {
+	_, client := setupEmailVerificationRedisTest(t)
+	ctx := context.Background()
+	const email, code = "first-use@example.com", "112233"
+	require.NoError(t, RegisterEmailVerificationCode(email, code))
+	loaded, err := consumeEmailVerificationCodeScript.Exists(ctx, client).Result()
+	require.NoError(t, err)
+	require.Equal(t, []bool{false}, loaded)
+	consumed, err := ConsumeEmailVerificationCode(email, code)
+	require.NoError(t, err)
+	assert.True(t, consumed)
+	consumed, err = ConsumeEmailVerificationCode(email, code)
+	require.NoError(t, err)
+	assert.False(t, consumed)
 }
 
 func TestEmailVerificationRedisIsSharedAcrossInstancesAndExpiresWithoutRenewal(t *testing.T) {

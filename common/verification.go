@@ -127,10 +127,23 @@ func consumeEmailVerificationCodeFromRedis(client *redis.Client, email string, c
 	if client == nil || CryptoSecret == "" {
 		return false, ErrEmailVerificationStoreUnavailable
 	}
+	options := *client.Options()
+	options.MaxRetries = -1
+	options.PoolSize = 1
+	options.MinIdleConns = 0
+	options.IdleCheckFrequency = -1
+	if options.ReadTimeout == 0 {
+		options.ReadTimeout = -1
+	}
+	if options.WriteTimeout == 0 {
+		options.WriteTimeout = -1
+	}
+	consumeClient := redis.NewClient(&options)
+	defer consumeClient.Close()
 	key, expected := emailVerificationRedisRecord(email, code)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	consumed, err := consumeEmailVerificationCodeScript.Run(ctx, client, []string{key}, expected).Int64()
+	consumed, err := consumeEmailVerificationCodeScript.Run(ctx, consumeClient, []string{key}, expected).Int64()
 	if err != nil {
 		return false, ErrEmailVerificationStoreUnavailable
 	}
