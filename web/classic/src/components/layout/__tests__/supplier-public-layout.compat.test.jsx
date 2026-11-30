@@ -52,12 +52,13 @@ import PageLayout from '../PageLayout';
 
 const statusPayload = {
   setup: true,
+  docs_link: 'https://docs.example.com/guide',
   HeaderNavModules: JSON.stringify({
     home: true,
     console: true,
     pricing: { enabled: true, requireAuth: false },
     supplier_application: true,
-    docs: false,
+    docs: true,
     about: true,
     customItems: [
       // 自定义公开入口与未标记 requireAuth 的私有目标并存，访客侧栏只能
@@ -73,6 +74,30 @@ const statusPayload = {
         id: 'private-ops',
         title: 'Private Ops',
         url: '/console/ops',
+        enabled: true,
+        requireAuth: false,
+      },
+      {
+        // 内部相对路径 + 新标签打开，external 标记不能当作公开凭据。
+        id: 'private-ops-tab',
+        title: 'Private Ops Tab',
+        url: '/console/ops-tab',
+        enabled: true,
+        requireAuth: false,
+        openInNewTab: true,
+      },
+      {
+        // 同源绝对 URL 也要走同一套路径规则。
+        id: 'same-origin-private',
+        title: 'Same Origin Private',
+        url: `${window.location.origin}/console/affiliate-admin`,
+        enabled: true,
+        requireAuth: false,
+      },
+      {
+        id: 'private-affiliate-admin',
+        title: 'Affiliate Admin',
+        url: '/console/affiliate-admin',
         enabled: true,
         requireAuth: false,
       },
@@ -137,9 +162,18 @@ describe('Classic 供货商申请公开页面外框', () => {
     expect(within(sidebar).getByText('Supplier Application')).not.toBeNull();
     expect(within(sidebar).getByText('首页')).not.toBeNull();
     expect(within(sidebar).getByText('Public Guide')).not.toBeNull();
-    // 控制台入口属于私有菜单，未标记 requireAuth 的私有自定义目标同样不显示。
+    // 控制台入口属于私有菜单，未标记 requireAuth 的私有自定义目标同样不显示；
+    // 内部新标签链接和同源绝对 URL 也不能绕过路径规则。
     expect(within(sidebar).queryByText('控制台')).toBeNull();
     expect(within(sidebar).queryByText('Private Ops')).toBeNull();
+    expect(within(sidebar).queryByText('Private Ops Tab')).toBeNull();
+    expect(within(sidebar).queryByText('Affiliate Admin')).toBeNull();
+    expect(within(sidebar).queryByText('Same Origin Private')).toBeNull();
+    // 真正的外部文档链接仍保留。
+    const docsText = within(sidebar).getByText('文档');
+    expect(docsText.closest('a').getAttribute('href')).toBe(
+      'https://docs.example.com/guide',
+    );
     // 侧栏是访客版本，账号侧栏的接口不会发出。
     const urls = requestedUrls();
     expect(urls).not.toContain('/api/user/self');

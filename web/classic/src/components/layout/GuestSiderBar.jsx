@@ -77,12 +77,22 @@ const PRIVATE_NAV_PREFIXES = [
 ];
 
 const isPrivateNavTarget = (link) => {
-  if (link.isExternal) return false;
-  const path = String(link.to || '').split(/[?#]/, 1)[0];
+  // isExternal 同时覆盖绝对 URL 与“新标签打开”的内部链接，只能用来选择展示
+  // 目标，不能当作公开/私有的权限判断。
+  const target = link.isExternal ? link.externalLink : link.to;
+  if (!target) return false;
+  let url;
+  try {
+    url = new URL(String(target), window.location.origin);
+  } catch {
+    return false;
+  }
+  if (url.origin !== window.location.origin) return false;
   // 供货商申请本身位于 /console 下，但它是允许匿名的公开页，不能按前缀排除。
-  if (isPublicConsolePath(path)) return false;
+  if (isPublicConsolePath(url.pathname)) return false;
   return PRIVATE_NAV_PREFIXES.some(
-    (prefix) => path === prefix || path.startsWith(`${prefix}/`),
+    (prefix) =>
+      url.pathname === prefix || url.pathname.startsWith(`${prefix}/`),
   );
 };
 

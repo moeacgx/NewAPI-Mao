@@ -100,6 +100,23 @@ vi.mock('@/hooks/use-top-nav-links', () => ({
     // Custom public navigation can point at a private route without the
     // requiresAuth flag; the guest navigation must still reject it.
     { title: 'Private Ops', href: '/console/ops' },
+    { title: 'Affiliate Management', href: '/affiliate-management' },
+    // `external` is also set for internal links opened in a new tab, so it
+    // must not bypass the same-origin path rules.
+    {
+      title: 'Private Ops Tab',
+      href: '/console/ops-tab',
+      external: true,
+    },
+    {
+      title: 'Same Origin Private',
+      href: 'http://localhost/affiliate-management',
+    },
+    {
+      title: 'Docs',
+      href: 'https://docs.example.com/guide',
+      external: true,
+    },
     { title: 'Supplier Application', href: '/supplier-applications' },
     { title: 'Private Reports', href: '/private-reports', requiresAuth: true },
   ],
@@ -143,8 +160,29 @@ describe('Default 供货商申请页面外框', () => {
     expect(
       sidebarQueries.queryByRole('link', { name: 'Private Ops' })
     ).toBeNull()
+    expect(
+      sidebarQueries.queryByRole('link', { name: 'Affiliate Management' })
+    ).toBeNull()
+    expect(
+      sidebarQueries.queryByRole('link', { name: 'Private Ops Tab' })
+    ).toBeNull()
+    expect(
+      sidebarQueries.queryByRole('link', { name: 'Same Origin Private' })
+    ).toBeNull()
+    // A genuinely external public link keeps working.
+    expect(sidebarQueries.getByRole('link', { name: 'Docs' })).toHaveAttribute(
+      'href',
+      'https://docs.example.com/guide'
+    )
     expect(screen.queryByRole('link', { name: 'Private Reports' })).toBeNull()
     expect(screen.queryByRole('link', { name: 'Private Ops' })).toBeNull()
+    expect(
+      screen.queryByRole('link', { name: 'Affiliate Management' })
+    ).toBeNull()
+    expect(screen.queryByRole('link', { name: 'Private Ops Tab' })).toBeNull()
+    expect(
+      screen.queryByRole('link', { name: 'Same Origin Private' })
+    ).toBeNull()
 
     // The public navigation and the guest controls stay in the top bar.
     const bannerQueries = within(screen.getByRole('banner'))
@@ -156,6 +194,19 @@ describe('Default 供货商申请页面外框', () => {
       bannerQueries.getByRole('link', { name: 'Supplier Application' })
     ).toHaveAttribute('href', '/supplier-applications')
     expect(bannerQueries.queryByRole('link', { name: 'Console' })).toBeNull()
+    expect(bannerQueries.getByRole('link', { name: 'Docs' })).toHaveAttribute(
+      'href',
+      'https://docs.example.com/guide'
+    )
+    expect(
+      bannerQueries.queryByRole('link', { name: 'Affiliate Management' })
+    ).toBeNull()
+    expect(
+      bannerQueries.queryByRole('link', { name: 'Private Ops Tab' })
+    ).toBeNull()
+    expect(
+      bannerQueries.queryByRole('link', { name: 'Same Origin Private' })
+    ).toBeNull()
     expect(
       bannerQueries.getByRole('button', { name: 'Change language' })
     ).toBeInTheDocument()

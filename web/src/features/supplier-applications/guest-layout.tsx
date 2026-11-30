@@ -45,6 +45,7 @@ import { cn } from '@/lib/utils'
 const PRIVATE_NAV_PREFIXES = [
   '/admin',
   '/affiliate',
+  '/affiliate-management',
   '/benefits',
   '/canvas',
   '/channels',
@@ -52,6 +53,7 @@ const PRIVATE_NAV_PREFIXES = [
   '/chat2link',
   '/console',
   '/dashboard',
+  '/errors',
   '/extensions',
   '/game-center',
   '/game-management',
@@ -101,10 +103,19 @@ export function SupplierApplicationsGuestLayout(props: {
   const links = useTopNavLinks()
   const publicLinks = links.filter((link) => {
     if (link.requiresAuth) return false
-    if (link.external) return true
-    const path = link.href.split(/[?#]/, 1)[0]
+    let target: URL
+    try {
+      target = new URL(link.href, window.location.origin)
+    } catch {
+      return true
+    }
+    // `external` is presentation only (custom nav also sets it for
+    // openInNewTab), so same-origin targets always follow the path rules,
+    // whether the URL was written as a relative path or an absolute one.
+    if (target.origin !== window.location.origin) return true
     return !PRIVATE_NAV_PREFIXES.some(
-      (prefix) => path === prefix || path.startsWith(`${prefix}/`)
+      (prefix) =>
+        target.pathname === prefix || target.pathname.startsWith(`${prefix}/`)
     )
   })
 
