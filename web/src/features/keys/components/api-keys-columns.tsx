@@ -46,6 +46,7 @@ import {
   ApiKeyCell,
   IpRestrictionsCell,
   ModelLimitsCell,
+  PeriodQuotaSummary,
   UnlimitedQuotaBadge,
 } from './api-keys-cells'
 import { DataTableRowActions } from './data-table-row-actions'
@@ -117,6 +118,17 @@ export function useApiKeysColumns(now: number): ColumnDef<ApiKey>[] {
     }),
     [t, groups, groupRatios, shouldReduceMotion]
   )
+  // 操作列同理：打开「更多」菜单会读取密钥并更新上下文，活动轮询与时钟也会重建列；
+  // 若 cell 每次都是新函数，行菜单会被重新挂载并自行关闭。
+  const actionsColumn = useMemo<ColumnDef<ApiKey>>(
+    () => ({
+      id: 'actions',
+      header: () => t('Actions'),
+      cell: ({ row }) => <DataTableRowActions row={row} />,
+      meta: { pinned: 'right' as const },
+    }),
+    [t]
+  )
   const staleAccessThreshold = dayjs(now).subtract(3, 'month').valueOf()
   return [
     {
@@ -183,7 +195,12 @@ export function useApiKeysColumns(now: number): ColumnDef<ApiKey>[] {
       cell: ({ row }) => {
         const apiKey = row.original
         if (apiKey.unlimited_quota) {
-          return <UnlimitedQuotaBadge used={apiKey.used_quota} />
+          return (
+            <div className='space-y-1'>
+              <UnlimitedQuotaBadge used={apiKey.used_quota} />
+              <PeriodQuotaSummary apiKey={apiKey} />
+            </div>
+          )
         }
 
         const used = apiKey.used_quota
@@ -192,36 +209,39 @@ export function useApiKeysColumns(now: number): ColumnDef<ApiKey>[] {
         const percentage = total > 0 ? (remaining / total) * 100 : 0
 
         return (
-          <Tooltip>
-            <TooltipTrigger render={<div className='w-[150px] space-y-1' />}>
-              <div className='flex justify-between text-xs'>
-                <span className='font-medium tabular-nums'>
-                  {formatQuota(remaining)}
-                </span>
-                <span className='text-muted-foreground tabular-nums'>
-                  {formatQuota(total)}
-                </span>
-              </div>
-              <Progress
-                value={percentage}
-                className={cn('h-1.5', getQuotaProgressColor(percentage))}
-              />
-            </TooltipTrigger>
-            <TooltipContent>
-              <div className='space-y-1 text-xs'>
-                <div>
-                  {t('Used:')} {formatQuota(used)}
+          <div className='space-y-1'>
+            <Tooltip>
+              <TooltipTrigger render={<div className='w-[150px] space-y-1' />}>
+                <div className='flex justify-between text-xs'>
+                  <span className='font-medium tabular-nums'>
+                    {formatQuota(remaining)}
+                  </span>
+                  <span className='text-muted-foreground tabular-nums'>
+                    {formatQuota(total)}
+                  </span>
                 </div>
-                <div>
-                  {t('Remaining:')} {formatQuota(remaining)} (
-                  {percentage.toFixed(1)}%)
+                <Progress
+                  value={percentage}
+                  className={cn('h-1.5', getQuotaProgressColor(percentage))}
+                />
+              </TooltipTrigger>
+              <TooltipContent>
+                <div className='space-y-1 text-xs'>
+                  <div>
+                    {t('Used:')} {formatQuota(used)}
+                  </div>
+                  <div>
+                    {t('Remaining:')} {formatQuota(remaining)} (
+                    {percentage.toFixed(1)}%)
+                  </div>
+                  <div>
+                    {t('Total:')} {formatQuota(total)}
+                  </div>
                 </div>
-                <div>
-                  {t('Total:')} {formatQuota(total)}
-                </div>
-              </div>
-            </TooltipContent>
-          </Tooltip>
+              </TooltipContent>
+            </Tooltip>
+            <PeriodQuotaSummary apiKey={apiKey} />
+          </div>
         )
       },
       size: 170,
@@ -312,11 +332,6 @@ export function useApiKeysColumns(now: number): ColumnDef<ApiKey>[] {
       size: 180,
       meta: { mobileHidden: true },
     },
-    {
-      id: 'actions',
-      header: () => t('Actions'),
-      cell: ({ row }) => <DataTableRowActions row={row} />,
-      meta: { pinned: 'right' as const },
-    },
+    actionsColumn,
   ]
 }
