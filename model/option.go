@@ -362,6 +362,8 @@ func validateOptionValue(key string, value string) error {
 		return setting.ValidateTaskPluginMarketplaceSources(sources)
 	case operation_setting.ToolPriceOptionKey:
 		return operation_setting.ValidateToolPricesJSON(value)
+	case operation_setting.LogMaxRangeDaysOptionKey:
+		return operation_setting.ValidateLogMaxRangeDays(value)
 	case "MaxTokenAutoGroups":
 		return setting.ValidateMaxTokenAutoGroups(value)
 	case "InvoiceTypes":

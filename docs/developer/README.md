@@ -2,6 +2,7 @@
 - [邮箱注册与绑定验证码 Redis 共享修复](../workflows/2026-11/30_signup_email_verification_shared_redis.md)：Redis 启用时验证码跨节点共享、绑定原子消费及滚动升级边界。
 - [Classic 供货商申请旧提交响应竞态](../workflows/2026-11/30_supplier_application_stale_submission.md)：过期回包不再覆盖切换后账号的表单或新请求状态。
 
+- [日志导出功能](../LOG_EXPORT.md)：用户和管理员 CSV 下载、Skill/UserId 过滤、权限隔离、非 365 天限制支持。
 - [供货商申请与分组报价（#408）](supplier-applications.md)：访客可访问 Default 与 Classic 申请表并保存完整浏览器草稿，提交时才要求登录并安全返回；成功提交清理草稿，失败保留，个人 API 仍强制鉴权。登录申请、管理权限、报价、处理记录与对话说明见专题文档。权限资源 `supplier_applications`；数据库对话隔离仅 SQLite 实测。
 - [网关模型准入（#417）](model-admission.md)：模型广场和模型管理目录、路由前拒绝及日志契约。
 - [令牌周期额度保存与总额度上限修复](../workflows/2026-11/26_token_quota_period_and_total.md)：周期额度补齐后端字段与原子账本，总额度上限改用 64 位令牌额度边界；Default 与 Classic 都拆分周期额度与总额度，总额度不限仍受周期限制；真实 MySQL/PostgreSQL、Redis 多实例与浏览器未验。
