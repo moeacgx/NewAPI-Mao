@@ -3,6 +3,7 @@
 - [邮箱注册与绑定验证码 Redis 共享修复](../workflows/2026-11/30_signup_email_verification_shared_redis.md)：Redis 启用时验证码跨节点共享、绑定原子消费及滚动升级边界。
 - [Classic 供货商申请旧提交响应竞态](../workflows/2026-11/30_supplier_application_stale_submission.md)：过期回包不再覆盖切换后账号的表单或新请求状态。
 
+- [无限画布四类分组（#434）](../workflows/2026-11/28_issue434_canvas_modality_groups.md)：新版与经典版可分别预设文本、生图、音频、视频分组；留空跟随默认分组，打开链接使用相同查询参数。不改余额、渠道、计费；未做浏览器与部署验收。
 - [日志导出功能](../LOG_EXPORT.md)：用户和管理员 CSV 下载、Skill/UserId 过滤、权限隔离、非 365 天限制支持。
 - [供货商申请与分组报价（#408）](supplier-applications.md)：访客可访问 Default 与 Classic 申请表并保存完整浏览器草稿，提交时才要求登录并安全返回；成功提交清理草稿，失败保留，个人 API 仍强制鉴权。登录申请、管理权限、报价、处理记录与对话说明见专题文档。权限资源 `supplier_applications`；数据库对话隔离仅 SQLite 实测。
 - [网关模型准入（#417）](model-admission.md)：模型广场和模型管理目录、路由前拒绝及日志契约。
@@ -391,7 +392,7 @@
 
 - [Default 渠道供应商选择与保存恢复](../workflows/2026-09/03_channel_vendor_selection_restore.md)：恢复渠道抽屉供应商选择、`vendor_id` 保存和按供应商筛选的 Default 前端回归。
 
-- [无限画布默认分组](../workflows/2026-09/03_canvas_default_group.md)：管理员预设无限画布首次打开时的默认分组，用户仍可手动切换并按权限安全回退。
+- [无限画布默认分组](../workflows/2026-09/03_canvas_default_group.md)：管理员预设无限画布首次打开时的默认分组，以及文本、生图、音频、视频分组。分类留空表示不预设，打开时跟随默认分组；用户仍可手动切换，并按权限安全回退。
 - [内置扩展同版本资源刷新修复](../workflows/2026-09/03_builtin_extension_asset_refresh.md)：内置模块同版本时也校验嵌入资源，避免持久化旧原生入口与当前宿主 SDK 不匹配。
 - [上游错误内容状态码参与自动重试](../workflows/2026-09/03_upstream_embedded_status_retry.md)：窄匹配可信的 `Upstream returned HTTP NNN` 错误内容，恢复被中继改写为 200/400 的真实上游状态码并参与重试判断。
 - [使用日志 WebSocket 徽标](../workflows/2026-09/02_usage_log_ws_badge.md)：Default 与 Classic 使用日志依据 `other.ws` 显示明确的 `WS` 徽标，并保持普通流式请求不误标。
