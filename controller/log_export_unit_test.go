@@ -131,11 +131,11 @@ func TestLogFilterFromQuery(t *testing.T) {
 		},
 		{
 			name:  "admin combined user_id and skill filter",
-			query: map[string]string{"user_id": "456", "skill": "code-interpreter", "group": "default"},
+			query: map[string]string{"user_id": "456", "skill": "used", "group": "default"},
 			all:   true,
 			check: func(t *testing.T, f model.LogFilter) {
 				assert.Equal(t, 456, f.UserId)
-				assert.Equal(t, "code-interpreter", f.Skill)
+				assert.Equal(t, "used", f.Skill)
 				assert.Equal(t, "default", f.Group)
 			},
 		},
@@ -336,4 +336,73 @@ func TestAdminUserIDPrivilege(t *testing.T) {
 			assert.Equal(t, tt.expectID, filter.UserId)
 		})
 	}
+}
+
+// TestSkillFilterValidation verifies skill parameter accepts only empty, "used", or exact matches
+func TestSkillFilterValidation(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	tests := []struct {
+		name       string
+		query      string
+		expectSkill string
+	}{
+		{
+			name:        "empty skill",
+			query:       "skill=",
+			expectSkill: "",
+		},
+		{
+			name:        "skill=used",
+			expectSkill: "used",
+			query:       "skill=used",
+		},
+		{
+			name:        "invalid skill is rejected",
+			query:       "skill=invalid-value",
+			expectSkill: "",
+		},
+		{
+			name:        "no skill param",
+			query:       "",
+			expectSkill: "",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/api/log?"+tt.query, nil)
+			ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+			ctx.Request = req
+
+			filter := logFilterFromQuery(ctx, false)
+			assert.Equal(t, tt.expectSkill, filter.Skill)
+		})
+	}
+}
+
+// TestExportEndpointUserIsolation verifies regular users cannot export by user_id
+func TestExportEndpointUserIsolation(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	// Test that logFilterFromQuery properly isolates user_id for non-admin
+	adminQuery := "user_id=100&skill=used&start_timestamp=1000000&end_timestamp=2000000"
+	adminReq := httptest.NewRequest(http.MethodGet, "/api/log?"+adminQuery, nil)
+	adminCtx, _ := gin.CreateTestContext(httptest.NewRecorder())
+	adminCtx.Request = adminReq
+	adminFilter := logFilterFromQuery(adminCtx, true)
+
+	userReq := httptest.NewRequest(http.MethodGet, "/api/log?"+adminQuery, nil)
+	userCtx, _ := gin.CreateTestContext(httptest.NewRecorder())
+	userCtx.Request = userReq
+	userFilter := logFilterFromQuery(userCtx, false)
+
+	// Admin should have user_id filter
+	assert.Equal(t, 100, adminFilter.UserId)
+	assert.Equal(t, "used", adminFilter.Skill)
+
+	// Regular user should NOT have user_id filter even if passed in query
+	assert.Equal(t, 0, userFilter.UserId)
+	// But skill filter should still work for regular users
+	assert.Equal(t, "used", userFilter.Skill)
 }

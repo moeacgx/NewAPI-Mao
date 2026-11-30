@@ -79,17 +79,18 @@ const ExportLogsModal = ({
     }
   }, [showExportModal])
 
-  // Check if user is allowed to export
-  if (!isAdminUser && !userExportEnabled) {
-    return null
-  }
-
+  // Reset state when modal closes
   useEffect(() => {
     if (!showExportModal) {
       setExporting(false)
       setExportedCount(0)
     }
   }, [showExportModal])
+
+  // Check if user is allowed to export (after all hooks called)
+  if (!isAdminUser && !userExportEnabled) {
+    return null
+  }
 
   const validateDateRange = () => {
     if (!dateRange || !dateRange[0] || !dateRange[1]) {
