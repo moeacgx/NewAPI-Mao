@@ -19,9 +19,11 @@ For commercial licensing, please contact support@quantumnous.com
 import { Link } from '@tanstack/react-router'
 import { useTranslation } from 'react-i18next'
 
-import { AppHeader } from '@/components/layout/components/app-header'
-import { NavGroup } from '@/components/layout/components/nav-group'
 import { LanguageSwitcher } from '@/components/language-switcher'
+import { Header } from '@/components/layout/components/header'
+import { NavGroup } from '@/components/layout/components/nav-group'
+import { SystemBrand } from '@/components/layout/components/system-brand'
+import { TopNav } from '@/components/layout/components/top-nav'
 import { ThemeSwitch } from '@/components/theme-switch'
 import { Button } from '@/components/ui/button'
 import {
@@ -35,7 +37,53 @@ import { useTopNavLinks } from '@/hooks/use-top-nav-links'
 import { getCustomNavIcon } from '@/lib/custom-nav'
 import { cn } from '@/lib/utils'
 
-const CONSOLE_HOME_HREF = '/dashboard'
+/**
+ * Account console and management routes. Public navigation can be configured
+ * with custom targets, so `requiresAuth` alone is not enough: a private target
+ * that was never flagged would still surface in the guest navigation.
+ */
+const PRIVATE_NAV_PREFIXES = [
+  '/admin',
+  '/affiliate',
+  '/benefits',
+  '/canvas',
+  '/channels',
+  '/chat',
+  '/chat2link',
+  '/console',
+  '/dashboard',
+  '/extensions',
+  '/game-center',
+  '/game-management',
+  '/invoice-management',
+  '/invoices',
+  '/keys',
+  '/log',
+  '/mcp-management',
+  '/model-deployment',
+  '/models',
+  '/notification-center',
+  '/personal',
+  '/playground',
+  '/profile',
+  '/prompt-center',
+  '/redemption',
+  '/redemption-codes',
+  '/security-audit',
+  '/settings',
+  '/subscriptions',
+  '/supplier-application-management',
+  '/system-info',
+  '/system-settings',
+  '/task-plugins',
+  '/ticket-management',
+  '/tickets',
+  '/token',
+  '/usage-logs',
+  '/user',
+  '/users',
+  '/wallet',
+]
 
 /**
  * Signed-out shell for the public supplier application page.
@@ -43,40 +91,44 @@ const CONSOLE_HOME_HREF = '/dashboard'
  * It reuses the console header and sidebar components so the page keeps the
  * site navigation and the familiar layout, but it only feeds them the public
  * top navigation. Account-scoped entries (console, links flagged
- * `requiresAuth`) stay hidden, so mounting the shell never asks the account
- * APIs for data and never redirects to sign in.
+ * `requiresAuth`, known private targets) stay hidden, so mounting the shell
+ * never asks the account APIs for data and never redirects to sign in.
  */
 export function SupplierApplicationsGuestLayout(props: {
   children: React.ReactNode
 }) {
   const { t } = useTranslation()
   const links = useTopNavLinks()
-  const publicLinks = links.filter(
-    (link) => !link.requiresAuth && link.href !== CONSOLE_HOME_HREF
-  )
+  const publicLinks = links.filter((link) => {
+    if (link.requiresAuth) return false
+    if (link.external) return true
+    const path = link.href.split(/[?#]/, 1)[0]
+    return !PRIVATE_NAV_PREFIXES.some(
+      (prefix) => path === prefix || path.startsWith(`${prefix}/`)
+    )
+  })
 
   return (
     <SidebarProvider className='flex-col'>
-      <AppHeader
-        navLinks={publicLinks}
-        showSearch={false}
-        showNotifications={false}
-        showConfigDrawer={false}
-        showProfileDropdown={false}
-        rightContent={
-          <div className='ms-auto flex min-w-0 flex-1 items-center justify-end gap-1 sm:gap-2'>
-            <LanguageSwitcher />
-            <ThemeSwitch />
-            <Button
-              size='sm'
-              className='h-8 rounded-lg px-3.5 text-xs font-medium'
-              render={<Link to='/sign-in' />}
-            >
-              {t('Sign in')}
-            </Button>
+      <Header>
+        <div className='max-w-24 min-w-0 sm:max-w-52 [&>a]:max-w-full [&>a]:min-w-0 [&>a>div]:shrink-0'>
+          <SystemBrand variant='inline' />
+        </div>
+        <div className='ms-auto flex min-w-0 flex-1 items-center justify-end gap-1 sm:gap-2 [&>button]:shrink-0'>
+          <div className='min-w-0 shrink-0 lg:flex-1 lg:shrink'>
+            <TopNav links={publicLinks} />
           </div>
-        }
-      />
+          <LanguageSwitcher />
+          <ThemeSwitch />
+          <Button
+            size='sm'
+            className='h-8 rounded-lg px-3.5 text-xs font-medium'
+            render={<Link to='/sign-in' />}
+          >
+            {t('Sign in')}
+          </Button>
+        </div>
+      </Header>
       <div className='flex min-h-0 w-full flex-1'>
         <Sidebar collapsible='icon' variant='inset'>
           <SidebarContent className='py-2'>

@@ -18,7 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 
 import React from 'react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -59,6 +59,24 @@ const statusPayload = {
     supplier_application: true,
     docs: false,
     about: true,
+    customItems: [
+      // 自定义公开入口与未标记 requireAuth 的私有目标并存，访客侧栏只能
+      // 保留前者。
+      {
+        id: 'public-guide',
+        title: 'Public Guide',
+        url: '/about',
+        enabled: true,
+        requireAuth: false,
+      },
+      {
+        id: 'private-ops',
+        title: 'Private Ops',
+        url: '/console/ops',
+        enabled: true,
+        requireAuth: false,
+      },
+    ],
   }),
   SidebarModulesAdmin: JSON.stringify({}),
 };
@@ -72,6 +90,11 @@ function mockApi() {
   });
 }
 
+function LocationProbe() {
+  const location = useLocation();
+  return <div data-testid='location-probe'>{location.pathname}</div>;
+}
+
 function renderLayout(initialPath = '/console/supplier-applications') {
   return render(
     <StatusProvider>
@@ -82,6 +105,7 @@ function renderLayout(initialPath = '/console/supplier-applications') {
         >
           <ThemeProvider>
             <PageLayout />
+            <LocationProbe />
           </ThemeProvider>
         </MemoryRouter>
       </UserProvider>
@@ -112,8 +136,10 @@ describe('Classic 供货商申请公开页面外框', () => {
     const sidebar = document.querySelector('.sidebar-container');
     expect(within(sidebar).getByText('Supplier Application')).not.toBeNull();
     expect(within(sidebar).getByText('首页')).not.toBeNull();
-    // 控制台入口属于私有菜单，访客侧栏不显示。
+    expect(within(sidebar).getByText('Public Guide')).not.toBeNull();
+    // 控制台入口属于私有菜单，未标记 requireAuth 的私有自定义目标同样不显示。
     expect(within(sidebar).queryByText('控制台')).toBeNull();
+    expect(within(sidebar).queryByText('Private Ops')).toBeNull();
     // 侧栏是访客版本，账号侧栏的接口不会发出。
     const urls = requestedUrls();
     expect(urls).not.toContain('/api/user/self');
@@ -156,6 +182,35 @@ describe('Classic 供货商申请公开页面外框', () => {
       );
       const sidebar = document.querySelector('.sidebar-container');
       expect(within(sidebar).getByText('Supplier Application')).not.toBeNull();
+    } finally {
+      window.matchMedia = originalMatchMedia;
+    }
+  });
+
+  it('其它匿名控制台路由不显示空侧栏开关，仍受登录保护', async () => {
+    const originalMatchMedia = window.matchMedia;
+    window.matchMedia = (query) => ({
+      matches: query.includes('max-width: 767px'),
+      media: query,
+      onchange: null,
+      addListener() {},
+      removeListener() {},
+      addEventListener() {},
+      removeEventListener() {},
+      dispatchEvent() {
+        return false;
+      },
+    });
+
+    try {
+      renderLayout('/console/token');
+      // 匿名访问私有控制台路由时没有对应侧栏，页头不能留下打开空抽屉的开关。
+      expect(screen.queryByRole('button', { name: '打开侧边栏' })).toBeNull();
+      expect(document.querySelector('.sidebar-container')).toBeNull();
+      // PrivateRoute 仍把访客送往登录页。
+      await waitFor(() =>
+        expect(screen.getByTestId('location-probe').textContent).toBe('/login'),
+      );
     } finally {
       window.matchMedia = originalMatchMedia;
     }

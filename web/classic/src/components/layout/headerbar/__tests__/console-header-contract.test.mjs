@@ -241,4 +241,14 @@ test('PageLayout 在公开路由切换访客侧栏，HeaderBar 保持控制台�
     headerBarSource,
     /const isConsoleShellRoute =\s*isConsoleRoute \|\| location\.pathname === '\/notification-center';/,
   );
+  // 移动开关只在确实会渲染侧栏时出现：登录用户，或允许匿名的公开控制台页。
+  assert.match(
+    headerBarSource,
+    /const hasConsoleSidebar =\s*isConsoleRoute &&\s*\(Boolean\(userState\?\.user\) \|\| isPublicConsolePath\(location\.pathname\)\);/,
+  );
+  assert.match(headerBarSource, /isConsoleRoute=\{hasConsoleSidebar\}/);
+  assert.doesNotMatch(
+    headerBarSource,
+    /isConsoleRoute=\{isConsoleShellRoute\}/,
+  );
 });

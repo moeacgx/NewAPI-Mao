@@ -19,7 +19,12 @@ For commercial licensing, please contact support@quantumnous.com
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { createElement, forwardRef, type ComponentProps, type MouseEvent } from 'react'
+import {
+  createElement,
+  forwardRef,
+  type ComponentProps,
+  type MouseEvent,
+} from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { DirectionProvider } from '@/context/direction-provider'
@@ -53,14 +58,16 @@ vi.mock('@tanstack/react-router', () => {
     pathname: '/supplier-applications',
     href: '/supplier-applications',
   }
-  const useLocation = (options?: { select?: (value: typeof location) => unknown }) =>
-    options?.select ? options.select(location) : location
+  const useLocation = (options?: {
+    select?: (value: typeof location) => unknown
+  }) => (options?.select ? options.select(location) : location)
 
   return {
     Link,
     useNavigate: () => navigate,
-    useRouterState: (options?: { select?: (value: { location: typeof location }) => unknown }) =>
-      options?.select ? options.select({ location }) : { location },
+    useRouterState: (options?: {
+      select?: (value: { location: typeof location }) => unknown
+    }) => (options?.select ? options.select({ location }) : { location }),
     useLocation,
     Outlet: () => null,
   }
@@ -90,6 +97,9 @@ vi.mock('@/hooks/use-top-nav-links', () => ({
   useTopNavLinks: () => [
     { title: 'Home', href: '/' },
     { title: 'Console', href: '/dashboard' },
+    // Custom public navigation can point at a private route without the
+    // requiresAuth flag; the guest navigation must still reject it.
+    { title: 'Private Ops', href: '/console/ops' },
     { title: 'Supplier Application', href: '/supplier-applications' },
     { title: 'Private Reports', href: '/private-reports', requiresAuth: true },
   ],
@@ -130,7 +140,31 @@ describe('Default 供货商申请页面外框', () => {
     expect(
       sidebarQueries.queryByRole('link', { name: 'Private Reports' })
     ).toBeNull()
+    expect(
+      sidebarQueries.queryByRole('link', { name: 'Private Ops' })
+    ).toBeNull()
     expect(screen.queryByRole('link', { name: 'Private Reports' })).toBeNull()
+    expect(screen.queryByRole('link', { name: 'Private Ops' })).toBeNull()
+
+    // The public navigation and the guest controls stay in the top bar.
+    const bannerQueries = within(screen.getByRole('banner'))
+    expect(bannerQueries.getByRole('link', { name: 'Home' })).toHaveAttribute(
+      'href',
+      '/'
+    )
+    expect(
+      bannerQueries.getByRole('link', { name: 'Supplier Application' })
+    ).toHaveAttribute('href', '/supplier-applications')
+    expect(bannerQueries.queryByRole('link', { name: 'Console' })).toBeNull()
+    expect(
+      bannerQueries.getByRole('button', { name: 'Change language' })
+    ).toBeInTheDocument()
+    expect(
+      bannerQueries.getByRole('button', { name: 'Toggle theme' })
+    ).toBeInTheDocument()
+    expect(
+      bannerQueries.getByRole('button', { name: 'Sign in' })
+    ).toHaveAttribute('href', '/sign-in')
 
     expect(
       screen.getByRole('heading', { level: 2, name: 'Supplier Application' })
@@ -142,8 +176,14 @@ describe('Default 供货商申请页面外框', () => {
       '/api/supplier-applications',
       expect.anything()
     )
-    expect(api.get).not.toHaveBeenCalledWith('/api/user/self', expect.anything())
-    expect(api.get).not.toHaveBeenCalledWith('/api/extensions', expect.anything())
+    expect(api.get).not.toHaveBeenCalledWith(
+      '/api/user/self',
+      expect.anything()
+    )
+    expect(api.get).not.toHaveBeenCalledWith(
+      '/api/extensions',
+      expect.anything()
+    )
     expect(api.post).not.toHaveBeenCalled()
   })
 
@@ -165,6 +205,69 @@ describe('Default 供货商申请页面外框', () => {
     expect(shell).toHaveAttribute('data-state', 'expanded')
   })
 
+  it('匿名移动端通过页头开关展开访客侧栏', async () => {
+    const originalMatchMedia = window.matchMedia
+    const originalWidth = window.innerWidth
+    // useIsMobile reads matchMedia and window.innerWidth; make the mobile
+    // breakpoint match so the sidebar renders as a sheet.
+    Object.defineProperty(window, 'innerWidth', {
+      configurable: true,
+      writable: true,
+      value: 390,
+    })
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
+      writable: true,
+      value: (query: string): MediaQueryList => ({
+        matches: query.includes('max-width: 767px'),
+        media: query,
+        onchange: null,
+        addListener: () => undefined,
+        removeListener: () => undefined,
+        addEventListener: () => undefined,
+        removeEventListener: () => undefined,
+        dispatchEvent: () => false,
+      }),
+    })
+
+    try {
+      const user = userEvent.setup()
+      renderPage()
+
+      expect(document.querySelector('[data-sidebar="sidebar"]')).toBeNull()
+      const toggle = document.querySelector<HTMLElement>(
+        '[data-slot="sidebar-trigger"]'
+      )
+      if (!toggle) throw new Error('Sidebar trigger was not rendered')
+      await user.click(toggle)
+
+      await waitFor(() =>
+        expect(
+          document.querySelector('[data-sidebar="sidebar"][data-mobile="true"]')
+        ).not.toBeNull()
+      )
+      const mobileSidebar = document.querySelector<HTMLElement>(
+        '[data-sidebar="sidebar"][data-mobile="true"]'
+      )
+      if (!mobileSidebar) throw new Error('Mobile sidebar did not open')
+      expect(
+        within(mobileSidebar).getByRole('link', {
+          name: 'Supplier Application',
+        })
+      ).toHaveAttribute('href', '/supplier-applications')
+      expect(
+        within(mobileSidebar).queryByRole('link', { name: 'Private Ops' })
+      ).toBeNull()
+    } finally {
+      window.matchMedia = originalMatchMedia
+      Object.defineProperty(window, 'innerWidth', {
+        configurable: true,
+        writable: true,
+        value: originalWidth,
+      })
+    }
+  })
+
   it('登录后换用正常控制台外框，保留侧栏与我的提交标签', async () => {
     useAuthStore.setState((state) => ({
       auth: {
@@ -179,9 +282,15 @@ describe('Default 供货商申请页面外框', () => {
     await waitFor(() =>
       expect(document.querySelector('[data-sidebar="sidebar"]')).not.toBeNull()
     )
-    expect(screen.getByRole('link', { name: 'Skip to Main' })).toBeInTheDocument()
-    expect(screen.getByRole('tab', { name: 'My submissions' })).toBeInTheDocument()
-    expect(screen.getByRole('tab', { name: 'Submit application' })).toBeInTheDocument()
+    expect(
+      screen.getByRole('link', { name: 'Skip to Main' })
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('tab', { name: 'My submissions' })
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('tab', { name: 'Submit application' })
+    ).toBeInTheDocument()
     expect(screen.getByText('Site information')).toBeInTheDocument()
     // The authenticated frame keeps the compact page title instead of the public heading.
     expect(screen.queryByRole('heading', { level: 1 })).toBeNull()

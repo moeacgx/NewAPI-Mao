@@ -27,8 +27,64 @@ import { useNavigation } from '../../hooks/common/useNavigation';
 import { getLucideIcon } from '../../helpers/render';
 import { getCustomNavIcon } from '../../helpers/customNav';
 import SkeletonWrapper from './components/SkeletonWrapper';
+import { isPublicConsolePath } from './headerbar/consoleHeaderBehavior';
 
 const SELECTED_COLOR = 'var(--semi-color-primary)';
+
+// 账号控制台与管理路由。自定义导航可以指向任意地址，只信任 requireAuth 标记
+// 会让未标记的私有目标重新出现在访客侧栏，因此按路径段再排除已知私有入口。
+const PRIVATE_NAV_PREFIXES = [
+  '/admin',
+  '/affiliate',
+  '/benefits',
+  '/canvas',
+  '/channels',
+  '/chat',
+  '/chat2link',
+  '/console',
+  '/dashboard',
+  '/extensions',
+  '/game-center',
+  '/game-management',
+  '/invoice-management',
+  '/invoices',
+  '/keys',
+  '/log',
+  '/mcp-management',
+  '/model-deployment',
+  '/models',
+  '/notification-center',
+  '/personal',
+  '/playground',
+  '/profile',
+  '/prompt-center',
+  '/redemption',
+  '/redemption-codes',
+  '/security-audit',
+  '/settings',
+  '/subscriptions',
+  '/supplier-application-management',
+  '/system-info',
+  '/system-settings',
+  '/task-plugins',
+  '/ticket-management',
+  '/tickets',
+  '/token',
+  '/usage-logs',
+  '/user',
+  '/users',
+  '/wallet',
+];
+
+const isPrivateNavTarget = (link) => {
+  if (link.isExternal) return false;
+  const path = String(link.to || '').split(/[?#]/, 1)[0];
+  // 供货商申请本身位于 /console 下，但它是允许匿名的公开页，不能按前缀排除。
+  if (isPublicConsolePath(path)) return false;
+  return PRIVATE_NAV_PREFIXES.some(
+    (prefix) => path === prefix || path.startsWith(`${prefix}/`),
+  );
+};
 
 const parseJson = (value, label) => {
   if (!value) return null;
@@ -82,12 +138,14 @@ const GuestSiderBar = ({ collapsed = false, onSidebarToggle = () => {} }) => {
   const items = useMemo(
     () =>
       mainNavLinks
-        // 访客只保留公开入口：控制台、需登录的自定义项和按配置需登录的模型广场不出现。
+        // 访客只保留公开入口：控制台、需登录的自定义项、按配置需登录的模型广场
+        // 以及已知的账号/管理路由都不出现。
         .filter(
           (link) =>
             link.itemKey !== 'console' &&
             link.requiresAuth !== true &&
-            !(link.itemKey === 'pricing' && pricingRequireAuth),
+            !(link.itemKey === 'pricing' && pricingRequireAuth) &&
+            !isPrivateNavTarget(link),
         )
         .map((link) => ({
           itemKey: link.itemKey,
