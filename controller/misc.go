@@ -166,6 +166,8 @@ func GetStatus(c *gin.Context) {
 		"checkin_enabled":             operation_setting.GetCheckinSetting().Enabled,
 		"quota_remind_enabled":        common.QuotaRemindEnabled,
 		"quota_remind_threshold":      common.QuotaRemindThreshold,
+		"log_max_range_days":          operation_setting.GetLogSetting().MaxRangeDays,
+		"user_log_export_enabled":     operation_setting.GetLogSetting().UserExportEnabled,
 	}
 
 	// 根据启用状态注入可选内容
@@ -325,7 +327,11 @@ func SendEmailVerification(c *gin.Context) {
 		return
 	}
 	code := common.GenerateVerificationCode(6)
-	common.RegisterVerificationCodeWithKey(email, code, common.EmailVerificationPurpose)
+	if err := common.RegisterEmailVerificationCode(email, code); err != nil {
+		logger.LogError(c.Request.Context(), "email verification code storage failure")
+		common.ApiErrorI18n(c, i18n.MsgDatabaseError)
+		return
+	}
 	subject := fmt.Sprintf("%s邮箱验证邮件", common.SystemName)
 	content := fmt.Sprintf("<p>您好，你正在进行%s邮箱验证。</p>"+
 		"<p>您的验证码为: <strong>%s</strong></p>"+

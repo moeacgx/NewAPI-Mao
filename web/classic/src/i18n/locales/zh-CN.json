@@ -6760,6 +6760,8 @@
     "周期额度必须大于 0": "周期额度必须大于 0",
     "不随周期重置的总额度，设为不限不会影响周期额度和账户余额": "不随周期重置的总额度，设为不限不会影响周期额度和账户余额",
     "Conversation": "对话",
+  "Conversation with {{site}}": "与 {{site}} 的对话",
+  "{{count}} unread": "{{count}} 条未读",
     "Plain message": "普通消息",
     "Negotiation": "议价",
     "Offer": "优惠",
@@ -6782,6 +6784,7 @@
     "Admin": "管理员",
     "Sending...": "发送中...",
     "Some fields are invalid. Check the form and try again.": "部分字段无效，请检查表单后重试。",
-    "Update supplier application status and internal notes, and record conversation messages.": "更新供货商申请的处理状态和内部备注，并记录对话消息。"
+    "Update supplier application status and internal notes, and record conversation messages.": "更新供货商申请的处理状态和内部备注，并记录对话消息。",
+    "{{count}} messages": "{{count}} 条消息"
   }
 }

@@ -16,8 +16,10 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { api } from '@/lib/api'
+import { api, getFreshAuthHeaders } from '@/lib/api'
+import { requireServerSuccess } from '@/lib/server-error-message'
 
+import type { UsageLog } from './data/schema'
 import { buildQueryParams } from './lib/query-params'
 import type {
   GetLogsParams,
@@ -83,6 +85,60 @@ export const getLogStats = (params: GetLogStatsParams = {}) =>
 export const getUserLogStats = (
   params: Omit<GetLogStatsParams, 'username' | 'user_id' | 'channel'> = {}
 ) => fetchLogStats('/api/log', params, false)
+
+/**
+ * Stream the logs matching params, newest first. The server sends one JSON
+ * log per line and ends with an API response object; a stream that ends
+ * without a successful one is a failed export. Resolves with the log count.
+ */
+export async function exportLogs(
+  params: GetLogsParams,
+  isAdmin: boolean,
+  options: { signal: AbortSignal; onLog: (log: UsageLog) => void }
+): Promise<number> {
+  const queryParams = buildQueryParams(
+    params as unknown as Record<string, unknown>
+  )
+  const response = await fetch(
+    `${buildApiPath('/api/log', isAdmin)}/export?${queryParams}`,
+    {
+      credentials: 'include',
+      headers: await getFreshAuthHeaders(),
+      signal: options.signal,
+    }
+  )
+  if (!response.ok || !response.body) {
+    const body: unknown = await response.json().catch(() => null)
+    throw new Error(
+      (body as Record<string, string> | null)?.message ?? `HTTP ${response.status}`
+    )
+  }
+
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+  let result: { success?: unknown; data?: { count?: number } } | null = null
+  for (;;) {
+    const { done, value } = await reader.read()
+    buffer += done ? decoder.decode() : decoder.decode(value, { stream: true })
+    const lines = buffer.split('\n')
+    buffer = done ? '' : (lines.pop() ?? '')
+    for (const line of lines) {
+      if (!line.trim()) continue
+      let parsed
+      try {
+        parsed = JSON.parse(line)
+      } catch {
+        throw new Error('Invalid server response format')
+      }
+      if (typeof parsed.success === 'boolean') result = parsed
+      else options.onLog(parsed as UsageLog)
+    }
+    if (done) break
+  }
+  requireServerSuccess(result)
+  return result?.data?.count ?? 0
+}
 
 export async function getUserInfo(
   userId: number

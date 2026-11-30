@@ -827,6 +827,17 @@
     "导出配置": "Export configuration",
     "导出配置失败: ": "Failed to export configuration: ",
     "导出日志失败": "Failed to export logs",
+    "导出日志": "Export logs",
+    "导出日志对话框": "Export logs",
+    "已导出 {{count}} 条日志": "Exported {{count}} logs",
+    "已导出": "Exported",
+    "时间范围不能超过 {{days}} 天": "Time range cannot exceed {{days}} days",
+    "选择时间范围": "Select time range",
+    "选择的时间范围和此页面的其他筛选条件都会应用于导出。": "The selected time range and other filters on this page will be applied to the export.",
+    "管理员导出所有用户的日志。": "Admin exports all users' logs.",
+    "用户只能导出自己的日志。": "Users can only export their own logs.",
+    "另一个日志导出正在运行。稍后重试。": "Another log export is running. Try again later.",
+    "允许用户导出日志": "Allow users to export logs",
     "导入": "Import",
     "导入的配置将覆盖当前设置，是否继续？": "The imported configuration will overwrite the current settings, continue?",
     "导入配置": "Import configuration",
@@ -6885,6 +6896,8 @@
     "周期额度必须大于 0": "Period quota must be greater than 0",
     "不随周期重置的总额度，设为不限不会影响周期额度和账户余额": "Lifetime quota that does not reset with the period. Making it unlimited keeps the period quota and your account balance unchanged.",
     "Conversation": "Conversation",
+  "Conversation with {{site}}": "Conversation with {{site}}",
+  "{{count}} unread": "{{count}} unread",
     "Plain message": "Plain message",
     "Negotiation": "Negotiation",
     "Offer": "Offer",
@@ -6907,6 +6920,7 @@
     "Admin": "Admin",
     "Sending...": "Sending...",
     "Some fields are invalid. Check the form and try again.": "Some fields are invalid. Check the form and try again.",
-    "Update supplier application status and internal notes, and record conversation messages.": "Update supplier application status and internal notes, and record conversation messages."
+    "Update supplier application status and internal notes, and record conversation messages.": "Update supplier application status and internal notes, and record conversation messages.",
+    "{{count}} messages": "{{count}} messages"
   }
 }

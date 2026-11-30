@@ -60,7 +60,6 @@ export const useNavigation = (
         text: t('Supplier Application'),
         itemKey: 'supplier_application',
         to: '/console/supplier-applications',
-        requiresAuth: true,
       },
       ...(docsLink
         ? [

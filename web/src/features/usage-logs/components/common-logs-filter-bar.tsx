@@ -44,6 +44,7 @@ import { getDefaultTimeRange } from '../lib/utils'
 import type { CommonLogFilters } from '../types'
 import { CommonLogsStats } from './common-logs-stats'
 import { CompactDateTimeRangePicker } from './compact-date-time-range-picker'
+import { ExportLogsDialog } from './dialogs/export-logs-dialog'
 import { LogGroupSelect } from './log-group-select'
 import {
   LogsFilterField,
@@ -322,6 +323,13 @@ export function CommonLogsFilterBar<TData>(
     </Tooltip>
   )
 
+  const actionStart = (
+    <div className='flex items-center gap-1.5'>
+      {sensitiveToggle}
+      <ExportLogsDialog />
+    </div>
+  )
+
   const dateRangeFilter = (
     <LogsFilterField wide>
       <CompactDateTimeRangePicker
@@ -485,7 +493,7 @@ export function CommonLogsFilterBar<TData>(
     <LogsFilterToolbar
       table={props.table}
       stats={statsBar}
-      actionStart={sensitiveToggle}
+      actionStart={actionStart}
       primaryFilters={
         <>
           {dateRangeFilter}

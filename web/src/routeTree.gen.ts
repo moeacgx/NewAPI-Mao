@@ -33,6 +33,7 @@ import { Route as OauthProviderRouteImport } from './routes/oauth/$provider'
 import { Route as PricingIndexRouteImport } from './routes/pricing/index'
 import { Route as RankingsIndexRouteImport } from './routes/rankings/index'
 import { Route as SetupIndexRouteImport } from './routes/setup/index'
+import { Route as SupplierApplicationsIndexRouteImport } from './routes/supplier-applications/index'
 import { Route as authUserResetRouteImport } from './routes/(auth)/user/reset'
 import { Route as AuthenticatedAffiliateManagementIndexRouteImport } from './routes/_authenticated/affiliate-management/index'
 import { Route as AuthenticatedAffiliateIndexRouteImport } from './routes/_authenticated/affiliate/index'
@@ -60,7 +61,6 @@ import { Route as AuthenticatedRedemptionCodesIndexRouteImport } from './routes/
 import { Route as AuthenticatedSecurityAuditIndexRouteImport } from './routes/_authenticated/security-audit/index'
 import { Route as AuthenticatedSubscriptionsIndexRouteImport } from './routes/_authenticated/subscriptions/index'
 import { Route as AuthenticatedSupplierApplicationManagementIndexRouteImport } from './routes/_authenticated/supplier-application-management/index'
-import { Route as AuthenticatedSupplierApplicationsIndexRouteImport } from './routes/_authenticated/supplier-applications/index'
 import { Route as AuthenticatedSystemInfoIndexRouteImport } from './routes/_authenticated/system-info/index'
 import { Route as AuthenticatedSystemSettingsIndexRouteImport } from './routes/_authenticated/system-settings/index'
 import { Route as AuthenticatedTaskPluginsIndexRouteImport } from './routes/_authenticated/task-plugins/index'
@@ -208,6 +208,12 @@ const SetupIndexRoute = SetupIndexRouteImport.update({
   path: '/setup/',
   getParentRoute: () => rootRouteImport,
 } as any)
+const SupplierApplicationsIndexRoute =
+  SupplierApplicationsIndexRouteImport.update({
+    id: '/supplier-applications/',
+    path: '/supplier-applications/',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const authUserResetRoute = authUserResetRouteImport.update({
   id: '/user/reset',
   path: '/user/reset',
@@ -365,12 +371,6 @@ const AuthenticatedSupplierApplicationManagementIndexRoute =
   AuthenticatedSupplierApplicationManagementIndexRouteImport.update({
     id: '/supplier-application-management/',
     path: '/supplier-application-management/',
-    getParentRoute: () => AuthenticatedRouteRoute,
-  } as any)
-const AuthenticatedSupplierApplicationsIndexRoute =
-  AuthenticatedSupplierApplicationsIndexRouteImport.update({
-    id: '/supplier-applications/',
-    path: '/supplier-applications/',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
 const AuthenticatedSystemInfoIndexRoute =
@@ -557,6 +557,7 @@ export interface FileRoutesByFullPath {
   '/pricing/': typeof PricingIndexRoute
   '/rankings/': typeof RankingsIndexRoute
   '/setup/': typeof SetupIndexRoute
+  '/supplier-applications/': typeof SupplierApplicationsIndexRoute
   '/user/reset': typeof authUserResetRoute
   '/chat/$chatId': typeof AuthenticatedChatChatIdRoute
   '/dashboard/$section': typeof AuthenticatedDashboardSectionRoute
@@ -585,7 +586,6 @@ export interface FileRoutesByFullPath {
   '/security-audit/': typeof AuthenticatedSecurityAuditIndexRoute
   '/subscriptions/': typeof AuthenticatedSubscriptionsIndexRoute
   '/supplier-application-management/': typeof AuthenticatedSupplierApplicationManagementIndexRoute
-  '/supplier-applications/': typeof AuthenticatedSupplierApplicationsIndexRoute
   '/system-info/': typeof AuthenticatedSystemInfoIndexRoute
   '/system-settings/': typeof AuthenticatedSystemSettingsIndexRoute
   '/task-plugins/': typeof AuthenticatedTaskPluginsIndexRoute
@@ -635,6 +635,7 @@ export interface FileRoutesByTo {
   '/pricing': typeof PricingIndexRoute
   '/rankings': typeof RankingsIndexRoute
   '/setup': typeof SetupIndexRoute
+  '/supplier-applications': typeof SupplierApplicationsIndexRoute
   '/user/reset': typeof authUserResetRoute
   '/chat/$chatId': typeof AuthenticatedChatChatIdRoute
   '/dashboard/$section': typeof AuthenticatedDashboardSectionRoute
@@ -663,7 +664,6 @@ export interface FileRoutesByTo {
   '/security-audit': typeof AuthenticatedSecurityAuditIndexRoute
   '/subscriptions': typeof AuthenticatedSubscriptionsIndexRoute
   '/supplier-application-management': typeof AuthenticatedSupplierApplicationManagementIndexRoute
-  '/supplier-applications': typeof AuthenticatedSupplierApplicationsIndexRoute
   '/system-info': typeof AuthenticatedSystemInfoIndexRoute
   '/system-settings': typeof AuthenticatedSystemSettingsIndexRoute
   '/task-plugins': typeof AuthenticatedTaskPluginsIndexRoute
@@ -717,6 +717,7 @@ export interface FileRoutesById {
   '/pricing/': typeof PricingIndexRoute
   '/rankings/': typeof RankingsIndexRoute
   '/setup/': typeof SetupIndexRoute
+  '/supplier-applications/': typeof SupplierApplicationsIndexRoute
   '/(auth)/user/reset': typeof authUserResetRoute
   '/_authenticated/chat/$chatId': typeof AuthenticatedChatChatIdRoute
   '/_authenticated/dashboard/$section': typeof AuthenticatedDashboardSectionRoute
@@ -745,7 +746,6 @@ export interface FileRoutesById {
   '/_authenticated/security-audit/': typeof AuthenticatedSecurityAuditIndexRoute
   '/_authenticated/subscriptions/': typeof AuthenticatedSubscriptionsIndexRoute
   '/_authenticated/supplier-application-management/': typeof AuthenticatedSupplierApplicationManagementIndexRoute
-  '/_authenticated/supplier-applications/': typeof AuthenticatedSupplierApplicationsIndexRoute
   '/_authenticated/system-info/': typeof AuthenticatedSystemInfoIndexRoute
   '/_authenticated/system-settings/': typeof AuthenticatedSystemSettingsIndexRoute
   '/_authenticated/task-plugins/': typeof AuthenticatedTaskPluginsIndexRoute
@@ -798,6 +798,7 @@ export interface FileRouteTypes {
     | '/pricing/'
     | '/rankings/'
     | '/setup/'
+    | '/supplier-applications/'
     | '/user/reset'
     | '/chat/$chatId'
     | '/dashboard/$section'
@@ -826,7 +827,6 @@ export interface FileRouteTypes {
     | '/security-audit/'
     | '/subscriptions/'
     | '/supplier-application-management/'
-    | '/supplier-applications/'
     | '/system-info/'
     | '/system-settings/'
     | '/task-plugins/'
@@ -876,6 +876,7 @@ export interface FileRouteTypes {
     | '/pricing'
     | '/rankings'
     | '/setup'
+    | '/supplier-applications'
     | '/user/reset'
     | '/chat/$chatId'
     | '/dashboard/$section'
@@ -904,7 +905,6 @@ export interface FileRouteTypes {
     | '/security-audit'
     | '/subscriptions'
     | '/supplier-application-management'
-    | '/supplier-applications'
     | '/system-info'
     | '/system-settings'
     | '/task-plugins'
@@ -957,6 +957,7 @@ export interface FileRouteTypes {
     | '/pricing/'
     | '/rankings/'
     | '/setup/'
+    | '/supplier-applications/'
     | '/(auth)/user/reset'
     | '/_authenticated/chat/$chatId'
     | '/_authenticated/dashboard/$section'
@@ -985,7 +986,6 @@ export interface FileRouteTypes {
     | '/_authenticated/security-audit/'
     | '/_authenticated/subscriptions/'
     | '/_authenticated/supplier-application-management/'
-    | '/_authenticated/supplier-applications/'
     | '/_authenticated/system-info/'
     | '/_authenticated/system-settings/'
     | '/_authenticated/task-plugins/'
@@ -1030,6 +1030,7 @@ export interface RootRouteChildren {
   PricingIndexRoute: typeof PricingIndexRoute
   RankingsIndexRoute: typeof RankingsIndexRoute
   SetupIndexRoute: typeof SetupIndexRoute
+  SupplierApplicationsIndexRoute: typeof SupplierApplicationsIndexRoute
   PricingModelIdIndexRoute: typeof PricingModelIdIndexRoute
 }
 
@@ -1045,7 +1046,7 @@ declare module '@tanstack/react-router' {
     '/(auth)': {
       id: '/(auth)'
       path: ''
-      fullPath: ''
+      fullPath: '/'
       preLoaderRoute: typeof authRouteRouteImport
       parentRoute: typeof rootRouteImport
     }
@@ -1201,6 +1202,13 @@ declare module '@tanstack/react-router' {
       path: '/setup'
       fullPath: '/setup/'
       preLoaderRoute: typeof SetupIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/supplier-applications/': {
+      id: '/supplier-applications/'
+      path: '/supplier-applications'
+      fullPath: '/supplier-applications/'
+      preLoaderRoute: typeof SupplierApplicationsIndexRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/(auth)/user/reset': {
@@ -1390,13 +1398,6 @@ declare module '@tanstack/react-router' {
       path: '/supplier-application-management'
       fullPath: '/supplier-application-management/'
       preLoaderRoute: typeof AuthenticatedSupplierApplicationManagementIndexRouteImport
-      parentRoute: typeof AuthenticatedRouteRoute
-    }
-    '/_authenticated/supplier-applications/': {
-      id: '/_authenticated/supplier-applications/'
-      path: '/supplier-applications'
-      fullPath: '/supplier-applications/'
-      preLoaderRoute: typeof AuthenticatedSupplierApplicationsIndexRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
     '/_authenticated/system-info/': {
@@ -1707,7 +1708,6 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedSecurityAuditIndexRoute: typeof AuthenticatedSecurityAuditIndexRoute
   AuthenticatedSubscriptionsIndexRoute: typeof AuthenticatedSubscriptionsIndexRoute
   AuthenticatedSupplierApplicationManagementIndexRoute: typeof AuthenticatedSupplierApplicationManagementIndexRoute
-  AuthenticatedSupplierApplicationsIndexRoute: typeof AuthenticatedSupplierApplicationsIndexRoute
   AuthenticatedSystemInfoIndexRoute: typeof AuthenticatedSystemInfoIndexRoute
   AuthenticatedTaskPluginsIndexRoute: typeof AuthenticatedTaskPluginsIndexRoute
   AuthenticatedTicketManagementIndexRoute: typeof AuthenticatedTicketManagementIndexRoute
@@ -1755,8 +1755,6 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedSubscriptionsIndexRoute: AuthenticatedSubscriptionsIndexRoute,
   AuthenticatedSupplierApplicationManagementIndexRoute:
     AuthenticatedSupplierApplicationManagementIndexRoute,
-  AuthenticatedSupplierApplicationsIndexRoute:
-    AuthenticatedSupplierApplicationsIndexRoute,
   AuthenticatedSystemInfoIndexRoute: AuthenticatedSystemInfoIndexRoute,
   AuthenticatedTaskPluginsIndexRoute: AuthenticatedTaskPluginsIndexRoute,
   AuthenticatedTicketManagementIndexRoute:
@@ -1790,6 +1788,7 @@ const rootRouteChildren: RootRouteChildren = {
   PricingIndexRoute: PricingIndexRoute,
   RankingsIndexRoute: RankingsIndexRoute,
   SetupIndexRoute: SetupIndexRoute,
+  SupplierApplicationsIndexRoute: SupplierApplicationsIndexRoute,
   PricingModelIdIndexRoute: PricingModelIdIndexRoute,
 }
 export const routeTree = rootRouteImport
