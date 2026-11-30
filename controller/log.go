@@ -1,11 +1,15 @@
 package controller
 
 import (
+	"fmt"
 	"net/http"
 	"strconv"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 
 	"github.com/gin-gonic/gin"
 )
@@ -208,4 +212,121 @@ func GetLogsSelfStat(c *gin.Context) {
 		},
 	})
 	return
+}
+
+// logFilterFromQuery reads the log search shared by the log list and the log
+// export. Username and channel are read only for administrators.
+func logFilterFromQuery(c *gin.Context, admin bool) model.LogFilter {
+	logType, _ := strconv.Atoi(c.Query("type"))
+	startTimestamp, _ := strconv.ParseInt(c.Query("start_timestamp"), 10, 64)
+	endTimestamp, _ := strconv.ParseInt(c.Query("end_timestamp"), 10, 64)
+	filter := model.LogFilter{
+		Type:              logType,
+		StartTimestamp:    startTimestamp,
+		EndTimestamp:      endTimestamp,
+		ModelName:         c.Query("model_name"),
+		TokenName:         c.Query("token_name"),
+		Group:             c.Query("group"),
+		RequestId:         c.Query("request_id"),
+		UpstreamRequestId: c.Query("upstream_request_id"),
+	}
+	if admin {
+		filter.Username = c.Query("username")
+		filter.Channel, _ = strconv.Atoi(c.Query("channel"))
+	}
+	return filter
+}
+
+// limitLogTimeRange returns the start of a log or dashboard search kept within
+// the longest log time range. A missing start reaches back the whole range, and
+// time after now does not count toward it.
+func limitLogTimeRange(startTimestamp int64, endTimestamp int64) (int64, error) {
+	maxRange := operation_setting.GetLogSetting().MaxRangeSeconds()
+	end := common.GetTimestamp()
+	if endTimestamp != 0 {
+		end = min(end, endTimestamp)
+	}
+	if startTimestamp == 0 {
+		return end - maxRange, nil
+	}
+	if end-startTimestamp > maxRange {
+		days := maxRange / (24 * 60 * 60)
+		return 0, fmt.Errorf("The time range cannot exceed %d days", days)
+	}
+	return startTimestamp, nil
+}
+
+// ExportAllLogs streams every user's logs matching the search.
+func ExportAllLogs(c *gin.Context) {
+	exportLogs(c, true)
+}
+
+// ExportUserLogs streams the caller's own logs matching the search.
+func ExportUserLogs(c *gin.Context) {
+	if c.GetInt("role") < common.RoleAdminUser && !operation_setting.GetLogSetting().UserExportEnabled {
+		common.ApiErrorI18n(c, i18n.MsgLogExportDisabled)
+		return
+	}
+	exportLogs(c, false)
+}
+
+// exportLogs writes one JSON log per line, newest first, and ends with an API
+// response object: success with the log count, or the failure. Each user runs
+// one export at a time, and every export stays within the longest log time
+// range.
+func exportLogs(c *gin.Context, all bool) {
+	filter := logFilterFromQuery(c, all)
+	startTimestamp, err := limitLogTimeRange(filter.StartTimestamp, filter.EndTimestamp)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	filter.StartTimestamp = startTimestamp
+
+	userId := c.GetInt("id")
+	release, ok, err := service.AcquireLogExportLock(userId)
+	if err != nil {
+		common.SysError(fmt.Sprintf("failed to lock log export: %s", err.Error()))
+		common.ApiErrorI18n(c, i18n.MsgLogExportFailed)
+		return
+	}
+	if !ok {
+		common.ApiErrorI18n(c, i18n.MsgLogExportAlreadyRunning)
+		return
+	}
+	defer release()
+
+	c.Header("Content-Type", "application/x-ndjson; charset=utf-8")
+	c.Header("Cache-Control", "no-store")
+	c.Header("X-Accel-Buffering", "no")
+	c.Status(http.StatusOK)
+
+	count := 0
+	writeLog := func(log *model.Log) error {
+		line, err := common.Marshal(log)
+		if err != nil {
+			return err
+		}
+		if _, err := c.Writer.Write(append(line, '\n')); err != nil {
+			return err
+		}
+		count++
+		return nil
+	}
+	ctx := c.Request.Context()
+	if all {
+		err = model.StreamAllLogs(ctx, filter, c.GetInt("role"), writeLog)
+	} else {
+		err = model.StreamUserLogs(ctx, userId, filter, writeLog)
+	}
+	if ctx.Err() != nil {
+		return
+	}
+	// The status is already sent, so the result object becomes the last line.
+	if err != nil {
+		common.SysError(fmt.Sprintf("failed to export logs: %s", err.Error()))
+		common.ApiErrorI18n(c, i18n.MsgLogExportFailed)
+		return
+	}
+	common.ApiSuccess(c, gin.H{"count": count})
 }
