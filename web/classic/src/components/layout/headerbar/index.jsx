@@ -80,8 +80,11 @@ const HeaderBar = ({
     sidebarNavModules,
   );
 
+  // 公开的控制台路由（供货商申请）在未登录时使用站点公共页头，
+  // 不显示控制台侧栏入口，也不挂载账号级菜单数据。
   const isConsoleShellRoute =
-    isConsoleRoute || location.pathname === '/notification-center';
+    (isConsoleRoute || location.pathname === '/notification-center') &&
+    Boolean(userState.user);
   const usePricingTemplateHeader =
     location.pathname === '/pricing' || isConsoleShellRoute;
 
@@ -144,7 +147,7 @@ const HeaderBar = ({
         <div className='flex items-center justify-between h-16'>
           <div className='flex items-center'>
             <MobileMenuButton
-              isConsoleRoute={isConsoleRoute}
+              isConsoleRoute={isConsoleShellRoute}
               isMobile={isMobile}
               drawerOpen={drawerOpen}
               collapsed={collapsed}
@@ -154,7 +157,7 @@ const HeaderBar = ({
 
             <HeaderLogo
               isMobile={isMobile}
-              isConsoleRoute={isConsoleRoute}
+              isConsoleRoute={isConsoleShellRoute}
               logo={logo}
               logoLoaded={logoLoaded}
               isLoading={isLoading}

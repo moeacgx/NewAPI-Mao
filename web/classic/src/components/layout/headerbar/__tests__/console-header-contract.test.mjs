@@ -5,6 +5,7 @@ import {
   getConsoleSidebarToggleState,
   isConsolePath,
   isConsoleHomePath,
+  shouldRenderConsoleSidebar,
   shouldRenderConsoleSidebarToggle,
 } from '../consoleHeaderBehavior.js';
 
@@ -91,7 +92,9 @@ test('PageLayout 将唯一侧栏状态传给 HeaderBar 和 SiderBar', () => {
   const templateSource = readSource('../PricingTemplateHeader.jsx');
   const pageLayoutSource = readSource('../../PageLayout.jsx');
   const siderBarSource = readSource('../../SiderBar.jsx');
-  const headerHookSource = readSource('../../../../hooks/common/useHeaderBar.js');
+  const headerHookSource = readSource(
+    '../../../../hooks/common/useHeaderBar.js',
+  );
 
   assert.match(
     headerBarSource,
@@ -100,13 +103,19 @@ test('PageLayout 将唯一侧栏状态传给 HeaderBar 和 SiderBar', () => {
   assert.match(headerBarSource, /consoleSidebarToggle=\{/);
   assert.doesNotMatch(headerBarSource, /showOnDesktop/);
   assert.match(headerBarSource, /isConsoleMode=\{isConsoleShellRoute\}/);
-  assert.match(headerBarSource, /location\.pathname === '\/notification-center'/);
+  assert.match(
+    headerBarSource,
+    /location\.pathname === '\/notification-center'/,
+  );
   const headerHookResult = headerBarSource.match(
     /const \{([\s\S]*?)\} = useHeaderBar\(/,
   );
   assert.ok(headerHookResult);
   assert.doesNotMatch(headerHookResult[1], /\bcollapsed\b/);
-  assert.match(templateSource, /const \[mobileOpen, setMobileOpen\] = React\.useState\(false\)/);
+  assert.match(
+    templateSource,
+    /const \[mobileOpen, setMobileOpen\] = React\.useState\(false\)/,
+  );
   assert.match(templateSource, /setMobileOpen\(\(open\) => !open\)/);
   assert.match(templateSource, /isConsoleMode && consoleSidebarToggle/);
   assert.match(
@@ -124,4 +133,79 @@ test('PageLayout 将唯一侧栏状态传给 HeaderBar 和 SiderBar', () => {
   assert.doesNotMatch(headerHookSource, /startsWith\('\/console'\)/);
   assert.doesNotMatch(siderBarSource, /useSidebarCollapsed/);
   assert.doesNotMatch(headerHookSource, /useSidebarCollapsed/);
+});
+
+test('公开控制台路由（供货商申请）未登录时不挂载侧栏，登录后恢复既有行为', () => {
+  // 匿名：桌面和移动端都不挂载侧栏，避免触发 /api/user/self 等账号级请求。
+  assert.equal(
+    shouldRenderConsoleSidebar({
+      isConsoleRoute: true,
+      isMobile: false,
+      drawerOpen: false,
+      hasUser: false,
+    }),
+    false,
+  );
+  assert.equal(
+    shouldRenderConsoleSidebar({
+      isConsoleRoute: true,
+      isMobile: true,
+      drawerOpen: true,
+      hasUser: false,
+    }),
+    false,
+  );
+  // 登录：沿用原有桌面常驻、移动端抽屉展开的规则。
+  assert.equal(
+    shouldRenderConsoleSidebar({
+      isConsoleRoute: true,
+      isMobile: false,
+      drawerOpen: false,
+      hasUser: true,
+    }),
+    true,
+  );
+  assert.equal(
+    shouldRenderConsoleSidebar({
+      isConsoleRoute: true,
+      isMobile: true,
+      drawerOpen: false,
+      hasUser: true,
+    }),
+    false,
+  );
+  assert.equal(
+    shouldRenderConsoleSidebar({
+      isConsoleRoute: true,
+      isMobile: true,
+      drawerOpen: true,
+      hasUser: true,
+    }),
+    true,
+  );
+  assert.equal(
+    shouldRenderConsoleSidebar({
+      isConsoleRoute: false,
+      isMobile: false,
+      drawerOpen: false,
+      hasUser: true,
+    }),
+    false,
+  );
+});
+
+test('PageLayout 与 HeaderBar 用登录态决定公开路由的控制台外壳', () => {
+  const pageLayoutSource = readSource('../../PageLayout.jsx');
+  const headerBarSource = readSource('../index.jsx');
+
+  assert.match(pageLayoutSource, /shouldRenderConsoleSidebar\(\{/);
+  assert.match(pageLayoutSource, /hasUser: Boolean\(userState\?\.user\)/);
+  assert.doesNotMatch(
+    pageLayoutSource,
+    /const showSider = isConsoleRoute && \(!isMobile \|\| drawerOpen\)/,
+  );
+  assert.match(
+    headerBarSource,
+    /location\.pathname === '\/notification-center'\) &&\s*Boolean\(userState\.user\)/,
+  );
 });

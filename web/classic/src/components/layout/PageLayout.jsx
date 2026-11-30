@@ -41,7 +41,10 @@ import { UserContext } from '../../context/User';
 import { StatusContext } from '../../context/Status';
 import { useLocation } from 'react-router-dom';
 import { normalizeLanguage } from '../../i18n/language';
-import { isConsolePath } from './headerbar/consoleHeaderBehavior';
+import {
+  isConsolePath,
+  shouldRenderConsoleSidebar,
+} from './headerbar/consoleHeaderBehavior';
 import { applySiteMetadataFromStatus } from '../../helpers/siteMetadata';
 const { Sider, Content, Header } = Layout;
 
@@ -113,7 +116,12 @@ const PageLayout = () => {
 
   const isConsoleRoute =
     isConsolePath(location.pathname) || isNotificationCenterRoute;
-  const showSider = isConsoleRoute && (!isMobile || drawerOpen);
+  const showSider = shouldRenderConsoleSidebar({
+    isConsoleRoute,
+    isMobile,
+    drawerOpen,
+    hasUser: Boolean(userState?.user),
+  });
 
   useEffect(() => {
     if (isMobile && drawerOpen && collapsed) {

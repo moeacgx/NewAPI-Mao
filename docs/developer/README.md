@@ -1,4 +1,5 @@
 # NewAPI-Mao 开发文档
+- [供货商申请页接入站点侧栏与公共导航](../workflows/2026-11/31_supplier_application_public_layout.md)：Default 登录后使用控制台外框、匿名使用公共顶栏；Classic 匿名不再挂载侧栏且不请求 `/api/user/self`，公开容器收束列宽；表单、草稿、提交与鉴权未改。
 - [邮箱注册与绑定验证码 Redis 共享修复](../workflows/2026-11/30_signup_email_verification_shared_redis.md)：Redis 启用时验证码跨节点共享、绑定原子消费及滚动升级边界。
 - [Classic 供货商申请旧提交响应竞态](../workflows/2026-11/30_supplier_application_stale_submission.md)：过期回包不再覆盖切换后账号的表单或新请求状态。
 

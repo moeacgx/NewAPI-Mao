@@ -9,6 +9,15 @@ export const shouldRenderConsoleSidebarToggle = ({
   isMobile,
 }) => Boolean(isConsoleRoute && isMobile);
 
+// 公开的控制台路由（供货商申请）允许匿名访问。没有登录态时不挂载侧栏，
+// 避免匿名浏览触发 /api/user/self、/api/extensions 等账号级请求。
+export const shouldRenderConsoleSidebar = ({
+  isConsoleRoute,
+  isMobile,
+  drawerOpen,
+  hasUser,
+}) => Boolean(isConsoleRoute && hasUser && (!isMobile || drawerOpen));
+
 export const getConsoleSidebarToggleState = ({
   isMobile,
   drawerOpen,
