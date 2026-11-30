@@ -1,6 +1,7 @@
 # NewAPI-Mao 开发文档
+- [Classic 供货商申请旧提交响应竞态](../workflows/2026-11/30_supplier_application_stale_submission.md)：过期回包不再覆盖切换后账号的表单或新请求状态。
 
-- [供货商申请与分组报价（#408）](supplier-applications.md)：登录用户提交站点资料与 1–20 个分组报价，管理员分页搜索并记录处理状态、内部备注、处理人和处理时间；申请人和有写权限的管理员可追加不可修改的对话，记录议价、优惠和人工标记的测试额度，但不改余额、渠道、分组或计费。Default 与 Classic 都有入口。权限资源 `supplier_applications`；数据库对话隔离仅 SQLite 实测。
+- [供货商申请与分组报价（#408）](supplier-applications.md)：访客可访问 Default 与 Classic 申请表并保存完整浏览器草稿，提交时才要求登录并安全返回；成功提交清理草稿，失败保留，个人 API 仍强制鉴权。登录申请、管理权限、报价、处理记录与对话说明见专题文档。权限资源 `supplier_applications`；数据库对话隔离仅 SQLite 实测。
 - [网关模型准入（#417）](model-admission.md)：模型广场和模型管理目录、路由前拒绝及日志契约。
 - [令牌周期额度保存与总额度上限修复](../workflows/2026-11/26_token_quota_period_and_total.md)：周期额度补齐后端字段与原子账本，总额度上限改用 64 位令牌额度边界；Default 与 Classic 都拆分周期额度与总额度，总额度不限仍受周期限制；真实 MySQL/PostgreSQL、Redis 多实例与浏览器未验。
 - [模型详情按分组定价显示分组倍率](../workflows/2026-11/21_pricing_detail_group_ratio.md)：Default 分档卡片标题右侧与常规定价「Multiplier」列显示 `getConfiguredGroupRatio` 倍率（0、1 照常显示，缺失为 1），折扣与价格不变；Classic 已有同等展示，只补回归测试；未做浏览器验证。

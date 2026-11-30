@@ -297,11 +297,7 @@ function App() {
         />
         <Route
           path='/console/supplier-applications'
-          element={
-            <PrivateRoute>
-              <SupplierApplication />
-            </PrivateRoute>
-          }
+          element={<SupplierApplication />}
         />
         <Route
           path='/console/supplier-application-management'

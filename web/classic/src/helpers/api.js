@@ -362,6 +362,19 @@ async function prepareOAuthState(options = {}, provider) {
     updateAPI();
   }
   const state = await getOAuthState(provider, intent);
+  if (state && intent === 'login') {
+    try {
+      const requestedRedirect = new URLSearchParams(window.location.search).get('redirect');
+      const target = requestedRedirect && requestedRedirect.startsWith('/') && !requestedRedirect.startsWith('//')
+        ? new URL(requestedRedirect, window.location.origin)
+        : null;
+      if (target?.origin === window.location.origin) {
+        sessionStorage.setItem('oauth:login:redirect:' + provider + ':' + state, target.pathname + target.search + target.hash);
+      }
+    } catch {
+      // OAuth can still complete with its normal destination when storage is unavailable.
+    }
+  }
   if (state && intent === 'bind') {
     try {
       // 绑定回调必须保留原操作意图，不能把异常登录响应切换为另一个账号。
