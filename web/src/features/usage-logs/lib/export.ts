@@ -77,14 +77,13 @@ export function getLogCsvRow(
       : `#${log.channel}`
   }
 
-  // Token name: use token_name if available, fall back to token_key
-  const tokenName = log.token_name || log.token_key || ''
+  const tokenName = log.token_name || ''
 
   // Content: render audit content if available, otherwise use raw content
-  const content = renderAuditContent(other) || log.content || ''
+  const content = renderAuditContent(other, t) || log.content || ''
 
   return [
-    formatTimestampToDate(log.created_at),
+    formatTimestampToDate(log.created_at, 'seconds'),
     t(getLogTypeConfig(log.type).label),
     ...(isAdmin ? [log.username ?? ''] : []),
     tokenName,

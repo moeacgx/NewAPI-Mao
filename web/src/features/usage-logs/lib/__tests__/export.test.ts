@@ -59,7 +59,7 @@ describe('export', () => {
       username: 'testuser',
       user_id: 123,
       token_name: 'test-token',
-      token_key: 'sk-xxx',
+      token_id: 1,
       channel: 1,
       channel_name: 'default',
       model_name: 'gpt-4',
@@ -71,7 +71,9 @@ describe('export', () => {
       ip: '127.0.0.1',
       request_id: 'req-123',
       group: 'test-group',
+      group_name: 'test-group',
       use_time: 2.5,
+      upstream_request_id: '',
       other: JSON.stringify({
         cache_tokens: 10,
         cache_creation_tokens: 5,
@@ -95,10 +97,10 @@ describe('export', () => {
       expect(row).toContain('test-token')
     })
 
-    it('falls back to token_key when token_name is missing', () => {
-      const logWithoutName = { ...mockLog, token_name: undefined }
+    it('leaves token blank when the server omits its name', () => {
+      const logWithoutName = { ...mockLog, token_name: '' }
       const row = getLogCsvRow(logWithoutName, false, mockT)
-      expect(row).toContain('sk-xxx')
+      expect(row[2]).toBe('')
     })
 
     it('includes token counts', () => {
