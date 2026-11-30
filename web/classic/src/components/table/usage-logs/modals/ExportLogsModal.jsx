@@ -56,6 +56,7 @@ const ExportLogsModal = ({
   const [exporting, setExporting] = useState(false)
   const [exportedCount, setExportedCount] = useState(0)
   const [maxDays, setMaxDays] = useState(DEFAULT_MAX_RANGE_DAYS)
+  const [userExportEnabled, setUserExportEnabled] = useState(true)
   const abortRef = useRef(null)
 
   // Load real log export configuration from server
@@ -66,6 +67,9 @@ const ExportLogsModal = ({
         if (res?.data?.log_max_range_days) {
           setMaxDays(res.data.log_max_range_days)
         }
+        if (typeof res?.data?.user_log_export_enabled === 'boolean') {
+          setUserExportEnabled(res.data.user_log_export_enabled)
+        }
       } catch {
         // Keep default if config fetch fails
       }
@@ -74,6 +78,11 @@ const ExportLogsModal = ({
       loadConfig()
     }
   }, [showExportModal])
+
+  // Check if user is allowed to export
+  if (!isAdminUser && !userExportEnabled) {
+    return null
+  }
 
   useEffect(() => {
     if (!showExportModal) {

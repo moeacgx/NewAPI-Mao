@@ -58,7 +58,7 @@ export function ExportLogsDialog() {
   const [exportedCount, setExportedCount] = useState<number | null>(null)
   const abortRef = useRef<AbortController | null>(null)
 
-  if (!canManageScope && status?.log_export_enabled === false) return null
+  if (!canManageScope && status?.user_log_export_enabled === false) return null
 
   const maxDays = status?.log_max_range_days || DEFAULT_MAX_RANGE_DAYS
   const startMs = range.start?.getTime()

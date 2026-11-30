@@ -25,3 +25,4 @@ dist-ssr
 *.sln
 *.sw?
 .tanstack/*package-lock.json
+package-lock.json

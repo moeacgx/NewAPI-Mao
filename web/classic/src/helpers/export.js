@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 
-import { renderQuota, timestamp2string } from './'
+import { renderQuota, timestamp2string } from './index.js'
 
 /**
  * 导出日志CSV文件的列标题。管理员视图包含用户和渠道列。

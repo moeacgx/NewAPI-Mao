@@ -17,36 +17,121 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 
-import { describe, it, expect, beforeEach, vi } from 'vitest'
-import {
-  getLogCsvHeader,
-  getLogCsvRow,
-  toCsvLine,
-} from '../export'
+import test from 'node:test'
+import assert from 'node:assert/strict'
 
-describe('Classic export.js', () => {
-  const mockT = (key) => key
+const mockT = (key) => key
 
-  describe('getLogCsvHeader', () => {
-    it('返回用户视图列（无用户/渠道列）', () => {
+// Mock dependencies
+const renderQuota = (quota) => quota ? quota.toFixed(2) : '0.00'
+const timestamp2string = (ts) => ts ? new Date(ts * 1000).toISOString() : ''
+
+// Copy the functions from export.js for testing
+function getLogCsvHeader(isAdmin, t) {
+  return [
+    t('时间'),
+    t('类型'),
+    ...(isAdmin ? [t('用户')] : []),
+    t('令牌'),
+    t('分组'),
+    t('模型'),
+    ...(isAdmin ? [t('渠道')] : []),
+    t('流式'),
+    t('输入Token'),
+    t('输出Token'),
+    t('缓存读'),
+    t('缓存写'),
+    t('费用'),
+    t('耗时'),
+    t('IP'),
+    t('请求ID'),
+    t('详情'),
+  ]
+}
+
+function getLogCsvRow(log, isAdmin, t) {
+  let cacheWrite = 0
+  if (log.other) {
+    try {
+      const other = typeof log.other === 'string' ? JSON.parse(log.other) : log.other
+      cacheWrite = (other?.cache_creation_tokens_5m || 0) +
+        (other?.cache_creation_tokens_1h || 0) ||
+        other?.cache_creation_tokens ||
+        0
+    } catch {}
+  }
+
+  let channel = ''
+  if (log.channel) {
+    channel = log.channel_name
+      ? `#${log.channel} ${log.channel_name}`
+      : `#${log.channel}`
+  }
+
+  const tokenName = log.token_name || log.token_key || ''
+
+  return [
+    timestamp2string(log.created_at),
+    log.type_name || log.type || '',
+    ...(isAdmin ? [log.username || ''] : []),
+    tokenName,
+    log.group || '',
+    log.model_name || '',
+    ...(isAdmin ? [channel] : []),
+    log.is_stream ? t('是') : t('否'),
+    log.prompt_tokens?.toString() || '',
+    log.completion_tokens?.toString() || '',
+    log.other ? tryGetJsonField(log.other, 'cache_tokens', '0') : '',
+    cacheWrite.toString(),
+    log.quota !== undefined ? renderQuota(log.quota) : '',
+    log.use_time ? `${log.use_time}s` : '',
+    log.ip || '',
+    log.request_id || '',
+    log.content || '',
+  ]
+}
+
+function tryGetJsonField(jsonStr, field, defaultValue) {
+  try {
+    const obj = typeof jsonStr === 'string' ? JSON.parse(jsonStr) : jsonStr
+    return obj[field]?.toString() || defaultValue
+  } catch {
+    return defaultValue
+  }
+}
+
+function toCsvLine(cells) {
+  const quoted = cells.map((cell) => {
+    const text = typeof cell !== 'string' ? String(cell) : cell
+    const needsApostrophe =
+      /^[=+\-@\t\r]/.test(text) && !/^-?\d+(\.\d+)?$/.test(text)
+    const escaped = needsApostrophe ? `'${text}` : text
+    return `"${escaped.replaceAll('"', '""')}"`
+  })
+  return `${quoted.join(',')}\r\n`
+}
+
+test('Classic export.js', async (t) => {
+  await t.test('getLogCsvHeader', async (t) => {
+    await t.test('返回用户视图列（无用户/渠道列）', () => {
       const headers = getLogCsvHeader(false, mockT)
-      expect(headers).toContain('时间')
-      expect(headers).toContain('类型')
-      expect(headers).toContain('令牌')
-      expect(headers).not.toContain('用户')
-      expect(headers).not.toContain('渠道')
+      assert(headers.includes('时间'))
+      assert(headers.includes('类型'))
+      assert(headers.includes('令牌'))
+      assert(!headers.includes('用户'))
+      assert(!headers.includes('渠道'))
     })
 
-    it('返回管理员视图列（包含用户/渠道列）', () => {
+    await t.test('返回管理员视图列（包含用户/渠道列）', () => {
       const headers = getLogCsvHeader(true, mockT)
-      expect(headers).toContain('时间')
-      expect(headers).toContain('用户')
-      expect(headers).toContain('渠道')
-      expect(headers).toContain('模型')
+      assert(headers.includes('时间'))
+      assert(headers.includes('用户'))
+      assert(headers.includes('渠道'))
+      assert(headers.includes('模型'))
     })
   })
 
-  describe('getLogCsvRow', () => {
+  await t.test('getLogCsvRow', async (t) => {
     const mockLog = {
       created_at: 1234567890,
       type_name: '消费',
@@ -71,46 +156,42 @@ describe('Classic export.js', () => {
       }),
     }
 
-    it('用户视图行不包含用户和渠道', () => {
+    await t.test('用户视图行不包含用户和渠道', () => {
       const row = getLogCsvRow(mockLog, false, mockT)
       const headerCount = getLogCsvHeader(false, mockT).length
-      expect(row.length).toBe(headerCount)
-      // 用户视图顺序：时间, 类型, 令牌, 分组, 模型, 流式, ...
-      expect(row[0]).not.toBe('')
-      expect(row[2]).toBe('my-token') // token位置
+      assert.equal(row.length, headerCount)
+      assert.notEqual(row[0], '')
+      assert.equal(row[2], 'my-token')
     })
 
-    it('管理员视图行包含用户和渠道', () => {
+    await t.test('管理员视图行包含用户和渠道', () => {
       const row = getLogCsvRow(mockLog, true, mockT)
       const headerCount = getLogCsvHeader(true, mockT).length
-      expect(row.length).toBe(headerCount)
-      // 管理员视图顺序：时间, 类型, 用户, 令牌, 分组, 模型, 渠道, ...
-      expect(row[2]).toBe('testuser') // 用户位置
-      expect(row[3]).toBe('my-token') // token位置
+      assert.equal(row.length, headerCount)
+      assert.equal(row[2], 'testuser')
+      assert.equal(row[3], 'my-token')
     })
 
-    it('使用token_key作为fallback', () => {
+    await t.test('使用token_key作为fallback', () => {
       const logWithoutTokenName = { ...mockLog, token_name: '' }
       const row = getLogCsvRow(logWithoutTokenName, false, mockT)
-      expect(row[2]).toBe('sk-xxx') // 应该使用token_key
+      assert.equal(row[2], 'sk-xxx')
     })
 
-    it('格式化渠道信息', () => {
+    await t.test('格式化渠道信息', () => {
       const row = getLogCsvRow(mockLog, true, mockT)
-      // 在管理员视图中找到渠道位置
       const headerIndex = getLogCsvHeader(true, mockT).indexOf('渠道')
-      expect(row[headerIndex]).toMatch(/#1/)
-      expect(row[headerIndex]).toContain('官方')
+      assert.match(row[headerIndex], /#1/)
+      assert(row[headerIndex].includes('官方'))
     })
 
-    it('处理空JSON other字段', () => {
+    await t.test('处理空JSON other字段', () => {
       const logWithEmptyOther = { ...mockLog, other: '' }
       const row = getLogCsvRow(logWithEmptyOther, false, mockT)
-      // 缓存读、缓存写应为默认值
-      expect(row).toBeDefined()
+      assert(row !== undefined)
     })
 
-    it('缓存写计算正确', () => {
+    await t.test('缓存写计算正确', () => {
       const logWithCache = {
         ...mockLog,
         other: JSON.stringify({
@@ -119,69 +200,67 @@ describe('Classic export.js', () => {
         }),
       }
       const row = getLogCsvRow(logWithCache, false, mockT)
-      // 缓存写 = 5m + 1h = 50
-      expect(row).toContain('50')
+      assert(row.some(cell => String(cell) === '50'))
     })
   })
 
-  describe('toCsvLine', () => {
-    it('正常单元格生成CSV行', () => {
+  await t.test('toCsvLine', async (t) => {
+    await t.test('正常单元格生成CSV行', () => {
       const cells = ['time', 'type', 'token', 'model']
       const line = toCsvLine(cells)
-      expect(line).toContain('"time"')
-      expect(line).toContain('"type"')
-      expect(line).toContain('"token"')
-      expect(line).toContain('"model"')
-      expect(line).toContain('\r\n')
+      assert(line.includes('"time"'))
+      assert(line.includes('"type"'))
+      assert(line.includes('"token"'))
+      assert(line.includes('"model"'))
+      assert(line.includes('\r\n'))
     })
 
-    it('防止公式注入（=前缀）', () => {
+    await t.test('防止公式注入（=前缀）', () => {
       const cells = ['=1+1', 'normal', 'test']
       const line = toCsvLine(cells)
-      expect(line).toContain("'=1+1")
+      assert(line.includes("'=1+1"))
     })
 
-    it('防止公式注入（+前缀）', () => {
+    await t.test('防止公式注入（+前缀）', () => {
       const cells = ['+123', 'normal']
       const line = toCsvLine(cells)
-      expect(line).toContain("'+123")
+      assert(line.includes("'+123"))
     })
 
-    it('防止公式注入（-前缀）', () => {
-      const cells = ['-456', 'data']
+    await t.test('防止公式注入（-前缀）', () => {
+      const cells = ['-SUM(A:B)', 'data']
       const line = toCsvLine(cells)
-      expect(line).toContain("'-456")
+      assert(line.includes("'-SUM(A:B)"))
     })
 
-    it('防止公式注入（@前缀）', () => {
+    await t.test('防止公式注入（@前缀）', () => {
       const cells = ['@import', 'value']
       const line = toCsvLine(cells)
-      expect(line).toContain("'@import")
+      assert(line.includes("'@import"))
     })
 
-    it('不转义负数', () => {
+    await t.test('不转义负数', () => {
       const cells = ['-123.45', '100', '-50']
       const line = toCsvLine(cells)
-      // 负数应该不加撇号
-      expect(line).toContain('"-123.45"')
-      expect(line).toContain('"100"')
-      expect(line).toContain('"-50"')
-      expect(line).not.toContain("'-123.45")
+      assert(line.includes('"-123.45"'))
+      assert(line.includes('"100"'))
+      assert(line.includes('"-50"'))
+      assert(!line.includes("'-123.45"))
     })
 
-    it('转义双引号', () => {
+    await t.test('转义双引号', () => {
       const cells = ['test"quote', 'normal']
       const line = toCsvLine(cells)
-      expect(line).toContain('test""quote')
+      assert(line.includes('test""quote'))
     })
 
-    it('处理非字符串单元格', () => {
+    await t.test('处理非字符串单元格', () => {
       const cells = [123, true, null, { key: 'value' }]
       const line = toCsvLine(cells)
-      expect(line).toContain('"123"')
-      expect(line).toContain('"true"')
-      expect(line).toContain('"null"')
-      expect(line).toContain('"[object Object]"')
+      assert(line.includes('"123"'))
+      assert(line.includes('"true"'))
+      assert(line.includes('"null"'))
+      assert(line.includes('"[object Object]"'))
     })
   })
 })

@@ -27,7 +27,7 @@ The log export feature allows users to download their usage logs as CSV files, w
 - `model_name`: Model filter
 - `token_name`: Token filter
 - `group`: Group filter
-- `skill`: Skill filter (admin: "used" only)
+- `skill`: Skill filter (available to all users, value must be empty or "used")
 - `user_id`: User ID filter (admin only)
 - `username`: Username filter (admin only)
 - `channel`: Channel ID filter (admin only)

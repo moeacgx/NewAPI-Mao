@@ -215,11 +215,19 @@ func GetLogsSelfStat(c *gin.Context) {
 }
 
 // logFilterFromQuery reads the log search shared by the log list and the log
-// export. Username and channel are read only for administrators.
+// export. Username and channel are read only for administrators. Skill must be
+// empty or "used" to match the log list filtering rules.
 func logFilterFromQuery(c *gin.Context, admin bool) model.LogFilter {
 	logType, _ := strconv.Atoi(c.Query("type"))
 	startTimestamp, _ := strconv.ParseInt(c.Query("start_timestamp"), 10, 64)
 	endTimestamp, _ := strconv.ParseInt(c.Query("end_timestamp"), 10, 64)
+
+	// Skill must be empty or "used", matching log list validation
+	skill := c.Query("skill")
+	if skill != "" && skill != "used" {
+		skill = ""
+	}
+
 	filter := model.LogFilter{
 		Type:              logType,
 		StartTimestamp:    startTimestamp,
@@ -229,7 +237,7 @@ func logFilterFromQuery(c *gin.Context, admin bool) model.LogFilter {
 		Group:             c.Query("group"),
 		RequestId:         c.Query("request_id"),
 		UpstreamRequestId: c.Query("upstream_request_id"),
-		Skill:             c.Query("skill"),
+		Skill:             skill,
 	}
 	if admin {
 		filter.Username = c.Query("username")
