@@ -121,5 +121,10 @@
 - 权限目录：`service/authz/authz_test.go` 的期望含新资源。
 - 前端（`web/src/features/supplier-applications/__tests__`）：原有表单、权限和只读覆盖之外，增加议价发送载荷，以及无写权限时不出现发送按钮。未读标记测试确认列表和详情标题都有带图标的对话按钮；只在 `unread_count > 0` 时按钮上显示数字，消息总数即使更大也不显示，数量为 0 时按钮仍在且没有数字。点击列表按钮直接打开弹窗，不展开详情、也不额外请求详情。详情默认没有对话记录和发送区；打开「对话」后才能看到记录并发送。打开详情不调用已读接口，打开弹窗才调用，成功后数字消失。自己发出的消息不会变成新的未读。管理详情的对话按钮在标题旁、处理块之前，不在资料滚动区里，处理状态初始折叠。弹窗内发送区在滚动对话之外，对话槽 `minHeight` 为 0 且 `overflow` 为 `hidden`。Classic 对应覆盖在 `web/classic/src/components/supplier/__tests__/message-count.compat.test.jsx`。
 - 公开表单与浏览器草稿（2026-11）：Default `/supplier-applications` 与 Classic `/console/supplier-applications` 均可匿名访问；顶栏导航不再将入口标记为需登录。访客提交时先保存草稿，再通过既有登录页及站内返回地址回到申请页，恢复后必须再次手动提交。草稿只保存在浏览器，不包含认证会话；接口个人查询与写入仍强制鉴权。默认与 Classic 的导航和表单验证记录见[公开申请表单与浏览器草稿](../workflows/2026-11/29_supplier_application_public_draft.md)。Classic 账号切换时的旧提交响应隔离见[工作记录](../workflows/2026-11/30_supplier_application_stale_submission.md)。
+- 草稿凭据过滤只维护一份源码：`web/src/features/supplier-applications/draft-security.ts`。
+  发布镜像的 `builder-classic` 阶段只复制 Classic 源码和显式共享文件；必须将过滤模块复制到
+  `/build/src/features/supplier-applications/draft-security.ts`，以保留 Classic 表单的相对导入。
+  共享模块新增依赖时须核对该阶段的文件布局。持续集成运行
+  `docker build --target builder-classic .`，直接检查发布构建的隔离边界，不推送镜像。
 - 本次调整的问题、范围和未覆盖项见[消息数量与处理块位置](../workflows/2026-11/28_supplier_application_message_count.md)、[发送区固定与处理状态折叠](../workflows/2026-11/28_supplier_application_composer_dock.md)、[对话弹窗与未读数](../workflows/2026-11/28_supplier_application_conversation_dialog.md)和[列表上的对话按钮](../workflows/2026-11/28_supplier_application_list_conversation.md)。
 - 浏览器：隔离 SQLite 的真实服务加 Chromium，桌面 1280px 与手机 390px 走完 33 项真实路径检查，见[工作记录](../workflows/2026-11/26_supplier_applications.md)。

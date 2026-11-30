@@ -13,6 +13,7 @@ WORKDIR /build/classic
 COPY web/classic/package.json web/classic/bun.lock ./
 RUN bun install --frozen-lockfile
 COPY ./web/classic ./
+COPY web/src/features/supplier-applications/draft-security.ts /build/src/features/supplier-applications/draft-security.ts
 COPY ./VERSION /build/VERSION
 RUN VITE_REACT_APP_VERSION=$(cat /build/VERSION) bun run build
 
