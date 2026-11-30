@@ -440,3 +440,61 @@ func TestExportEndpointUserIsolation(t *testing.T) {
 	// But skill filter should still work for regular users
 	assert.Equal(t, "used", userFilter.Skill)
 }
+
+// TestExportEndpointInvalidSkillRejection verifies export endpoint returns error for invalid skill
+func TestExportEndpointInvalidSkillRejection(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	// Test that invalid skill is rejected in export endpoint, matching list endpoint validation
+	tests := []struct {
+		name        string
+		skill       string
+		expectError bool
+	}{
+		{
+			name:        "empty skill is valid",
+			skill:       "",
+			expectError: false,
+		},
+		{
+			name:        "skill=used is valid",
+			skill:       "used",
+			expectError: false,
+		},
+		{
+			name:        "invalid skill is rejected",
+			skill:       "invalid-value",
+			expectError: true,
+		},
+		{
+			name:        "random skill is rejected",
+			skill:       "random",
+			expectError: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			query := "start_timestamp=1000000&end_timestamp=2000000"
+			if tt.skill != "" {
+				query += "&skill=" + tt.skill
+			}
+
+			req := httptest.NewRequest(http.MethodGet, "/api/log/export?"+query, nil)
+			ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+			ctx.Request = req
+
+			filter, err := logFilterFromQuery(ctx, false)
+
+			if tt.expectError {
+				// Invalid skill should return error, not silently clear
+				assert.Error(t, err, "expected error for skill=%s", tt.skill)
+				assert.Equal(t, model.LogFilter{}, filter, "filter should be empty on error")
+			} else {
+				// Valid skill should not error
+				assert.NoError(t, err, "expected no error for skill=%s", tt.skill)
+				assert.Equal(t, tt.skill, filter.Skill, "skill should be preserved")
+			}
+		})
+	}
+}

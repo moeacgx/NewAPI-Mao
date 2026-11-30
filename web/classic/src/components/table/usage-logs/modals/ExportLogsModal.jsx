@@ -232,7 +232,7 @@ const ExportLogsModal = ({
       <Spin spinning={exporting} tip={t('已导出 {{count}} 条日志', { count: exportedCount })}>
         <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
           <div>
-            <Text strong>{t('选择时间范围')} (最多 {{days}} 天)</Text>
+            <Text strong>{t('选择时间范围')} (最多 {maxDays} 天)</Text>
             <div style={{ marginTop: '8px' }}>
               <DatePicker
                 type='dateRange'
