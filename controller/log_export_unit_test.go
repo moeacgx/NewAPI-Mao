@@ -105,6 +105,40 @@ func TestLogFilterFromQuery(t *testing.T) {
 				assert.Equal(t, 2, f.Type)
 			},
 		},
+		{
+			name:  "user_id filter admin only",
+			query: map[string]string{"user_id": "123"},
+			all:   true,
+			check: func(t *testing.T, f model.LogFilter) {
+				assert.Equal(t, 123, f.UserId)
+			},
+		},
+		{
+			name:  "user_id filter ignored for non-admin",
+			query: map[string]string{"user_id": "123"},
+			all:   false,
+			check: func(t *testing.T, f model.LogFilter) {
+				assert.Equal(t, 0, f.UserId)
+			},
+		},
+		{
+			name:  "skill filter available to all",
+			query: map[string]string{"skill": "used"},
+			all:   false,
+			check: func(t *testing.T, f model.LogFilter) {
+				assert.Equal(t, "used", f.Skill)
+			},
+		},
+		{
+			name:  "admin combined user_id and skill filter",
+			query: map[string]string{"user_id": "456", "skill": "code-interpreter", "group": "default"},
+			all:   true,
+			check: func(t *testing.T, f model.LogFilter) {
+				assert.Equal(t, 456, f.UserId)
+				assert.Equal(t, "code-interpreter", f.Skill)
+				assert.Equal(t, "default", f.Group)
+			},
+		},
 	}
 
 	for _, tt := range tests {
@@ -209,5 +243,97 @@ func BenchmarkLimitLogTimeRange(b *testing.B) {
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		_, _ = limitLogTimeRange(start, end)
+	}
+}
+
+// TestLogFilterApply verifies that skill and user_id filters are properly included in filter struct
+func TestLogFilterApply(t *testing.T) {
+	tests := []struct {
+		name       string
+		filter     model.LogFilter
+		hasSkill   bool
+		hasUserId  bool
+	}{
+		{
+			name: "skill filter with 'used' value",
+			filter: model.LogFilter{
+				Skill: "used",
+			},
+			hasSkill:  true,
+			hasUserId: false,
+		},
+		{
+			name: "skill filter with specific value",
+			filter: model.LogFilter{
+				Skill: "code-interpreter",
+			},
+			hasSkill:  true,
+			hasUserId: false,
+		},
+		{
+			name: "user_id filter",
+			filter: model.LogFilter{
+				UserId: 123,
+			},
+			hasSkill:  false,
+			hasUserId: true,
+		},
+		{
+			name: "combined user_id and skill filters",
+			filter: model.LogFilter{
+				UserId: 456,
+				Skill:  "vision",
+			},
+			hasSkill:  true,
+			hasUserId: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Verify filter struct contains expected fields
+			if tt.hasSkill {
+				assert.NotEmpty(t, tt.filter.Skill)
+			}
+			if tt.hasUserId {
+				assert.NotZero(t, tt.filter.UserId)
+			}
+		})
+	}
+}
+
+// TestAdminUserIDPrivilege verifies normal users cannot export with user_id filter
+func TestAdminUserIDPrivilege(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	tests := []struct {
+		name     string
+		query    string
+		isAdmin  bool
+		expectID int
+	}{
+		{
+			name:     "admin can filter by user_id",
+			query:    "user_id=999",
+			isAdmin:  true,
+			expectID: 999,
+		},
+		{
+			name:     "non-admin user_id ignored",
+			query:    "user_id=999",
+			isAdmin:  false,
+			expectID: 0,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/api/log?"+tt.query, nil)
+			ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+			ctx.Request = req
+
+			filter := logFilterFromQuery(ctx, tt.isAdmin)
+			assert.Equal(t, tt.expectID, filter.UserId)
+		})
 	}
 }

@@ -980,7 +980,7 @@ func SumUsedToken(logType int, startTimestamp int64, endTimestamp int64, modelNa
 }
 
 // LogFilter is the usage-log search shared by the log list and the log export.
-// Username and Channel are administrator filters.
+// Username, Channel, and UserId are administrator filters. Skill is available to all users.
 type LogFilter struct {
 	Type              int
 	StartTimestamp    int64
@@ -992,9 +992,11 @@ type LogFilter struct {
 	Group             string
 	RequestId         string
 	UpstreamRequestId string
+	Skill             string
+	UserId            int
 }
 
-func (f LogFilter) apply(tx *gorm.DB) (*gorm.DB, error) {
+func (f LogFilter) Apply(tx *gorm.DB) (*gorm.DB, error) {
 	var err error
 	if f.Type != LogTypeUnknown {
 		tx = tx.Where("logs.type = ?", f.Type)
@@ -1026,6 +1028,16 @@ func (f LogFilter) apply(tx *gorm.DB) (*gorm.DB, error) {
 	if f.Group != "" {
 		tx = tx.Where("logs."+logGroupCol+" = ?", f.Group)
 	}
+	if f.Skill != "" {
+		if f.Skill == "used" {
+			tx = tx.Where("logs.skill != '' AND logs.skill IS NOT NULL")
+		} else {
+			tx = tx.Where("logs.skill = ?", f.Skill)
+		}
+	}
+	if f.UserId != 0 {
+		tx = tx.Where("logs.user_id = ?", f.UserId)
+	}
 	return tx, nil
 }
 
@@ -1033,7 +1045,7 @@ func (f LogFilter) apply(tx *gorm.DB) (*gorm.DB, error) {
 // administrator with role sees it. Rows are read one at a time, so an export
 // never holds the whole result in memory.
 func StreamAllLogs(ctx context.Context, filter LogFilter, role int, fn func(*Log) error) error {
-	tx, err := filter.apply(LOG_DB.WithContext(ctx))
+	tx, err := filter.Apply(LOG_DB.WithContext(ctx))
 	if err != nil {
 		return err
 	}
@@ -1070,7 +1082,7 @@ func StreamAllLogs(ctx context.Context, filter LogFilter, role int, fn func(*Log
 // StreamUserLogs is StreamAllLogs for one user's own logs, shaped like the
 // user log list.
 func StreamUserLogs(ctx context.Context, userId int, filter LogFilter, fn func(*Log) error) error {
-	tx, err := filter.apply(LOG_DB.WithContext(ctx).Where("logs.user_id = ?", userId))
+	tx, err := filter.Apply(LOG_DB.WithContext(ctx).Where("logs.user_id = ?", userId))
 	if err != nil {
 		return err
 	}
