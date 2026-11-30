@@ -229,10 +229,18 @@ func logFilterFromQuery(c *gin.Context, admin bool) model.LogFilter {
 		Group:             c.Query("group"),
 		RequestId:         c.Query("request_id"),
 		UpstreamRequestId: c.Query("upstream_request_id"),
+		Skill:             c.Query("skill"),
 	}
 	if admin {
 		filter.Username = c.Query("username")
 		filter.Channel, _ = strconv.Atoi(c.Query("channel"))
+		userIDQuery := c.Query("user_id")
+		if userIDQuery != "" {
+			userId, err := strconv.Atoi(userIDQuery)
+			if err == nil {
+				filter.UserId = userId
+			}
+		}
 	}
 	return filter
 }

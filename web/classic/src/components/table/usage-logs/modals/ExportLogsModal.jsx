@@ -33,6 +33,7 @@ import {
   toCsvLine,
   downloadCsv,
 } from '../../../../helpers/export'
+import { API } from '../../../../helpers'
 import dayjs from 'dayjs'
 
 const { Text } = Typography
@@ -54,9 +55,25 @@ const ExportLogsModal = ({
   ])
   const [exporting, setExporting] = useState(false)
   const [exportedCount, setExportedCount] = useState(0)
+  const [maxDays, setMaxDays] = useState(DEFAULT_MAX_RANGE_DAYS)
   const abortRef = useRef(null)
 
-  const maxDays = stat?.log_max_range_days || DEFAULT_MAX_RANGE_DAYS
+  // Load real log export configuration from server
+  useEffect(() => {
+    const loadConfig = async () => {
+      try {
+        const res = await API.get('/api/status')
+        if (res?.data?.log_max_range_days) {
+          setMaxDays(res.data.log_max_range_days)
+        }
+      } catch {
+        // Keep default if config fetch fails
+      }
+    }
+    if (showExportModal) {
+      loadConfig()
+    }
+  }, [showExportModal])
 
   useEffect(() => {
     if (!showExportModal) {
