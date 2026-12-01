@@ -88,11 +88,12 @@ const isPrivateNavTarget = (link) => {
     return false;
   }
   if (url.origin !== window.location.origin) return false;
+  // 实际路由匹配不区分大小写，比较值同样规范化。
+  const pathname = url.pathname.toLowerCase();
   // 供货商申请本身位于 /console 下，但它是允许匿名的公开页，不能按前缀排除。
-  if (isPublicConsolePath(url.pathname)) return false;
+  if (isPublicConsolePath(pathname)) return false;
   return PRIVATE_NAV_PREFIXES.some(
-    (prefix) =>
-      url.pathname === prefix || url.pathname.startsWith(`${prefix}/`),
+    (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),
   );
 };
 

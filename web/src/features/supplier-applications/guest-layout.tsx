@@ -113,9 +113,10 @@ export function SupplierApplicationsGuestLayout(props: {
     // openInNewTab), so same-origin targets always follow the path rules,
     // whether the URL was written as a relative path or an absolute one.
     if (target.origin !== window.location.origin) return true
+    // Routes match case-insensitively, so the comparison must too.
+    const pathname = target.pathname.toLowerCase()
     return !PRIVATE_NAV_PREFIXES.some(
-      (prefix) =>
-        target.pathname === prefix || target.pathname.startsWith(`${prefix}/`)
+      (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`)
     )
   })
 

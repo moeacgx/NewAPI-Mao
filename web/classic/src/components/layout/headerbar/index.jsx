@@ -82,7 +82,8 @@ const HeaderBar = ({
   );
 
   const isConsoleShellRoute =
-    isConsoleRoute || location.pathname === '/notification-center';
+    isConsoleRoute ||
+    location.pathname.toLowerCase() === '/notification-center';
   const usePricingTemplateHeader =
     location.pathname === '/pricing' || isConsoleShellRoute;
   // 只有确实会渲染侧栏的路由才显示移动开关：已登录用户，或供货商申请这类

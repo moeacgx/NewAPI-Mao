@@ -108,7 +108,7 @@ const PageLayout = () => {
 
   const shouldHideFooter = cardProPages.includes(location.pathname);
   const isNotificationCenterRoute =
-    location.pathname === '/notification-center';
+    location.pathname.toLowerCase() === '/notification-center';
 
   const shouldInnerPadding =
     (isConsolePath(location.pathname) || isNotificationCenterRoute) &&

@@ -101,6 +101,14 @@ vi.mock('@/hooks/use-top-nav-links', () => ({
     // requiresAuth flag; the guest navigation must still reject it.
     { title: 'Private Ops', href: '/console/ops' },
     { title: 'Affiliate Management', href: '/affiliate-management' },
+    // Route matching is case-insensitive, so mixed-case private targets must
+    // be filtered the same way.
+    { title: 'Mixed Case Private', href: '/Affiliate-Management' },
+    { title: 'Mixed Case Console', href: '/Console/Token' },
+    {
+      title: 'Mixed Case Absolute',
+      href: 'http://localhost/Affiliate-Management',
+    },
     // `external` is also set for internal links opened in a new tab, so it
     // must not bypass the same-origin path rules.
     {
@@ -169,6 +177,15 @@ describe('Default 供货商申请页面外框', () => {
     expect(
       sidebarQueries.queryByRole('link', { name: 'Same Origin Private' })
     ).toBeNull()
+    expect(
+      sidebarQueries.queryByRole('link', { name: 'Mixed Case Private' })
+    ).toBeNull()
+    expect(
+      sidebarQueries.queryByRole('link', { name: 'Mixed Case Console' })
+    ).toBeNull()
+    expect(
+      sidebarQueries.queryByRole('link', { name: 'Mixed Case Absolute' })
+    ).toBeNull()
     // A genuinely external public link keeps working.
     expect(sidebarQueries.getByRole('link', { name: 'Docs' })).toHaveAttribute(
       'href',
@@ -206,6 +223,15 @@ describe('Default 供货商申请页面外框', () => {
     ).toBeNull()
     expect(
       bannerQueries.queryByRole('link', { name: 'Same Origin Private' })
+    ).toBeNull()
+    expect(
+      bannerQueries.queryByRole('link', { name: 'Mixed Case Private' })
+    ).toBeNull()
+    expect(
+      bannerQueries.queryByRole('link', { name: 'Mixed Case Console' })
+    ).toBeNull()
+    expect(
+      bannerQueries.queryByRole('link', { name: 'Mixed Case Absolute' })
     ).toBeNull()
     expect(
       bannerQueries.getByRole('button', { name: 'Change language' })

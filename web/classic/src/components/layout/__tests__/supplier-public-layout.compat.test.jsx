@@ -101,6 +101,28 @@ const statusPayload = {
         enabled: true,
         requireAuth: false,
       },
+      {
+        // 路由大小写不敏感，混合大小写的私有相对路径同样不能出现。
+        id: 'mixed-case-private',
+        title: 'Mixed Case Private',
+        url: '/Console/Token',
+        enabled: true,
+        requireAuth: false,
+      },
+      {
+        id: 'mixed-case-absolute',
+        title: 'Mixed Case Absolute',
+        url: `${window.location.origin}/Console/Token`,
+        enabled: true,
+        requireAuth: false,
+      },
+      {
+        id: 'requires-auth-item',
+        title: 'Requires Auth Item',
+        url: '/about',
+        enabled: true,
+        requireAuth: true,
+      },
     ],
   }),
   SidebarModulesAdmin: JSON.stringify({}),
@@ -169,6 +191,10 @@ describe('Classic 供货商申请公开页面外框', () => {
     expect(within(sidebar).queryByText('Private Ops Tab')).toBeNull();
     expect(within(sidebar).queryByText('Affiliate Admin')).toBeNull();
     expect(within(sidebar).queryByText('Same Origin Private')).toBeNull();
+    expect(within(sidebar).queryByText('Mixed Case Private')).toBeNull();
+    expect(within(sidebar).queryByText('Mixed Case Absolute')).toBeNull();
+    // requiresAuth 始终优先排除。
+    expect(within(sidebar).queryByText('Requires Auth Item')).toBeNull();
     // 真正的外部文档链接仍保留。
     const docsText = within(sidebar).getByText('文档');
     expect(docsText.closest('a').getAttribute('href')).toBe(
@@ -216,6 +242,41 @@ describe('Classic 供货商申请公开页面外框', () => {
       );
       const sidebar = document.querySelector('.sidebar-container');
       expect(within(sidebar).getByText('Supplier Application')).not.toBeNull();
+    } finally {
+      window.matchMedia = originalMatchMedia;
+    }
+  });
+
+  it('混合大小写的公开申请路径仍渲染访客侧栏且开关可用', async () => {
+    const originalMatchMedia = window.matchMedia;
+    window.matchMedia = (query) => ({
+      matches: query.includes('max-width: 767px'),
+      media: query,
+      onchange: null,
+      addListener() {},
+      removeListener() {},
+      addEventListener() {},
+      removeEventListener() {},
+      dispatchEvent() {
+        return false;
+      },
+    });
+
+    try {
+      renderLayout('/Console/Supplier-Applications');
+      await waitFor(() =>
+        expect(document.querySelector('.classic-console-page')).not.toBeNull(),
+      );
+      expect(document.querySelector('.sidebar-container')).toBeNull();
+
+      const user = userEvent.setup();
+      await user.click(screen.getByRole('button', { name: '打开侧边栏' }));
+      await waitFor(() =>
+        expect(document.querySelector('.sidebar-container')).not.toBeNull(),
+      );
+      const sidebar = document.querySelector('.sidebar-container');
+      expect(within(sidebar).getByText('Supplier Application')).not.toBeNull();
+      expect(within(sidebar).getByText('Public Guide')).not.toBeNull();
     } finally {
       window.matchMedia = originalMatchMedia;
     }

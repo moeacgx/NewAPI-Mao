@@ -106,7 +106,7 @@ test('PageLayout 将唯一侧栏状态传给 HeaderBar 和 SiderBar', () => {
   assert.match(headerBarSource, /isConsoleMode=\{isConsoleShellRoute\}/);
   assert.match(
     headerBarSource,
-    /location\.pathname === '\/notification-center'/,
+    /location\.pathname\.toLowerCase\(\) === '\/notification-center'/,
   );
   const headerHookResult = headerBarSource.match(
     /const \{([\s\S]*?)\} = useHeaderBar\(/,
@@ -136,15 +136,22 @@ test('PageLayout 将唯一侧栏状态传给 HeaderBar 和 SiderBar', () => {
   assert.doesNotMatch(headerHookSource, /useSidebarCollapsed/);
 });
 
-test('公开控制台路径只匹配供货商申请页', () => {
+test('公开控制台路径只匹配供货商申请页，且与路由一样不区分大小写', () => {
   assert.equal(isPublicConsolePath('/console/supplier-applications'), true);
   assert.equal(isPublicConsolePath('/console/supplier-applications/'), true);
+  assert.equal(isPublicConsolePath('/Console/Supplier-Applications'), true);
+  assert.equal(isPublicConsolePath('/Console/Supplier-Applications/'), true);
   assert.equal(
     isPublicConsolePath('/console/supplier-application-management'),
     false,
   );
   assert.equal(isPublicConsolePath('/console/token'), false);
   assert.equal(isPublicConsolePath('/console'), false);
+  // 控制台路径判断同样跟随实际路由的大小写语义。
+  assert.equal(isConsolePath('/Console'), true);
+  assert.equal(isConsolePath('/Console/Token'), true);
+  assert.equal(isConsoleHomePath('/Console/'), true);
+  assert.equal(isConsolePath('/consolex'), false);
 });
 
 test('访客在公开控制台路由上保留侧栏，登录后沿用既有桌面/移动规则', () => {
@@ -239,7 +246,7 @@ test('PageLayout 在公开路由切换访客侧栏，HeaderBar 保持控制台�
   assert.doesNotMatch(guestSiderSource, /useUserPermissions/);
   assert.match(
     headerBarSource,
-    /const isConsoleShellRoute =\s*isConsoleRoute \|\| location\.pathname === '\/notification-center';/,
+    /const isConsoleShellRoute =\s*isConsoleRoute \|\|\s*location\.pathname\.toLowerCase\(\) === '\/notification-center';/,
   );
   // 移动开关只在确实会渲染侧栏时出现：登录用户，或允许匿名的公开控制台页。
   assert.match(
