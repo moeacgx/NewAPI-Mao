@@ -20,6 +20,7 @@ For commercial licensing, please contact support@quantumnous.com
 import HeaderBar from './headerbar';
 import { Layout } from '@douyinfe/semi-ui';
 import SiderBar from './SiderBar';
+import GuestSiderBar from './GuestSiderBar';
 import App from '../../App';
 import FooterBar from './Footer';
 import TicketPendingProvider from '../../pages/Tickets/TicketPendingProvider';
@@ -41,7 +42,11 @@ import { UserContext } from '../../context/User';
 import { StatusContext } from '../../context/Status';
 import { useLocation } from 'react-router-dom';
 import { normalizeLanguage } from '../../i18n/language';
-import { isConsolePath } from './headerbar/consoleHeaderBehavior';
+import {
+  isConsolePath,
+  isPublicConsolePath,
+  shouldRenderConsoleSidebar,
+} from './headerbar/consoleHeaderBehavior';
 import { applySiteMetadataFromStatus } from '../../helpers/siteMetadata';
 const { Sider, Content, Header } = Layout;
 
@@ -103,7 +108,7 @@ const PageLayout = () => {
 
   const shouldHideFooter = cardProPages.includes(location.pathname);
   const isNotificationCenterRoute =
-    location.pathname === '/notification-center';
+    location.pathname.toLowerCase() === '/notification-center';
 
   const shouldInnerPadding =
     (isConsolePath(location.pathname) || isNotificationCenterRoute) &&
@@ -113,7 +118,18 @@ const PageLayout = () => {
 
   const isConsoleRoute =
     isConsolePath(location.pathname) || isNotificationCenterRoute;
-  const showSider = isConsoleRoute && (!isMobile || drawerOpen);
+  const hasUser = Boolean(userState?.user);
+  // 公开控制台页面（供货商申请）允许匿名访问；访客仍使用同一套侧栏外观，
+  // 但侧栏内容换成公开导航，避免请求账号级接口。
+  const isGuestConsoleRoute =
+    !hasUser && isPublicConsolePath(location.pathname);
+  const showSider = shouldRenderConsoleSidebar({
+    isConsoleRoute,
+    isMobile,
+    drawerOpen,
+    hasUser,
+    allowGuest: isGuestConsoleRoute,
+  });
 
   useEffect(() => {
     if (isMobile && drawerOpen && collapsed) {
@@ -234,16 +250,24 @@ const PageLayout = () => {
                 width: 'var(--sidebar-current-width)',
               }}
             >
-              <SiderBar
-                key={userState?.user?.id || 'anonymous'}
-                collapsed={collapsed}
-                onSidebarToggle={toggleCollapsed}
-                onNavigate={() => {
-                  if (isMobile) {
-                    window.setTimeout(() => setDrawerOpen(false), 0);
-                  }
-                }}
-              />
+              {hasUser ? (
+                <SiderBar
+                  key={userState.user.id}
+                  collapsed={collapsed}
+                  onSidebarToggle={toggleCollapsed}
+                  onNavigate={() => {
+                    if (isMobile) {
+                      window.setTimeout(() => setDrawerOpen(false), 0);
+                    }
+                  }}
+                />
+              ) : (
+                <GuestSiderBar
+                  key='guest'
+                  collapsed={collapsed}
+                  onSidebarToggle={toggleCollapsed}
+                />
+              )}
             </Sider>
           )}
           <Layout
