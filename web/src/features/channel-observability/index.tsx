@@ -25,43 +25,38 @@ import { Button } from '@/components/ui/button'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 
 import { getAnalyticsFilters } from './api'
-import { ChannelsView } from './channels-view'
+import { ErrorsView } from './errors-view'
 import { FailuresView } from './failures-view'
 import { FilterBar } from './filter-bar'
+import { HealthSummary, ModelRankings } from './health-summary'
+import { defaultFilters } from './insight-window'
+import { IssuesView } from './issues-view'
+import { ModelsView, type HealthFilter } from './models-view'
 import { OverviewView } from './overview-view'
 import { ProbeView } from './probe-view'
 import { StabilityView } from './stability-view'
-import type { AnalyticsFilters } from './types'
+import type { AnalyticsFilters, HealthLevel } from './types'
 import { formatDateTime } from './utils'
 
-type View = 'overview' | 'operations' | 'channels' | 'failures' | 'probe'
+type View =
+  | 'overview'
+  | 'models'
+  | 'issues'
+  | 'errors'
+  | 'failures'
+  | 'operations'
+  | 'probe'
 
-function defaultFilters(): AnalyticsFilters {
-  const now = Math.floor(Date.now() / 1000)
-  return {
-    range: 'today',
-    customStart: now - 3600,
-    customEnd: now,
-    granularity: 'auto',
-    channelId: '',
-    channelType: '',
-    group: '',
-    requestedModel: '',
-    requestedModelHash: '',
-    upstreamModel: '',
-    upstreamModelHash: '',
-    outcome: '',
-    statusCode: '',
-    stream: '',
-    trafficSource: 'relay',
-    dataOrigin: 'live,legacy',
-  }
+function healthFilterForLevel(level: HealthLevel): HealthFilter {
+  if (level === 'abnormal' || level === 'attention') return level
+  return ''
 }
 
 export function ChannelObservability() {
   const { t } = useTranslation()
   const [view, setView] = useState<View>('overview')
   const [filters, setFilters] = useState<AnalyticsFilters>(defaultFilters)
+  const [modelsHealth, setModelsHealth] = useState<HealthFilter>('')
   const [refreshKey, setRefreshKey] = useState(0)
   const filtersQuery = useQuery({
     queryKey: ['channel-observability', 'filters', refreshKey],
@@ -69,25 +64,45 @@ export function ChannelObservability() {
     staleTime: 30_000,
   })
   const reset = () => setFilters(defaultFilters())
+  const groupName =
+    filtersQuery.data?.groups.find((group) => group.code === filters.group)
+      ?.name ?? ''
+  const timeZone =
+    Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
   const tabs: Array<{
     value: View
     label: string
     icon: typeof Analytics01Icon
   }> = [
-    { value: 'overview', label: t('Overview'), icon: Analytics01Icon },
+    { value: 'overview', label: t('Health overview'), icon: Analytics01Icon },
+    {
+      value: 'models',
+      label: t('Models and channels'),
+      icon: Router01Icon,
+    },
+    { value: 'issues', label: t('Failure analysis'), icon: Alert02Icon },
+    { value: 'errors', label: t('Error statistics'), icon: Alert02Icon },
+    {
+      value: 'failures',
+      label: t('Raw failures'),
+      icon: Alert02Icon,
+    },
     {
       value: 'operations',
       label: t('Operations matrix'),
       icon: ChartRelationshipIcon,
     },
-    { value: 'channels', label: t('Channels and models'), icon: Router01Icon },
-    {
-      value: 'failures',
-      label: t('Status codes and failures'),
-      icon: Alert02Icon,
-    },
     { value: 'probe', label: t('Active probes'), icon: TestTube01Icon },
   ]
+
+  const drillChannel = (channelId: number) => {
+    setFilters((current) => ({ ...current, channelId: String(channelId) }))
+    setView('errors')
+  }
+  const openHealth = (level: HealthLevel) => {
+    setModelsHealth(healthFilterForLevel(level))
+    setView('models')
+  }
 
   return (
     <SectionPageLayout>
@@ -102,6 +117,9 @@ export function ChannelObservability() {
             })}
           </Badge>
         ) : null}
+        <Badge variant='outline' className='text-xs'>
+          {t('Display timezone: {{zone}}', { zone: timeZone })}
+        </Badge>
         <Button
           variant='outline'
           size='sm'
@@ -143,7 +161,55 @@ export function ChannelObservability() {
               onReset={reset}
             />
             <TabsContent value='overview'>
-              <OverviewView
+              <div className='flex flex-col gap-3 sm:gap-4'>
+                <HealthSummary
+                  filters={filters}
+                  refreshKey={refreshKey}
+                  onOpenHealth={openHealth}
+                />
+                <OverviewView
+                  filters={filters}
+                  refreshKey={refreshKey}
+                  onReset={reset}
+                />
+                <ModelRankings
+                  filters={filters}
+                  refreshKey={refreshKey}
+                  onDrillChannel={drillChannel}
+                />
+              </div>
+            </TabsContent>
+            <TabsContent value='models'>
+              <ModelsView
+                filters={filters}
+                refreshKey={refreshKey}
+                groupName={groupName}
+                healthFilter={modelsHealth}
+                onHealthFilterChange={setModelsHealth}
+                onReset={reset}
+                onDrillChannel={drillChannel}
+              />
+            </TabsContent>
+            <TabsContent value='issues'>
+              <IssuesView
+                filters={filters}
+                refreshKey={refreshKey}
+                groupName={groupName}
+                onReset={reset}
+                onDrillChannel={drillChannel}
+              />
+            </TabsContent>
+            <TabsContent value='errors'>
+              <ErrorsView
+                filters={filters}
+                refreshKey={refreshKey}
+                groupName={groupName}
+                onReset={reset}
+                onDrillChannel={drillChannel}
+              />
+            </TabsContent>
+            <TabsContent value='failures'>
+              <FailuresView
                 filters={filters}
                 refreshKey={refreshKey}
                 onReset={reset}
@@ -154,21 +220,7 @@ export function ChannelObservability() {
                 filters={filters}
                 refreshKey={refreshKey}
                 retentionDays={filtersQuery.data?.meta.retention_days}
-                onReset={reset}
-              />
-            </TabsContent>
-            <TabsContent value='channels'>
-              <ChannelsView
-                filters={filters}
-                refreshKey={refreshKey}
-                onReset={reset}
-                onOpenGrouped={() => setView('operations')}
-              />
-            </TabsContent>
-            <TabsContent value='failures'>
-              <FailuresView
-                filters={filters}
-                refreshKey={refreshKey}
+                initialDimension='group_channel_model'
                 onReset={reset}
               />
             </TabsContent>

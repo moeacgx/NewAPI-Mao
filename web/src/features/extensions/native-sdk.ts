@@ -33,8 +33,9 @@ import {
   TestTube01Icon,
 } from '@hugeicons/core-free-icons'
 import { HugeiconsIcon } from '@hugeicons/react'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueries } from '@tanstack/react-query'
 import {
+  createElement,
   Fragment as ReactFragment,
   useEffect,
   useMemo,
@@ -43,7 +44,16 @@ import {
 } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Fragment as JsxFragment, jsx, jsxs } from 'react/jsx-runtime'
-import { CartesianGrid, Line, LineChart, XAxis, YAxis } from 'recharts'
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Line,
+  LineChart,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts'
 import { toast } from 'sonner'
 
 import { SectionPageLayout } from '@/components/layout'
@@ -122,6 +132,7 @@ declare global {
 
 const modules: NativeExtensionSdk['modules'] = Object.freeze({
   react: Object.freeze({
+    createElement,
     Fragment: ReactFragment,
     useEffect,
     useMemo,
@@ -129,7 +140,7 @@ const modules: NativeExtensionSdk['modules'] = Object.freeze({
     useState,
   }),
   'react/jsx-runtime': Object.freeze({ Fragment: JsxFragment, jsx, jsxs }),
-  '@tanstack/react-query': Object.freeze({ useQuery }),
+  '@tanstack/react-query': Object.freeze({ useQuery, useQueries }),
   '@hugeicons/core-free-icons': Object.freeze({
     Alert02Icon,
     Analytics01Icon,
@@ -148,7 +159,16 @@ const modules: NativeExtensionSdk['modules'] = Object.freeze({
   }),
   '@hugeicons/react': Object.freeze({ HugeiconsIcon }),
   'react-i18next': Object.freeze({ useTranslation }),
-  recharts: Object.freeze({ CartesianGrid, Line, LineChart, XAxis, YAxis }),
+  recharts: Object.freeze({
+    Bar,
+    BarChart,
+    CartesianGrid,
+    Line,
+    LineChart,
+    Tooltip,
+    XAxis,
+    YAxis,
+  }),
   sonner: Object.freeze({ toast }),
   '@/lib/api': Object.freeze({ api }),
   '@/lib/utils': Object.freeze({ cn }),

@@ -47,8 +47,11 @@ import {
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { API } from '../../helpers';
-import ChannelsView from './ChannelsView';
+import ErrorsView from './ErrorsView';
 import FailuresView from './FailuresView';
+import { HealthSummary, ModelRankings } from './HealthInsights';
+import IssuesView from './IssuesView';
+import ModelsView from './ModelsView';
 import OperationsView from './OperationsView';
 import OverviewView from './OverviewView';
 import ProbeView from './ProbeView';
@@ -96,7 +99,7 @@ const VIEW_HINTS = {
 const ChannelObservability = () => {
   const { t } = useTranslation();
   const [activeView, setActiveView] = useState('overview');
-  const [range, setRange] = useState('today');
+  const [range, setRange] = useState('24h');
   const [customRange, setCustomRange] = useState([]);
   const [granularity, setGranularity] = useState('auto');
   const [advancedOpen, setAdvancedOpen] = useState(false);
@@ -119,7 +122,7 @@ const ChannelObservability = () => {
     meta: null,
     empty: false,
   });
-  const [operationsPreset, setOperationsPreset] = useState(null);
+  const [modelsHealth, setModelsHealth] = useState({ value: '', version: 0 });
   const modelSearchControllers = useRef(new Map());
   const modelSearchTimers = useRef(new Map());
 
@@ -308,19 +311,22 @@ const ChannelObservability = () => {
     setCustomRange(value);
   };
 
-  const handleGroupChannels = useCallback((modelDimension) => {
-    setOperationsPreset({
-      version: Date.now(),
-      dimension: 'group_channel_model',
-      modelDimension,
-    });
-    setActiveView('operations');
+  const drillChannel = useCallback((channelId) => {
+    setFilters((current) => ({ ...current, channelId: String(channelId) }));
+    setActiveView('errors');
   }, []);
 
-  const handleShowFailures = useCallback((channelId) => {
-    setFilters((current) => ({ ...current, channelId: String(channelId) }));
-    setActiveView('failures');
+  const openHealth = useCallback((level) => {
+    setModelsHealth({
+      value: level === 'abnormal' || level === 'attention' ? level : '',
+      version: Date.now(),
+    });
+    setActiveView('models');
   }, []);
+
+  const groupName =
+    filterOptions.groups.find((group) => group.code === filters.group)?.name ||
+    '';
 
   const [queryStart] = resolveRange(range, customRange);
   const qualityMessages = buildQualityMessages(
@@ -328,17 +334,27 @@ const ChannelObservability = () => {
     queryStart,
     filters.dataOrigin,
   );
-  const freshness = viewStatus.loading
-    ? t('正在刷新统计数据')
-    : viewStatus.error
-      ? t('最近刷新失败')
-      : viewStatus.meta?.last_flushed_at || viewStatus.meta?.generated_at
-        ? t('数据更新于 {{time}}', {
-            time: formatRelativeTime(
-              viewStatus.meta.last_flushed_at || viewStatus.meta.generated_at,
-            ),
-          })
-        : t('已完成刷新');
+  let freshness = t('已完成刷新');
+  if (viewStatus.loading) {
+    freshness = t('正在刷新统计数据');
+  } else if (viewStatus.error) {
+    freshness = t('最近刷新失败');
+  } else if (
+    viewStatus.meta?.last_flushed_at ||
+    viewStatus.meta?.generated_at
+  ) {
+    freshness = t('数据更新于 {{time}}', {
+      time: formatRelativeTime(
+        viewStatus.meta.last_flushed_at || viewStatus.meta.generated_at,
+      ),
+    });
+  }
+  let statusColor = 'green';
+  if (viewStatus.error) {
+    statusColor = 'red';
+  } else if (viewStatus.loading) {
+    statusColor = 'blue';
+  }
 
   const commonViewProps = {
     makeParams,
@@ -369,13 +385,7 @@ const ChannelObservability = () => {
             </div>
           </div>
           <Space>
-            <Tag
-              color={
-                viewStatus.error ? 'red' : viewStatus.loading ? 'blue' : 'green'
-              }
-            >
-              {freshness}
-            </Tag>
+            <Tag color={statusColor}>{freshness}</Tag>
             <Button
               type='primary'
               icon={<RefreshCw size={16} />}
@@ -397,9 +407,11 @@ const ChannelObservability = () => {
             tabBarStyle={{ flexWrap: 'nowrap', overflowX: 'auto' }}
           >
             <Tabs.TabPane tab={t('总览')} itemKey='overview' />
-            <Tabs.TabPane tab={t('运维矩阵')} itemKey='operations' />
-            <Tabs.TabPane tab={t('渠道与模型')} itemKey='channels' />
+            <Tabs.TabPane tab={t('模型与渠道')} itemKey='models' />
+            <Tabs.TabPane tab={t('失败分析')} itemKey='issues' />
+            <Tabs.TabPane tab={t('错误统计')} itemKey='errors' />
             <Tabs.TabPane tab={t('状态码与失败')} itemKey='failures' />
+            <Tabs.TabPane tab={t('运维矩阵')} itemKey='operations' />
             <Tabs.TabPane tab={t('主动探测')} itemKey='probe' />
           </Tabs>
         </div>
@@ -409,6 +421,7 @@ const ChannelObservability = () => {
             <Space wrap>
               {[
                 ['1h', '最近 1 小时'],
+                ['24h', '最近 24 小时'],
                 ['today', '今天'],
                 ['yesterday', '昨天'],
                 ['7d', '最近 7 天'],
@@ -607,20 +620,50 @@ const ChannelObservability = () => {
         )}
 
         {activeView === 'overview' && (
-          <OverviewView {...commonViewProps} onViewChange={setActiveView} />
+          <div className='flex flex-col gap-4'>
+            <HealthSummary
+              makeParams={makeParams}
+              refreshKey={refreshKey}
+              onOpenHealth={openHealth}
+            />
+            <OverviewView {...commonViewProps} onViewChange={setActiveView} />
+            <ModelRankings
+              makeParams={makeParams}
+              refreshKey={refreshKey}
+              onDrillChannel={drillChannel}
+            />
+          </div>
         )}
-        {activeView === 'operations' && (
-          <OperationsView
-            {...commonViewProps}
-            retentionDays={retentionDays}
-            preset={operationsPreset}
+        {activeView === 'models' && (
+          <ModelsView
+            makeParams={makeParams}
+            queryKey={queryKey}
+            refreshKey={refreshKey}
+            range={range}
+            groupName={groupName}
+            onStatus={handleViewStatus}
+            healthPreset={modelsHealth}
+            onDrillChannel={drillChannel}
           />
         )}
-        {activeView === 'channels' && (
-          <ChannelsView
-            {...commonViewProps}
-            onGroupChannels={handleGroupChannels}
-            onShowFailures={handleShowFailures}
+        {activeView === 'issues' && (
+          <IssuesView
+            makeParams={makeParams}
+            queryKey={queryKey}
+            refreshKey={refreshKey}
+            range={range}
+            groupName={groupName}
+            onDrillChannel={drillChannel}
+          />
+        )}
+        {activeView === 'errors' && (
+          <ErrorsView
+            makeParams={makeParams}
+            queryKey={queryKey}
+            refreshKey={refreshKey}
+            range={range}
+            groupName={groupName}
+            onDrillChannel={drillChannel}
           />
         )}
         {activeView === 'failures' && (
@@ -628,6 +671,13 @@ const ChannelObservability = () => {
             {...commonViewProps}
             statusCode={filters.statusCode}
             onClearStatusCode={() => updateFilter('statusCode', '')}
+          />
+        )}
+        {activeView === 'operations' && (
+          <OperationsView
+            {...commonViewProps}
+            retentionDays={retentionDays}
+            preset={null}
           />
         )}
         {activeView === 'probe' && (

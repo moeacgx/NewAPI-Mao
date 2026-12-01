@@ -91,10 +91,18 @@ type RelayInfo struct {
 	// TokenQuotaPeriod is the token's period mode (none/daily/weekly); the period ledger is enforced even for unlimited tokens.
 	TokenQuotaPeriod string
 	// TokenPeriodStamp is the ledger window of this request's period reservation (model.TokenPeriodStamp.String); settlement refunds and async tasks only credit back to that window.
-	TokenPeriodStamp  string
-	StartTime         time.Time
-	FirstResponseTime time.Time
-	isFirstResponse   bool
+	TokenPeriodStamp               string
+	StartTime                      time.Time
+	FirstResponseTime              time.Time
+	ChannelMetricTextEnabled       bool
+	ChannelMetricFirstText         time.Time
+	ChannelMetricStreamCompletedAt time.Time
+	ChannelMetricStreamIncomplete  bool
+	ChannelMetricStreamMedia       bool
+	ChannelMetricTextStreams       int
+	ChannelMetricPreviousStatus    *StreamStatus
+	ChannelMetricNonStreamText     bool
+	isFirstResponse                bool
 	// OnResponseData 用于请求状态观察，独立于首次响应计费指标，重试也会通知。
 	OnResponseData func(time.Time) `json:"-"`
 	//SendLastReasoningResponse bool
@@ -226,6 +234,21 @@ func (info *RelayInfo) ShouldForceResponses() bool {
 	}
 	switch info.RelayMode {
 	case relayconstant.RelayModeChatCompletions, relayconstant.RelayModeGemini, relayconstant.RelayModeResponses:
+		return true
+	default:
+		return false
+	}
+}
+
+func (info *RelayInfo) ObserveChannelMetricTextStream() bool {
+	if !info.ChannelMetricTextEnabled {
+		return false
+	}
+	if info.RelayFormat == types.RelayFormatClaude {
+		return true
+	}
+	switch info.RelayMode {
+	case relayconstant.RelayModeChatCompletions, relayconstant.RelayModeCompletions, relayconstant.RelayModeGemini, relayconstant.RelayModeResponses:
 		return true
 	default:
 		return false

@@ -191,6 +191,10 @@ type Sample struct {
 	// ResponseHeader 只描述 transport 收到响应头的耗时，不等于流式 TTFT。
 	ResponseHeaderPresent bool  `json:"response_header_present"`
 	ResponseHeaderMs      int64 `json:"response_header_ms"`
+	ObservabilityV2       bool  `json:"observability_v2"`
+	RealTTFTPresent       bool  `json:"real_ttft_present"`
+	RealTTFTMs            int64 `json:"real_ttft_ms"`
+	GenerationDurationMs  int64 `json:"generation_duration_ms"`
 
 	// UsagePresent 只有在最终成功且结算完成的 channel_attempt 上才能为 true。
 	UsagePresent        bool  `json:"usage_present"`
@@ -335,6 +339,15 @@ func validateSample(s Sample) error {
 	}
 	if !s.UsagePresent && hasUsageValue(s) {
 		return invalidSample("存在用量数值时必须设置 usage_present")
+	}
+	if s.ObservabilityV2 && (s.Scope != ScopeChannelAttempt || s.DataOrigin != DataOriginLive) {
+		return invalidSample("新版观测覆盖标记仅适用于实时渠道尝试")
+	}
+	if s.GenerationDurationMs < 0 || (s.GenerationDurationMs > 0 && (!s.ObservabilityV2 || !s.UsagePresent || s.OutputTokens <= 0)) {
+		return invalidSample("生成时长必须与成功结算的正输出用量配对")
+	}
+	if s.RealTTFTPresent && (!s.ObservabilityV2 || !s.Stream || s.Outcome != OutcomeSuccess || s.RealTTFTMs < 0) {
+		return invalidSample("真实首字耗时仅适用于成功的流式渠道尝试")
 	}
 	return nil
 }

@@ -143,6 +143,7 @@ type ChannelFailureEventFilter struct {
 	TrafficSources        []string
 	DataOrigins           []string
 	Groups                []string
+	GroupHashes           []string
 	RequestedModels       []string
 	RequestedModelHashes  []string
 	UpstreamModels        []string
@@ -161,6 +162,11 @@ type ChannelFailureEventFilter struct {
 	UpstreamStatusPresent   *bool
 	NormalizedStatusPresent *bool
 	ClientStatusPresent     *bool
+	Stream                  *bool
+	Fingerprint             string
+	IssueType               string
+	Classification          string
+	Search                  string
 
 	Limit  int
 	Offset int
@@ -209,6 +215,9 @@ func applyChannelFailureEventFilter(query *gorm.DB, filter ChannelFailureEventFi
 	query = whereStringsIn(query, "traffic_source", filter.TrafficSources)
 	query = whereStringsIn(query, "data_origin", filter.DataOrigins)
 	query = whereStringsIn(query, "group", filter.Groups)
+	if len(filter.GroupHashes) > 0 {
+		query = query.Where("(group_hash IN ? OR group_hash = '')", filter.GroupHashes)
+	}
 	query = whereStringsIn(query, "requested_model", filter.RequestedModels)
 	query = whereStringsIn(query, "requested_model_hash", filter.RequestedModelHashes)
 	query = whereStringsIn(query, "upstream_model", filter.UpstreamModels)
@@ -227,6 +236,25 @@ func applyChannelFailureEventFilter(query *gorm.DB, filter ChannelFailureEventFi
 	query = whereOptionalBool(query, "upstream_status_present", filter.UpstreamStatusPresent)
 	query = whereOptionalBool(query, "normalized_status_present", filter.NormalizedStatusPresent)
 	query = whereOptionalBool(query, "client_status_present", filter.ClientStatusPresent)
+	query = whereOptionalBool(query, "stream", filter.Stream)
+	if filter.Fingerprint != "" {
+		query = query.Where("fingerprint = ?", filter.Fingerprint)
+	}
+	if filter.IssueType != "" {
+		query = query.Where("issue_type = ?", filter.IssueType)
+	}
+	switch filter.Classification {
+	case "classified":
+		query = query.Where("fingerprint <> ''")
+	case "typed":
+		query = query.Where("issue_type <> ''")
+	case "unclassified":
+		query = query.Where("fingerprint = ''")
+	}
+	if filter.Search != "" {
+		pattern := channelObservabilitySearchPattern(filter.Search)
+		query = query.Where("(LOWER(safe_error_template) LIKE ? ESCAPE '!' OR LOWER(error_code) LIKE ? ESCAPE '!')", pattern, pattern)
+	}
 
 	if len(filter.UpstreamStatusCodes) > 0 {
 		query = query.Where(columnEquals("upstream_status_present", true))

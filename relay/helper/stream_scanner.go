@@ -339,6 +339,19 @@ func streamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon
 			wg.Done()
 		}()
 
+		var observed channelMetricTextObservation
+		observeText := info.ObserveChannelMetricTextStream()
+		defer func() {
+			if observeText {
+				info.ChannelMetricTextStreams++
+			}
+			info.ChannelMetricStreamIncomplete = observed.failed || (!observed.unknown && !observed.limited && !observed.firstText.IsZero() && observed.completedAt.IsZero())
+			if !observed.unknown && !observed.failed && !observed.limited {
+				info.ChannelMetricFirstText = observed.firstText
+				info.ChannelMetricStreamCompletedAt = observed.completedAt
+			}
+			info.ChannelMetricStreamMedia = observed.media
+		}()
 		for scanner.Scan() {
 			// 检查是否需要停止
 			select {
@@ -366,6 +379,9 @@ func streamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon
 			}
 			if !strings.HasPrefix(data, "[DONE]") {
 				info.SetFirstResponseTime()
+				if observeText {
+					observed.observe(data)
+				}
 				info.ReceivedResponseCount++
 
 				select {
@@ -376,13 +392,18 @@ func streamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon
 					return
 				}
 			} else {
+				observed.completedAt = time.Now()
 				info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonDone, nil)
 				logger.LogDebug(c, "received [DONE], stopping scanner")
 				return
 			}
 		}
 
-		if err := scanner.Err(); err != nil {
+		scanErr := scanner.Err()
+		if (scanErr == nil || scanErr == io.EOF) && observed.completedAt.IsZero() && observed.seen != 0 && observed.seen == observed.finished {
+			observed.completedAt = time.Now()
+		}
+		if err := scanErr; err != nil {
 			if err != io.EOF {
 				if streamReadStoppedByClient(c, err, clientGone.Load()) {
 					info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonClientGone, c.Request.Context().Err())

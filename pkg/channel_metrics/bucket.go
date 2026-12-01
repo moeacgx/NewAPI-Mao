@@ -22,6 +22,13 @@ type MetricCounters struct {
 	LatencyCount             int64            `json:"latency_count"`
 	TTFTSumMs                int64            `json:"ttft_sum_ms"`
 	TTFTCount                int64            `json:"ttft_count"`
+	ObservabilityV2Count     int64            `json:"observability_v2_count"`
+	RealTTFTCount            int64            `json:"real_ttft_count"`
+	RealTTFTSumMs            int64            `json:"real_ttft_sum_ms"`
+	GenerationCandidateCount int64            `json:"generation_candidate_count"`
+	GenerationSampleCount    int64            `json:"generation_sample_count"`
+	GenerationOutputTokens   int64            `json:"generation_output_tokens"`
+	GenerationDurationMs     int64            `json:"generation_duration_ms"`
 	LatencyHistogram         LatencyHistogram `json:"latency_histogram"`
 	TTFTHistogram            LatencyHistogram `json:"ttft_histogram"`
 	DimensionOverflowCount   int64            `json:"dimension_overflow_count"`
@@ -31,6 +38,21 @@ type MetricCounters struct {
 
 func (c *MetricCounters) addSample(sample Sample, overflowed bool) {
 	c.EventCount++
+	if sample.ObservabilityV2 {
+		c.ObservabilityV2Count++
+	}
+	if sample.RealTTFTPresent {
+		c.RealTTFTCount++
+		c.RealTTFTSumMs += sample.RealTTFTMs
+	}
+	if sample.UsagePresent && sample.OutputTokens > 0 {
+		c.GenerationCandidateCount++
+		if sample.GenerationDurationMs > 0 {
+			c.GenerationSampleCount++
+			c.GenerationOutputTokens += sample.OutputTokens
+			c.GenerationDurationMs += sample.GenerationDurationMs
+		}
+	}
 	if sample.Outcome == OutcomeSuccess {
 		c.SuccessCount++
 	}
@@ -99,6 +121,13 @@ func (c *MetricCounters) Merge(other MetricCounters) {
 	c.LatencyCount += other.LatencyCount
 	c.TTFTSumMs += other.TTFTSumMs
 	c.TTFTCount += other.TTFTCount
+	c.ObservabilityV2Count += other.ObservabilityV2Count
+	c.RealTTFTCount += other.RealTTFTCount
+	c.RealTTFTSumMs += other.RealTTFTSumMs
+	c.GenerationCandidateCount += other.GenerationCandidateCount
+	c.GenerationSampleCount += other.GenerationSampleCount
+	c.GenerationOutputTokens += other.GenerationOutputTokens
+	c.GenerationDurationMs += other.GenerationDurationMs
 	c.LatencyHistogram.Merge(other.LatencyHistogram)
 	c.TTFTHistogram.Merge(other.TTFTHistogram)
 	c.DimensionOverflowCount += other.DimensionOverflowCount

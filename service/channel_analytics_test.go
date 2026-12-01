@@ -217,7 +217,7 @@ func TestChannelAnalyticsChannelStatusAndFailureDrilldown(t *testing.T) {
 	failures, err := GetChannelAnalyticsFailures(query)
 	require.NoError(t, err)
 	require.Len(t, failures.Items, 1)
-	assert.Equal(t, "已脱敏错误", failures.Items[0].ErrorSummary)
+	assert.Equal(t, "历史报错，原文已隐藏", failures.Items[0].ErrorSummary)
 	assert.Equal(t, int64(1), failures.Total)
 }
 

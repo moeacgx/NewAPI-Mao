@@ -7,7 +7,7 @@ published by the Free Software Foundation, either version 3 of the
 License, or (at your option) any later version.
 */
 
-export type AnalyticsRange = '1h' | 'today' | 'yesterday' | '7d' | 'custom'
+export type AnalyticsRange = '1h' | '24h' | 'today' | 'yesterday' | '7d' | 'custom'
 export type ModelDimension = 'requested' | 'upstream'
 export type StatusScope = 'upstream' | 'client'
 
@@ -286,4 +286,228 @@ export type ProbeResult = {
   success: boolean
   duration?: number
   message?: string
+}
+
+export type HealthLevel =
+  | 'normal'
+  | 'attention'
+  | 'abnormal'
+  | 'insufficient_data'
+
+export type HealthReason = {
+  code: string
+  level: HealthLevel
+  metric?: string
+  group?: string
+  group_name?: string
+  model?: string
+  model_hash?: string
+  stream?: boolean
+  current_value?: number | null
+  baseline_value?: number | null
+  current_samples?: number | null
+  baseline_samples?: number | null
+  current_coverage?: number | null
+  baseline_coverage?: number | null
+  threshold?: number | null
+  minimum_current_samples?: number | null
+  minimum_baseline_samples?: number | null
+  minimum_coverage?: number | null
+  minimum_current_value?: number | null
+}
+
+export type HealthWindow = {
+  current_start_timestamp: number
+  current_end_timestamp: number
+  baseline_start_timestamp: number
+  baseline_end_timestamp: number
+}
+
+export type ModelPerformanceChannel = {
+  channel_id: number
+  channel_name: string
+  channel_type: number
+  channel_type_name?: string
+  stream: boolean
+  channel_attempt_count: number
+  failure_count: number
+  quality_eligible_count: number
+  quality_success_count: number
+  channel_quality_success_rate: number | null
+  attempt_success_rate: number | null
+  usage_sample_count: number
+  output_tokens: number
+  stream_tps: number | null
+  nonstream_tps: number | null
+  generation_sample_count: number
+  generation_candidate_count: number
+  generation_output_tokens: number
+  generation_duration_ms: number
+  generation_coverage: number | null
+  generation_exclusions?: Record<string, number>
+  ttft_sample_count: number
+  ttft_coverage: number | null
+  avg_ttft_ms: number | null
+  speed_rank_eligible?: boolean
+  health_level: HealthLevel
+  health_reasons: HealthReason[]
+}
+
+export type ModelPerformanceItem = {
+  group?: string
+  group_name?: string
+  model: string
+  model_hash: string
+  model_name: string
+  channel_total: number
+  channel_page: number
+  channel_page_size: number
+  channels: ModelPerformanceChannel[]
+}
+
+export type ModelPerformanceResponse = PagedResponse<ModelPerformanceItem> & {
+  start_timestamp: number
+  end_timestamp: number
+  health_window?: HealthWindow
+}
+
+export type PerformanceTrendPoint = ModelPerformanceChannel & {
+  bucket_ts: number
+  group?: string
+  group_name?: string
+  model: string
+  model_hash: string
+  model_name: string
+}
+
+export type PerformanceTrendResponse = {
+  points: PerformanceTrendPoint[]
+  total?: number
+  page?: number
+  page_size?: number
+  start_timestamp: number
+  end_timestamp: number
+  meta: AnalyticsMeta
+}
+
+export type HealthItem = {
+  channel_id: number
+  channel_name: string
+  channel_type: number
+  health_level: HealthLevel
+  health_reasons: HealthReason[]
+  channel_attempt_count: number
+  affected_model_count: number
+}
+
+export type HealthResponse = PagedResponse<HealthItem> & {
+  level_counts: Partial<Record<HealthLevel, number>>
+  health_window: HealthWindow
+  baseline_start_timestamp: number
+  baseline_end_timestamp: number
+}
+
+export type Coverage = {
+  source: string
+  complete: boolean | null
+  recorded_failure_count: number
+  terminal_failure_count: number | null
+  classified_failure_count: number | null
+  unclassified_failure_count?: number | null
+  coverage_rate: number | null
+  range_start_timestamp?: number
+  range_end_timestamp?: number
+  detail_retention_start_timestamp?: number
+  reasons?: string[]
+}
+
+export type RatioFields = {
+  failure_denominator?: number | null
+  error_denominator?: number | null
+  attempt_denominator?: number | null
+  failure_share?: number | null
+  error_share?: number | null
+  channel_incidence_rate?: number | null
+  low_sample?: boolean
+}
+
+export type IssueItem = RatioFields & {
+  issue_type: string
+  count: number
+  first_seen_at: number
+  last_seen_at: number
+  group?: string
+  group_name?: string
+  channel_id?: number
+  channel_name?: string
+  channel_type?: number
+  model?: string
+  model_name?: string
+  model_hash?: string
+  channel_attempt_count?: number
+}
+
+export type IssuesResponse = PagedResponse<IssueItem> & {
+  start_timestamp: number
+  end_timestamp: number
+  coverage?: Coverage
+}
+
+export type ErrorItem = RatioFields & {
+  fingerprint: string
+  issue_type: string
+  error_code: string
+  error_stage: string
+  failure_owner: string
+  outcome: string
+  stream_end_reason?: string
+  upstream_status_present: boolean
+  upstream_status_code: number
+  error_summary: string
+  count: number
+  first_seen_at: number
+  last_seen_at: number
+  channel_id?: number
+  channel_name?: string
+  channel_type?: number
+  model?: string
+  model_name?: string
+  model_hash?: string
+  group?: string
+  group_name?: string
+}
+
+export type MatrixCell = {
+  fingerprint: string
+  channel_id: number
+  channel_name?: string
+  count: number
+  error_denominator?: number | null
+  error_code?: string
+  error_summary?: string
+  issue_type?: string
+}
+
+export type ErrorsResponse = PagedResponse<ErrorItem> & {
+  start_timestamp: number
+  end_timestamp: number
+  coverage?: Coverage
+  matrix?: MatrixCell[]
+  matrix_axis?: {
+    kind: string
+    offset: number
+    total: number
+  }
+}
+
+export type ErrorTrendPoint = {
+  bucket_ts: number
+  count: number
+}
+
+export type ErrorTrendResponse = {
+  points: ErrorTrendPoint[]
+  start_timestamp: number
+  end_timestamp: number
+  coverage?: Coverage
 }

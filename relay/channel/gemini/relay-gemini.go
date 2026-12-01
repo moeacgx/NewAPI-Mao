@@ -366,6 +366,14 @@ func GeminiChatHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.R
 		return &usage, newAPIError
 	}
 	fullTextResponse := responseGeminiChat2OpenAI(c, &geminiResponse)
+	textOutput, mediaOutput := false, false
+	for _, candidate := range geminiResponse.Candidates {
+		for _, part := range candidate.Content.Parts {
+			textOutput = textOutput || (!part.Thought && part.Text != "")
+			mediaOutput = mediaOutput || part.InlineData != nil || part.FileData != nil
+		}
+	}
+	info.ChannelMetricNonStreamText = textOutput && !mediaOutput
 	fullTextResponse.Model = info.UpstreamModelName
 	usage := buildUsageFromGeminiResponse(c, info, &geminiResponse)
 

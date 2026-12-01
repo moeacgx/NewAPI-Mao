@@ -255,11 +255,19 @@ func OaiResponsesHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http
 		usage.TotalTokens = usage.PromptTokens + usage.CompletionTokens
 	}
 	// Count actual tool invocations from Output (not tool declarations).
+	textOutput, mediaOutput := false, false
 	for i := range responsesResponse.Output {
-		if itemType, functionName, _, ok := responsesBillableToolCall(&responsesResponse.Output[i]); ok {
+		output := &responsesResponse.Output[i]
+		if itemType, functionName, _, ok := responsesBillableToolCall(output); ok {
 			info.CountBillableToolCall(itemType, functionName)
 		}
+		mediaOutput = mediaOutput || output.Type == dto.ResponsesOutputTypeImageGenerationCall
+		for _, content := range output.Content {
+			textOutput = textOutput || (content.Type == "output_text" && content.Text != "")
+			mediaOutput = mediaOutput || content.Type == "output_audio" || content.Type == "output_image"
+		}
 	}
+	info.ChannelMetricNonStreamText = textOutput && !mediaOutput && gjson.GetBytes(responseBody, "status").Str == "completed"
 	info.ApplyVendorToolUsage(responseBody)
 
 	imageCounter := &relaycommon.ImageGenerationCallCounter{}

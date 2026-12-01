@@ -74,6 +74,7 @@ import { createClassicNativeHelpers } from './native-sdk-helpers';
 
 const ReactModule = Object.freeze({
   default: React,
+  createElement: React.createElement,
   Fragment,
   useCallback,
   useEffect,

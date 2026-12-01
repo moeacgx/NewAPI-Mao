@@ -3,6 +3,7 @@ package router
 import (
 	"github.com/QuantumNous/new-api/controller"
 	"github.com/QuantumNous/new-api/middleware"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/service/authz"
 	"github.com/gin-gonic/gin"
 )
@@ -113,5 +114,11 @@ func registerChannelAnalyticsRoutes(apiRouter *gin.RouterGroup) {
 		analyticsRoute.GET("/failures", controller.GetChannelAnalyticsFailures)
 		analyticsRoute.GET("/filters", controller.GetChannelAnalyticsFilters)
 		analyticsRoute.GET("/filters/models", controller.GetChannelAnalyticsFilterModels)
+		for _, endpoint := range []string{
+			service.ChannelObservabilityModels, service.ChannelObservabilityTrend, service.ChannelObservabilityHealth,
+			service.ChannelObservabilityIssues, service.ChannelObservabilityErrors, service.ChannelObservabilityErrorTrend,
+		} {
+			analyticsRoute.GET("/"+endpoint, controller.ChannelObservabilityHandler(endpoint))
+		}
 	}
 }

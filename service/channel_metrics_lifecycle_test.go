@@ -450,15 +450,15 @@ func TestChannelMetricLifecycleClassifiesStreamFailureAfterHTTP200(t *testing.T)
 	c := newChannelMetricTestContext(t, "request-stream-error")
 	info := newChannelMetricTestRelayInfo()
 	info.IsStream = true
-	info.SendResponseCount = 1
-	info.StreamStatus = relaycommon.NewStreamStatus()
-	info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonTimeout, errors.New("stream timeout"))
 
 	BeginChannelMetricRequest(c)
 	BindChannelMetricRelayInfo(c, info)
 	BeginChannelMetricAttempt(c, info, 33, "流式渠道", 3)
 	callIndex := BeginChannelMetricUpstreamCall(c)
 	CompleteChannelMetricUpstreamHeader(c, callIndex, http.StatusOK, nil)
+	info.SendResponseCount = 1
+	info.StreamStatus = relaycommon.NewStreamStatus()
+	info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonTimeout, errors.New("stream timeout"))
 	FinishChannelMetricAttempt(c, info, nil, false, "")
 	c.Writer.WriteHeader(http.StatusOK)
 	FinishChannelMetricRequest(c, info, nil)

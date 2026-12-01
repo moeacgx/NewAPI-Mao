@@ -6,20 +6,22 @@ it under the terms of the GNU Affero General Public License as
 published by the Free Software Foundation, either version 3 of the
 License, or (at your option) any later version.
 */
-import {
-  searchChannels as searchManagedChannels,
-  testChannel as testManagedChannel,
-} from '@/features/channels/api'
 import { api } from '@/lib/api'
 
 import type {
   AnalyticsFilters,
   ChannelAnalyticsItem,
+  ErrorsResponse,
+  ErrorTrendResponse,
   FailureItem,
   FilterModel,
   FilterResponse,
+  HealthResponse,
+  IssuesResponse,
   ModelAnalyticsItem,
+  ModelPerformanceResponse,
   PagedResponse,
+  PerformanceTrendResponse,
   ProbeChannel,
   StabilityResponse,
   StatusResponse,
@@ -40,6 +42,11 @@ export type AnalyticsQueryOptions = {
   includeStatus?: boolean
   includeStream?: boolean
   statusScope?: 'upstream' | 'client'
+  /**
+   * 省略 start_timestamp/end_timestamp，让后端使用自身默认窗口。
+   * /health 与新增报错统计接口的默认窗口由后端决定，前端不补本地 now。
+   */
+  omitWindow?: boolean
 }
 
 function unwrap<T>(response: ApiEnvelope<T>): T {
@@ -60,6 +67,8 @@ export function getRangeTimestamps(
   switch (filters.range) {
     case '1h':
       return [end - 3600, end]
+    case '24h':
+      return [end - 86400, end]
     case 'yesterday':
       return [today - 86400, today]
     case '7d':
@@ -80,12 +89,14 @@ export function createAnalyticsParams(
 ) {
   const [start, end] = getRangeTimestamps(filters)
   const params = new URLSearchParams({
-    start_timestamp: String(start),
-    end_timestamp: String(end),
     granularity: filters.granularity,
     traffic_source: filters.trafficSource,
     data_origin: filters.dataOrigin,
   })
+  if (!options.omitWindow) {
+    params.set('start_timestamp', String(start))
+    params.set('end_timestamp', String(end))
+  }
 
   if (filters.channelId) params.set('channel_ids', filters.channelId)
   if (filters.channelType) params.set('channel_types', filters.channelType)
@@ -179,38 +190,65 @@ export const getStability = (params: URLSearchParams, signal?: AbortSignal) =>
 export const getFailures = (params: URLSearchParams) =>
   getAnalytics<PagedResponse<FailureItem>>('/failures', params)
 
+export const getModelPerformance = (
+  params: URLSearchParams,
+  signal?: AbortSignal
+) =>
+  getAnalytics<ModelPerformanceResponse>('/model-performance', params, signal)
+
+export const getPerformanceTrend = (
+  params: URLSearchParams,
+  signal?: AbortSignal
+) =>
+  getAnalytics<PerformanceTrendResponse>(
+    '/performance-trend',
+    params,
+    signal
+  )
+
+export const getHealth = (params: URLSearchParams, signal?: AbortSignal) =>
+  getAnalytics<HealthResponse>('/health', params, signal)
+
+export const getIssues = (params: URLSearchParams, signal?: AbortSignal) =>
+  getAnalytics<IssuesResponse>('/issues', params, signal)
+
+export const getErrors = (params: URLSearchParams, signal?: AbortSignal) =>
+  getAnalytics<ErrorsResponse>('/errors', params, signal)
+
+export const getErrorTrend = (
+  params: URLSearchParams,
+  signal?: AbortSignal
+) => getAnalytics<ErrorTrendResponse>('/error-trend', params, signal)
+
 export async function getProbeChannels(): Promise<ProbeChannel[]> {
   const result: ProbeChannel[] = []
   let page = 1
   let hasMore = true
 
   while (hasMore && page <= 101) {
-    const response = await searchManagedChannels({
-      keyword: '',
-      group: '',
-      model: '',
-      id_sort: true,
-      tag_mode: false,
-      p: page,
-      page_size: 100,
+    const response = await api.get<{
+      success: boolean
+      message?: string
+      data?: { items?: ProbeChannel[]; total?: number }
+    }>('/api/channel/search', {
+      params: {
+        keyword: '',
+        group: '',
+        model: '',
+        id_sort: true,
+        tag_mode: false,
+        p: page,
+        page_size: 100,
+      },
+      skipErrorHandler: true,
     })
-    if (!response.success || !response.data) {
-      throw new Error(response.message || 'Failed to load channels')
+    if (!response.data?.success || !response.data.data) {
+      throw new Error(response.data?.message || 'Failed to load channels')
     }
 
-    const items = response.data.items ?? []
-    result.push(
-      ...items.map((channel) => ({
-        id: channel.id,
-        name: channel.name,
-        type: channel.type,
-        status: channel.status,
-        models: channel.models,
-        response_time: channel.response_time,
-        test_time: channel.test_time,
-      }))
-    )
-    const total = response.data.total ?? result.length
+    const items = response.data.data.items ?? []
+    result.push(...items)
+    const total = response.data.data.total ?? result.length
     page += 1
     hasMore = items.length > 0 && result.length < total
   }
@@ -222,21 +260,31 @@ export async function getProbeChannels(): Promise<ProbeChannel[]> {
 
 export async function testProbeChannel(channelId: number, model: string) {
   const startedAt = performance.now()
-  const response = await testManagedChannel(channelId, { model })
-  if (!response.success) {
-    throw new Error(response.message || response.data?.error || 'Probe failed')
+  const response = await api.get<{
+    success: boolean
+    message?: string
+    time?: number
+    data?: { error?: string; response_time?: number }
+  }>(`/api/channel/test/${channelId}`, {
+    params: { model },
+    skipErrorHandler: true,
+  })
+  if (!response.data?.success) {
+    throw new Error(
+      response.data?.message || response.data?.data?.error || 'Probe failed'
+    )
   }
 
-  const responseTime = response.data?.response_time
+  const responseTime = response.data.data?.response_time
   if (typeof responseTime === 'number' && Number.isFinite(responseTime)) {
     return responseTime
   }
   if (
-    typeof response.time === 'number' &&
-    Number.isFinite(response.time) &&
-    response.time > 0
+    typeof response.data.time === 'number' &&
+    Number.isFinite(response.data.time) &&
+    response.data.time > 0
   ) {
-    return Math.round(response.time * 1000)
+    return Math.round(response.data.time * 1000)
   }
   return performance.now() - startedAt
 }

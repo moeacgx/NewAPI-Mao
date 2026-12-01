@@ -1,9 +1,11 @@
 package controller
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/dto"
@@ -101,6 +103,33 @@ func GetChannelAnalyticsFilterModels(c *gin.Context) {
 	}
 	response, err := service.GetChannelAnalyticsFilterModels(query)
 	writeChannelAnalyticsResponse(c, response, err)
+}
+
+func ChannelObservabilityHandler(endpoint string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		query, err := service.ParseChannelObservabilityQuery(c.Request.URL.Query(), endpoint)
+		if err != nil {
+			writeChannelAnalyticsError(c, http.StatusBadRequest, err.Error())
+			return
+		}
+		queryContext, cancel := context.WithTimeout(c.Request.Context(), 12*time.Second)
+		defer cancel()
+		query.Context = queryContext
+		var data any
+		switch endpoint {
+		case service.ChannelObservabilityModels:
+			data, err = service.GetChannelModelPerformance(query)
+		case service.ChannelObservabilityTrend:
+			data, err = service.GetChannelPerformanceTrend(query)
+		case service.ChannelObservabilityHealth:
+			data, err = service.GetChannelHealthOverview(query)
+		case service.ChannelObservabilityIssues, service.ChannelObservabilityErrors:
+			data, err = service.GetChannelErrorReport(query, endpoint == service.ChannelObservabilityIssues)
+		case service.ChannelObservabilityErrorTrend:
+			data, err = service.GetChannelErrorTrend(query)
+		}
+		writeChannelAnalyticsResponse(c, data, err)
+	}
 }
 
 func parseChannelAnalyticsQuery(c *gin.Context) (query dto.ChannelAnalyticsQuery, ok bool) {
