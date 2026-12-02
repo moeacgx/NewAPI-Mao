@@ -76,7 +76,12 @@ func ParseChannelAnalyticsQuery(values url.Values) (dto.ChannelAnalyticsQuery, e
 // ParseChannelAnalyticsFailureQuery 使用失败明细自身的保留期，避免第 8～14 天
 // 的失败事件被 5 分钟聚合桶的较短保留期误拒绝。
 func ParseChannelAnalyticsFailureQuery(values url.Values) (dto.ChannelAnalyticsQuery, error) {
-	return parseChannelAnalyticsQuery(values, channelMetricsEffectiveSetting().FailureRetentionDays)
+	query, err := parseChannelAnalyticsQuery(values, channelMetricsEffectiveSetting().FailureRetentionDays)
+	if err != nil {
+		return query, err
+	}
+	err = parseChannelObservabilityErrorFilters(&query, values)
+	return query, err
 }
 
 // ParseChannelAnalyticsFilterModelsQuery 解析大规模模型筛选项查询。
@@ -113,11 +118,14 @@ func ParseChannelAnalyticsFilterModelsQuery(values url.Values) (dto.ChannelAnaly
 }
 
 func parseChannelAnalyticsQuery(values url.Values, retentionDays int) (dto.ChannelAnalyticsQuery, error) {
+	return parseChannelAnalyticsQueryAt(values, retentionDays, time.Now().Unix())
+}
+
+func parseChannelAnalyticsQueryAt(values url.Values, retentionDays int, now int64) (dto.ChannelAnalyticsQuery, error) {
 	setting := channelMetricsEffectiveSetting()
 	bucketSeconds := int64(setting.BucketSeconds)
 	bucketLevel := setting.BucketLevel
 
-	now := time.Now().Unix()
 	endTimestamp, err := parseOptionalPositiveInt64(values.Get("end_timestamp"), now, "end_timestamp")
 	if err != nil {
 		return dto.ChannelAnalyticsQuery{}, err
@@ -713,9 +721,29 @@ func GetChannelAnalyticsFailures(query dto.ChannelAnalyticsQuery) (dto.ChannelAn
 	if err != nil {
 		return dto.ChannelAnalyticsFailuresResponse{}, err
 	}
+	groupNames := channelAnalyticsGroupDisplayNames()
 	items := make([]dto.ChannelAnalyticsFailureItem, 0, len(rows))
 	for _, row := range rows {
+		summary := row.SafeErrorTemplate
+		retryReason := ""
+		if strings.HasPrefix(row.RetryReason, "http_") && len(row.RetryReason) == 8 {
+			if status, err := strconv.Atoi(row.RetryReason[5:]); err == nil && status >= 100 && status <= 999 {
+				retryReason = row.RetryReason
+			}
+		} else if _, known := channelMetricPublicErrorCodes[row.RetryReason]; known {
+			retryReason = row.RetryReason
+		} else if row.RetryReason != "" {
+			retryReason = row.ErrorCode
+		}
+		if row.Fingerprint == "" && row.SafeErrorTemplate == "" && row.MaskedErrorSummary != "" {
+			summary = "历史报错，原文已隐藏"
+		}
 		items = append(items, dto.ChannelAnalyticsFailureItem{
+			Fingerprint:             row.Fingerprint,
+			IssueType:               row.IssueType,
+			ErrorCode:               row.ErrorCode,
+			Stream:                  row.Stream,
+			GroupName:               model.FormatGroupDisplayNames(row.Group, groupNames),
 			EventId:                 row.EventId,
 			CreatedAt:               row.CreatedAt,
 			RequestId:               row.RequestId,
@@ -747,8 +775,8 @@ func GetChannelAnalyticsFailures(query dto.ChannelAnalyticsQuery) (dto.ChannelAn
 			LatencyMs:               row.LatencyMs,
 			TtftPresent:             row.TtftPresent,
 			TtftMs:                  row.TtftMs,
-			RetryReason:             row.RetryReason,
-			ErrorSummary:            row.MaskedErrorSummary,
+			RetryReason:             retryReason,
+			ErrorSummary:            summary,
 		})
 	}
 	metaFilter := channelAnalyticsMetricFilter(query, string(channelmetrics.ScopeChannelAttempt))
@@ -988,8 +1016,10 @@ func channelAnalyticsFailureFilter(query dto.ChannelAnalyticsQuery) model.Channe
 		upstreamModelSnapshots = append(upstreamModelSnapshots, channelmetrics.TruncateUTF8(upstreamModel, channelAnalyticsFailureModelSnapshotBytes))
 	}
 	groupSnapshots := make([]string, 0, len(query.Groups))
+	groupHashes := make([]string, 0, len(query.Groups))
 	for _, group := range query.Groups {
 		groupSnapshots = append(groupSnapshots, channelmetrics.TruncateUTF8(group, channelAnalyticsFailureGroupSnapshotBytes))
+		groupHashes = append(groupHashes, channelmetrics.SHA256String(group))
 	}
 	return model.ChannelFailureEventFilter{
 		StartTs:              query.StartTimestamp,
@@ -999,6 +1029,7 @@ func channelAnalyticsFailureFilter(query dto.ChannelAnalyticsQuery) model.Channe
 		TrafficSources:       append([]string(nil), query.TrafficSources...),
 		DataOrigins:          append([]string(nil), query.DataOrigins...),
 		Groups:               groupSnapshots,
+		GroupHashes:          groupHashes,
 		RequestedModels:      requestedModelSnapshots,
 		RequestedModelHashes: append([]string(nil), query.RequestedModelHash...),
 		UpstreamModels:       upstreamModelSnapshots,
@@ -1008,6 +1039,11 @@ func channelAnalyticsFailureFilter(query dto.ChannelAnalyticsQuery) model.Channe
 		ErrorStages:          append([]string(nil), query.ErrorStages...),
 		UpstreamStatusCodes:  append([]int(nil), query.UpstreamStatusCodes...),
 		ClientStatusCodes:    append([]int(nil), query.ClientStatusCodes...),
+		Stream:               query.Stream,
+		Fingerprint:          query.Fingerprint,
+		IssueType:            query.IssueType,
+		Classification:       query.Classification,
+		Search:               query.Search,
 	}
 }
 
@@ -1390,9 +1426,6 @@ func validateStatusChannelAnalyticsQuery(query dto.ChannelAnalyticsQuery) error 
 func validateFailureChannelAnalyticsQuery(query dto.ChannelAnalyticsQuery) error {
 	if query.MetricScope != "" {
 		return invalidChannelAnalyticsQuery("failures 不支持 metric_scope")
-	}
-	if query.Stream != nil {
-		return invalidChannelAnalyticsQuery("失败明细当前不支持 stream 过滤")
 	}
 	if query.SortBy != "" && query.SortBy != "created_at" {
 		return invalidChannelAnalyticsQuery("failures 的 sort_by 仅支持 created_at")

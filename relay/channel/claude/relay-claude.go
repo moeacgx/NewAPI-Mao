@@ -282,6 +282,9 @@ func HandleClaudeResponseData(c *gin.Context, info *relaycommon.RelayInfo, claud
 	}
 
 	for _, block := range claudeResponse.Content {
+		if block.Type == "text" && block.GetText() != "" {
+			info.ChannelMetricNonStreamText = true
+		}
 		if block.Type == "tool_use" {
 			info.CountBillableToolCall(dto.BuildInCallToolUse, block.Name)
 		}

@@ -293,6 +293,9 @@ func OpenaiHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Respo
 	}
 
 	for _, choice := range simpleResponse.Choices {
+		if info.ObserveChannelMetricTextStream() && len(choice.Message.Images) == 0 && choice.Message.StringContent() != "" {
+			info.ChannelMetricNonStreamText = true
+		}
 		for _, tc := range choice.Message.ParseToolCalls() {
 			info.CountBillableToolCall(dto.BuildInCallFunctionCall, tc.Function.Name)
 		}

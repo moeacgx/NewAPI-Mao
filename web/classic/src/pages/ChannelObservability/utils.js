@@ -215,6 +215,7 @@ export const resolveRange = (range, customRange) => {
     new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() / 1000,
   );
   if (range === '1h') return [end - 3600, end];
+  if (range === '24h') return [end - 86400, end];
   if (range === 'yesterday') return [today - 86400, today];
   if (range === '7d') return [end - 7 * 86400, end];
   if (range === 'custom' && customRange?.length === 2) {
@@ -303,8 +304,10 @@ export const appendCommonParams = (
   options = {},
 ) => {
   const [start, end] = resolveRange(range, customRange);
-  params.set('start_timestamp', String(start));
-  params.set('end_timestamp', String(end));
+  if (!options.omitWindow) {
+    params.set('start_timestamp', String(start));
+    params.set('end_timestamp', String(end));
+  }
   params.set('granularity', granularity || 'auto');
   params.set('traffic_source', filters.trafficSource || 'relay');
   params.set('data_origin', filters.dataOrigin || 'live,legacy');

@@ -137,6 +137,20 @@ export function QualityNotice({ meta }: { meta?: AnalyticsMeta }) {
   )
 }
 
+export function TransitionNotice({ t }: { t: TFunction }) {
+  return (
+    <Alert className='py-2' role='status'>
+      <HugeiconsIcon icon={Alert02Icon} strokeWidth={2} />
+      <AlertTitle>{t('Updating for the new filters')}</AlertTitle>
+      <AlertDescription className='text-xs'>
+        {t(
+          'The cards below are the previous filter result. The statistical window, rankings and drill-down update when the new result arrives.'
+        )}
+      </AlertDescription>
+    </Alert>
+  )
+}
+
 export function ViewError({
   error,
   retry,
@@ -224,12 +238,14 @@ export function PageControls({
   pageSize = PAGE_SIZE,
   onPage,
   t,
+  disabled = false,
 }: {
   page: number
   total: number
   pageSize?: number
   onPage: (page: number) => void
   t: TFunction
+  disabled?: boolean
 }) {
   const pages = Math.max(1, Math.ceil(total / pageSize))
   return (
@@ -245,16 +261,20 @@ export function PageControls({
         <Button
           variant='outline'
           size='sm'
-          disabled={page <= 1}
-          onClick={() => onPage(page - 1)}
+          disabled={disabled || page <= 1}
+          onClick={() => {
+            if (!disabled) onPage(page - 1)
+          }}
         >
           {t('Previous')}
         </Button>
         <Button
           variant='outline'
           size='sm'
-          disabled={page >= pages}
-          onClick={() => onPage(page + 1)}
+          disabled={disabled || page >= pages}
+          onClick={() => {
+            if (!disabled) onPage(page + 1)
+          }}
         >
           {t('Next')}
         </Button>

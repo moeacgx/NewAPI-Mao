@@ -31,6 +31,7 @@ type ChannelMetricUsage struct {
 	CacheReadTokens     int64
 	CacheWriteTokens    int64
 	ChargedQuota        int64
+	NonTextOutput       bool
 }
 
 func channelMetricUsageFromDTO(usage *dto.Usage) ChannelMetricUsage {
@@ -60,6 +61,8 @@ func channelMetricUsageFromDTO(usage *dto.Usage) ChannelMetricUsage {
 		OutputTokens:     int64(outputTokens),
 		CacheReadTokens:  int64(cacheReadTokens),
 		CacheWriteTokens: int64(cacheWriteTokens),
+		NonTextOutput: usage.CompletionTokenDetails.AudioTokens > 0 || usage.CompletionTokenDetails.ImageTokens > 0 ||
+			(usage.OutputTokensDetails != nil && (usage.OutputTokensDetails.AudioTokens > 0 || usage.OutputTokensDetails.ImageTokens > 0)),
 	}
 }
 
@@ -81,6 +84,7 @@ type channelMetricCallState struct {
 	headerAt      time.Time
 	status        channelmetrics.StatusCode
 	transportFail bool
+	transportErr  error
 }
 
 type channelMetricAttemptState struct {
@@ -93,6 +97,9 @@ type channelMetricAttemptState struct {
 	upstreamModel  string
 	calls          []channelMetricCallState
 	usage          *ChannelMetricUsage
+	receivedCount  int
+	sentCount      int
+	sentResponse   bool
 }
 
 type channelMetricFailureDraft struct {
@@ -117,6 +124,10 @@ type channelMetricFailureDraft struct {
 	ttftPresent     bool
 	ttftMs          int64
 	maskedError     string
+	fingerprint     string
+	issueType       string
+	errorCode       string
+	stream          bool
 	causalCall      *channelMetricCallState
 	normalized      channelmetrics.StatusCode
 }
@@ -246,6 +257,14 @@ func beginChannelMetricAttempt(c *gin.Context, info *relaycommon.RelayInfo, chan
 		return
 	}
 	now := time.Now()
+	info.ChannelMetricTextEnabled = true
+	info.ChannelMetricFirstText = time.Time{}
+	info.ChannelMetricStreamCompletedAt = time.Time{}
+	info.ChannelMetricStreamIncomplete = false
+	info.ChannelMetricStreamMedia = false
+	info.ChannelMetricTextStreams = 0
+	info.ChannelMetricPreviousStatus = info.StreamStatus
+	info.ChannelMetricNonStreamText = false
 	state.mu.Lock()
 	state.attemptSeq++
 	state.gatewaySkillRounds = state.gatewaySkillRounds || gatewaySkillRound
@@ -269,6 +288,9 @@ func beginChannelMetricAttempt(c *gin.Context, info *relaycommon.RelayInfo, chan
 		channelName:    channelName,
 		channelType:    channelType,
 		upstreamModel:  info.OriginModelName,
+		receivedCount:  info.ReceivedResponseCount,
+		sentCount:      info.SendResponseCount,
+		sentResponse:   info.HasSendResponse(),
 	}
 	state.finalChannelPresent = true
 	state.finalChannelID = channelID
@@ -309,6 +331,7 @@ func CompleteChannelMetricUpstreamHeader(c *gin.Context, callIndex int, statusCo
 	}
 	call := &state.current.calls[callIndex-1]
 	call.transportFail = transportErr != nil
+	call.transportErr = transportErr
 	if statusCode >= 100 {
 		call.headerAt = time.Now()
 		call.status = channelmetrics.PresentStatus(statusCode)
@@ -364,11 +387,11 @@ func FinishChannelMetricAttempt(c *gin.Context, info *relaycommon.RelayInfo, rel
 	}
 	state.finalUpstreamModel = attempt.upstreamModel
 	outcome, owner, stage, eligible := classifyChannelMetricAttempt(c, info, relayErr, len(attempt.calls) > 0)
-	partial := info.HasSendResponse() || info.SendResponseCount > 0 || info.ReceivedResponseCount > 0
+	partial := (!attempt.sentResponse && info.HasSendResponse()) || info.SendResponseCount > attempt.sentCount || info.ReceivedResponseCount > attempt.receivedCount
 	latency := nonNegativeMilliseconds(finishedAt.Sub(attempt.startedAt))
 	ttft, ttftPresent := channelMetricAttemptTTFT(attempt, info)
 	streamEndReason := ""
-	if info.StreamStatus != nil {
+	if info.StreamStatus != nil && info.StreamStatus != info.ChannelMetricPreviousStatus {
 		streamEndReason = string(info.StreamStatus.EndReason)
 	}
 	requestedModel := state.requestedModel
@@ -387,10 +410,10 @@ func FinishChannelMetricAttempt(c *gin.Context, info *relaycommon.RelayInfo, rel
 			trafficSource: trafficSource, outcome: outcome, failureOwner: owner,
 			qualityEligible: eligible, partialResponse: partial, errorStage: stage,
 			streamEndReason: streamEndReason, retryPlanned: retryPlanned, retryReason: retryReason,
+			stream:    info.IsStream,
 			latencyMs: latency, ttftPresent: ttftPresent, ttftMs: ttft,
 		}
 		if relayErr != nil {
-			draft.maskedError = channelMetricSafeError(relayErr)
 			if relayErr.StatusCode >= 100 && relayErr.StatusCode <= 999 {
 				draft.normalized = channelmetrics.PresentStatus(relayErr.StatusCode)
 			}
@@ -399,6 +422,11 @@ func FinishChannelMetricAttempt(c *gin.Context, info *relaycommon.RelayInfo, rel
 			causal := *causalCall
 			draft.causalCall = &causal
 		}
+		var streamErr error
+		if info.StreamStatus != nil && info.StreamStatus != info.ChannelMetricPreviousStatus {
+			streamErr = info.StreamStatus.EndError
+		}
+		identifyChannelMetricFailure(&draft, relayErr, streamErr)
 		state.failures = append(state.failures, draft)
 	}
 	state.mu.Unlock()
@@ -419,8 +447,20 @@ func FinishChannelMetricAttempt(c *gin.Context, info *relaycommon.RelayInfo, rel
 	attemptSample.LatencyMs = latency
 	attemptSample.TTFTPresent = ttftPresent
 	attemptSample.TTFTMs = ttft
+	attemptSample.ObservabilityV2 = true
 	if outcome == channelmetrics.OutcomeSuccess && attempt.usage != nil {
 		applyChannelMetricUsage(&attemptSample, *attempt.usage)
+		if !info.IsStream && info.ChannelMetricNonStreamText && len(attempt.calls) <= 1 && attemptSample.OutputTokens > 0 && !attempt.usage.NonTextOutput {
+			attemptSample.GenerationDurationMs = latency
+		}
+	}
+	if outcome == channelmetrics.OutcomeSuccess && info.IsStream && len(attempt.calls) <= 1 && info.ChannelMetricTextStreams <= 1 &&
+		!info.ChannelMetricFirstText.IsZero() && !info.ChannelMetricFirstText.Before(attempt.startedAt) {
+		attemptSample.RealTTFTPresent = true
+		attemptSample.RealTTFTMs = info.ChannelMetricFirstText.Sub(attempt.startedAt).Milliseconds()
+		if attempt.usage != nil && attemptSample.OutputTokens > 0 && !attempt.usage.NonTextOutput && !info.ChannelMetricStreamMedia {
+			attemptSample.GenerationDurationMs = nonNegativeMilliseconds(info.ChannelMetricStreamCompletedAt.Sub(info.ChannelMetricFirstText))
+		}
 	}
 	recordChannelMetric(attemptSample)
 	recordChannelMetricCalls(state.requestID, attempt, requestedModel, group, trafficSource, info.IsStream, finishedAt, outcome, owner, stage, partial, relayErr)
@@ -527,7 +567,11 @@ func channelMetricTrafficSource(info *relaycommon.RelayInfo) channelmetrics.Traf
 }
 
 func classifyChannelMetricAttempt(c *gin.Context, info *relaycommon.RelayInfo, relayErr *types.NewAPIError, upstreamStarted bool) (channelmetrics.Outcome, channelmetrics.FailureOwner, channelmetrics.ErrorStage, bool) {
-	if info != nil && info.StreamStatus != nil && info.StreamStatus.EndReason == relaycommon.StreamEndReasonClientGone {
+	var streamStatus *relaycommon.StreamStatus
+	if info != nil && info.StreamStatus != info.ChannelMetricPreviousStatus {
+		streamStatus = info.StreamStatus
+	}
+	if streamStatus != nil && streamStatus.EndReason == relaycommon.StreamEndReasonClientGone {
 		return channelmetrics.OutcomeClientCancelled, channelmetrics.FailureOwnerClient, channelmetrics.ErrorStageStream, false
 	}
 	if channelMetricContentPolicyRejected(c) {
@@ -542,13 +586,22 @@ func classifyChannelMetricAttempt(c *gin.Context, info *relaycommon.RelayInfo, r
 	if IsGatewaySkillResourceError(relayErr) {
 		return channelmetrics.OutcomeLocalError, channelmetrics.FailureOwnerGateway, channelmetrics.ErrorStagePreUpstream, false
 	}
-	if info != nil && info.IsStream && info.StreamStatus != nil && (!info.StreamStatus.IsNormalEnd() || info.StreamStatus.HasErrors()) {
+	if channelMetricRelayErrorCode(relayErr) == "invalid_request_error" {
+		if upstreamStarted {
+			return channelmetrics.OutcomeHTTPError, channelmetrics.FailureOwnerClient, channelmetrics.ErrorStageUpstream, false
+		}
+		return channelmetrics.OutcomeLocalError, channelmetrics.FailureOwnerClient, channelmetrics.ErrorStagePreUpstream, false
+	}
+	if info != nil && info.IsStream && streamStatus != nil && (!streamStatus.IsNormalEnd() || streamStatus.HasErrors()) {
+		return channelmetrics.OutcomeStreamError, channelmetrics.FailureOwnerChannel, channelmetrics.ErrorStageStream, upstreamStarted
+	}
+	if info != nil && info.IsStream && info.ChannelMetricStreamIncomplete {
 		return channelmetrics.OutcomeStreamError, channelmetrics.FailureOwnerChannel, channelmetrics.ErrorStageStream, upstreamStarted
 	}
 	// 流可能已经收到 DONE/EOF，随后仅在处理器收尾时观察到客户端上下文取消。
 	// 这种请求已经正常完成，不能被后续上下文状态改记为客户端取消。
-	if info != nil && info.IsStream && info.StreamStatus != nil &&
-		info.StreamStatus.IsNormalEnd() && !info.StreamStatus.HasErrors() && relayErr == nil {
+	if info != nil && info.IsStream && streamStatus != nil &&
+		streamStatus.IsNormalEnd() && !streamStatus.HasErrors() && relayErr == nil {
 		return channelmetrics.OutcomeSuccess, channelmetrics.FailureOwnerNone, channelmetrics.ErrorStageNone, upstreamStarted
 	}
 	if relayErr != nil && requestErrorMatchesCancellation(c, relayErr) {
@@ -570,7 +623,7 @@ func classifyChannelMetricAttempt(c *gin.Context, info *relaycommon.RelayInfo, r
 		return channelmetrics.OutcomeProtocolError, channelmetrics.FailureOwnerChannel, channelmetrics.ErrorStageParse, upstreamStarted
 	case types.ErrorCodeReadRequestBodyFailed, types.ErrorCodeConvertRequestFailed, types.ErrorCodeJsonMarshalFailed, types.ErrorCodeBadRequestBody:
 		return channelmetrics.OutcomeLocalError, channelmetrics.FailureOwnerGateway, channelmetrics.ErrorStagePreUpstream, false
-	case types.ErrorCodeInvalidRequest:
+	case types.ErrorCodeInvalidRequest, types.ErrorCodeInsufficientUserQuota, types.ErrorCodePreConsumeTokenQuotaFailed, types.ErrorCodeAccessDenied:
 		return channelmetrics.OutcomeLocalError, channelmetrics.FailureOwnerClient, channelmetrics.ErrorStagePreUpstream, false
 	case types.ErrorCodeGetChannelFailed:
 		return channelmetrics.OutcomeDispatchError, channelmetrics.FailureOwnerGateway, channelmetrics.ErrorStageChannelSelect, false
@@ -683,8 +736,15 @@ func selectCausalChannelMetricCall(calls []channelMetricCallState, outcome chann
 			if !call.status.Present {
 				continue
 			}
-			if relayErr != nil && relayErr.StatusCode >= 400 && relayErr.StatusCode <= 599 {
-				if call.status.Code == relayErr.StatusCode {
+			status := 0
+			if relayErr != nil {
+				status = relayErr.OriginalStatusCode
+				if status == 0 {
+					status = relayErr.StatusCode
+				}
+			}
+			if status >= 400 && status <= 599 {
+				if call.status.Code == status {
 					matching = append(matching, index)
 				}
 			} else if call.status.Code >= 400 && call.status.Code <= 599 {
@@ -757,6 +817,14 @@ func buildChannelFailureEvents(drafts []channelMetricFailureDraft, requestID str
 			TtftPresent: draft.ttftPresent, TtftMs: draft.ttftMs,
 			RetryReason: channelmetrics.TruncateUTF8(draft.retryReason, 128), MaskedErrorSummary: channelmetrics.TruncateUTF8(draft.maskedError, 512),
 			NormalizedStatusPresent: draft.normalized.Present, NormalizedStatusCode: draft.normalized.Code,
+		}
+		if draft.fingerprint != "" {
+			event.Fingerprint = draft.fingerprint
+			event.IssueType = draft.issueType
+			event.ErrorCode = draft.errorCode
+			event.Stream = &draft.stream
+			event.SafeErrorTemplate = draft.maskedError
+			event.GroupHash = channelmetrics.SHA256String(draft.group)
 		}
 		if draft.causalCall != nil {
 			event.CausalCallPresent = true

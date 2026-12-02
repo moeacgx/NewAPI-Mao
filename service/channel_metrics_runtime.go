@@ -20,15 +20,18 @@ var channelMetricSecretPatterns = []*regexp.Regexp{
 }
 
 type channelMetricsRuntime struct {
-	collector    *channelmetrics.Collector
-	setting      channel_metrics_setting.ChannelMetricsSetting
-	startedAt    int64
-	cancel       context.CancelFunc
-	done         chan struct{}
-	failureCh    chan []model.ChannelFailureEvent
-	failureDone  chan struct{}
-	cleanupDone  chan struct{}
-	backfillDone chan struct{}
+	collector       *channelmetrics.Collector
+	setting         channel_metrics_setting.ChannelMetricsSetting
+	startedAt       int64
+	cancel          context.CancelFunc
+	done            chan struct{}
+	failureCh       chan []model.ChannelFailureEvent
+	failureDone     chan struct{}
+	cleanupDone     chan struct{}
+	backfillDone    chan struct{}
+	fingerprintMu   sync.Mutex
+	fingerprintHour int64
+	fingerprints    map[string]struct{}
 }
 
 const (
@@ -225,6 +228,7 @@ func enqueueChannelFailureEvents(events []model.ChannelFailureEvent) {
 		return
 	}
 	copyEvents := append([]model.ChannelFailureEvent(nil), events...)
+	runtime.boundFailureFingerprints(time.Now().Unix()/3600, copyEvents)
 	select {
 	case runtime.failureCh <- copyEvents:
 		channelMetricsRuntimeMu.RUnlock()
@@ -232,6 +236,34 @@ func enqueueChannelFailureEvents(events []model.ChannelFailureEvent) {
 		collector := runtime.collector
 		channelMetricsRuntimeMu.RUnlock()
 		collector.RecordDroppedFailureEvents(int64(len(events)))
+	}
+}
+
+func (runtime *channelMetricsRuntime) boundFailureFingerprints(hour int64, events []model.ChannelFailureEvent) {
+	runtime.fingerprintMu.Lock()
+	defer runtime.fingerprintMu.Unlock()
+	if runtime.fingerprints == nil || hour > runtime.fingerprintHour {
+		runtime.fingerprintHour = hour
+		runtime.fingerprints = make(map[string]struct{})
+	}
+	limit := runtime.setting.MaxErrorFingerprintsPerHour
+	if limit <= 0 {
+		limit = channel_metrics_setting.DefaultSetting().MaxErrorFingerprintsPerHour
+	}
+	for index := range events {
+		event := &events[index]
+		if event.Fingerprint == "" {
+			continue
+		}
+		if _, admitted := runtime.fingerprints[event.Fingerprint]; admitted {
+			continue
+		}
+		if len(runtime.fingerprints) < limit {
+			runtime.fingerprints[event.Fingerprint] = struct{}{}
+			continue
+		}
+		event.Fingerprint = ""
+		event.ClassificationLimited = true
 	}
 }
 
@@ -488,6 +520,13 @@ func channelMetricBucketToModel(bucket channelmetrics.Bucket) model.ChannelMetri
 		LatencyCount:             counters.LatencyCount,
 		TtftSumMs:                counters.TTFTSumMs,
 		TtftCount:                counters.TTFTCount,
+		ObservabilityV2Count:     counters.ObservabilityV2Count,
+		RealTtftCount:            counters.RealTTFTCount,
+		RealTtftSumMs:            counters.RealTTFTSumMs,
+		GenerationCandidateCount: counters.GenerationCandidateCount,
+		GenerationSampleCount:    counters.GenerationSampleCount,
+		GenerationOutputTokens:   counters.GenerationOutputTokens,
+		GenerationDurationMs:     counters.GenerationDurationMs,
 		DimensionOverflowCount:   counters.DimensionOverflowCount,
 		DroppedMetricEventCount:  counters.DroppedMetricEventCount,
 		DroppedFailureEventCount: counters.DroppedFailureEventCount,

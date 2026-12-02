@@ -96,6 +96,13 @@ type ChannelMetricBucket struct {
 	LatencyCount             int64 `json:"latency_count" gorm:"not null;default:0"`
 	TtftSumMs                int64 `json:"ttft_sum_ms" gorm:"not null;default:0"`
 	TtftCount                int64 `json:"ttft_count" gorm:"not null;default:0"`
+	ObservabilityV2Count     int64 `gorm:"not null;default:0"`
+	RealTtftCount            int64 `gorm:"not null;default:0"`
+	RealTtftSumMs            int64 `gorm:"not null;default:0"`
+	GenerationCandidateCount int64 `gorm:"not null;default:0"`
+	GenerationSampleCount    int64 `gorm:"not null;default:0"`
+	GenerationOutputTokens   int64 `gorm:"not null;default:0"`
+	GenerationDurationMs     int64 `gorm:"not null;default:0"`
 	DimensionOverflowCount   int64 `json:"dimension_overflow_count" gorm:"not null;default:0"`
 	DroppedMetricEventCount  int64 `json:"dropped_metric_event_count" gorm:"not null;default:0"`
 	DroppedFailureEventCount int64 `json:"dropped_failure_event_count" gorm:"not null;default:0"`
@@ -191,7 +198,14 @@ func (bucket *ChannelMetricBucket) SetTtftHistogram(values [ChannelMetricHistogr
 // ChannelFailureEvent 是与完整业务日志解耦的最小化失败明细。
 type ChannelFailureEvent struct {
 	EventId                 string `json:"event_id" gorm:"column:event_id;size:64;primaryKey"`
-	CreatedAt               int64  `json:"created_at" gorm:"not null;index:idx_cfe_created;index:idx_cfe_channel_time,priority:2;index:idx_cfe_outcome_time,priority:2;index:idx_cfe_upstatus_time,priority:3;index:idx_cfe_reqmodel_time,priority:2;index:idx_cfe_upmodel_time,priority:2;index:idx_cfe_origin_time,priority:2"`
+	CreatedAt               int64  `json:"created_at" gorm:"not null;index:idx_cfe_created;index:idx_cfe_channel_time,priority:2;index:idx_cfe_outcome_time,priority:2;index:idx_cfe_upstatus_time,priority:3;index:idx_cfe_reqmodel_time,priority:2;index:idx_cfe_upmodel_time,priority:2;index:idx_cfe_origin_time,priority:2;index:idx_cfe_fingerprint_time,priority:2;index:idx_cfe_issue_time,priority:2"`
+	Fingerprint             string `gorm:"size:64;not null;default:'';index:idx_cfe_fingerprint_time,priority:1"`
+	ClassificationLimited   bool
+	IssueType               string `gorm:"size:32;not null;default:'';index:idx_cfe_issue_time,priority:1"`
+	ErrorCode               string `gorm:"size:64;not null;default:''"`
+	Stream                  *bool
+	SafeErrorTemplate       string `gorm:"size:191;not null;default:''"`
+	GroupHash               string `gorm:"size:64;not null;default:''"`
 	RequestId               string `json:"request_id" gorm:"size:128;not null;default:''"`
 	AttemptSeq              int    `json:"attempt_seq" gorm:"not null;default:0"`
 	RetryPlanned            bool   `json:"retry_planned" gorm:"not null;default:false"`
@@ -559,6 +573,9 @@ func channelMetricIncrementAssignments(bucket *ChannelMetricBucket) map[string]i
 		"charged_quota": bucket.ChargedQuota, "charged_micro_usd": bucket.ChargedMicroUsd,
 		"latency_sum_ms": bucket.LatencySumMs, "latency_count": bucket.LatencyCount,
 		"ttft_sum_ms": bucket.TtftSumMs, "ttft_count": bucket.TtftCount,
+		"observability_v2_count": bucket.ObservabilityV2Count, "real_ttft_count": bucket.RealTtftCount, "real_ttft_sum_ms": bucket.RealTtftSumMs,
+		"generation_candidate_count": bucket.GenerationCandidateCount, "generation_sample_count": bucket.GenerationSampleCount,
+		"generation_output_tokens": bucket.GenerationOutputTokens, "generation_duration_ms": bucket.GenerationDurationMs,
 		"dimension_overflow_count":    bucket.DimensionOverflowCount,
 		"dropped_metric_event_count":  bucket.DroppedMetricEventCount,
 		"dropped_failure_event_count": bucket.DroppedFailureEventCount,
@@ -592,6 +609,7 @@ var channelMetricOverwriteColumns = []string{
 	"event_count", "success_count", "non_first_attempt_count", "retry_planned_count", "quality_eligible_count", "quality_success_count",
 	"partial_response_count", "usage_sample_count", "cache_hit_request_count", "input_tokens_total", "uncached_input_tokens", "output_tokens",
 	"cache_read_tokens", "cache_write_tokens", "charged_quota", "charged_micro_usd", "latency_sum_ms", "latency_count", "ttft_sum_ms", "ttft_count",
+	"observability_v2_count", "real_ttft_count", "real_ttft_sum_ms", "generation_candidate_count", "generation_sample_count", "generation_output_tokens", "generation_duration_ms",
 	"dimension_overflow_count", "dropped_metric_event_count", "dropped_failure_event_count",
 	"latency_bucket_100_ms", "latency_bucket_250_ms", "latency_bucket_500_ms", "latency_bucket_1s", "latency_bucket_2s", "latency_bucket_4s",
 	"latency_bucket_8s", "latency_bucket_15s", "latency_bucket_30s", "latency_bucket_60s", "latency_bucket_120s", "latency_bucket_300s", "latency_bucket_inf",

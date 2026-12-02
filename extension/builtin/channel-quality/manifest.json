@@ -1,7 +1,7 @@
 {
   "id": "channel-quality",
   "name": "渠道可观测性中心",
-  "version": "0.4.2",
+  "version": "0.5.0",
   "description": "面向运维的分组、模型、渠道多时间窗稳定性与失败链路分析中心。",
   "host": {},
   "runtime": {

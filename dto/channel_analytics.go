@@ -25,10 +25,14 @@ type ChannelAnalyticsQuery struct {
 	DataOrigins         []string
 	Stream              *bool
 
-	Page      int
-	PageSize  int
-	SortBy    string
-	SortOrder string
+	Page           int
+	PageSize       int
+	SortBy         string
+	SortOrder      string
+	Fingerprint    string
+	IssueType      string
+	Classification string
+	Search         string
 }
 
 // ChannelAnalyticsStabilityQuery 描述运维稳定性矩阵的维度和重叠时间窗。
@@ -292,6 +296,11 @@ type ChannelAnalyticsStatusResponse struct {
 }
 
 type ChannelAnalyticsFailureItem struct {
+	Fingerprint             string `json:"fingerprint"`
+	IssueType               string `json:"issue_type"`
+	ErrorCode               string `json:"error_code"`
+	Stream                  *bool  `json:"stream"`
+	GroupName               string `json:"group_name"`
 	EventId                 string `json:"event_id"`
 	CreatedAt               int64  `json:"created_at"`
 	RequestId               string `json:"request_id"`
