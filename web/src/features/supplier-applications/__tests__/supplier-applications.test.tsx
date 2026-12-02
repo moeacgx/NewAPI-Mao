@@ -853,6 +853,195 @@ describe('supplier application management', { timeout: 30_000 }, () => {
     expect(api.get).not.toHaveBeenCalled()
   })
 
+  it('shows a safe, clickable website URL column beside the site', async () => {
+    grant(true)
+    const user = userEvent.setup()
+    const longUrl = `https://supplier.example.com/${'a'.repeat(160)}?ref=1`
+    const withUrl = (id: number, site_url: string) => ({
+      ...adminApplication,
+      id,
+      site_name: `Site ${id}`,
+      site_url,
+    })
+    vi.mocked(api.get).mockResolvedValue(
+      response({
+        page: 1,
+        page_size: 20,
+        total: 6,
+        items: [
+          withUrl(1, longUrl),
+          withUrl(2, '  https://padded.example.com  '),
+          withUrl(3, 'javascript:alert(1)'),
+          withUrl(4, 'ftp://files.example.com'),
+          withUrl(5, ''),
+          withUrl(6, 'https://user@creds.example.com'),
+        ],
+      })
+    )
+    render(<SupplierApplicationManagement />, { wrapper: Wrapper })
+    await screen.findByRole('button', { name: '#1 Site 1' })
+
+    const headers = screen
+      .getAllByRole('columnheader')
+      .map((header) => header.textContent)
+    expect(headers.indexOf('Website URL')).toBe(headers.indexOf('Site') + 1)
+
+    const longLink = screen.getByRole('link', { name: longUrl })
+    expect(longLink).toHaveAttribute('href', longUrl)
+    expect(longLink).toHaveAttribute('target', '_blank')
+    expect(longLink).toHaveAttribute('rel', 'noopener noreferrer')
+    expect(longLink).toHaveAttribute('title', longUrl)
+    expect(longLink.querySelector('.truncate')).toHaveTextContent(longUrl)
+
+    expect(
+      screen.getByRole('link', { name: 'https://padded.example.com' })
+    ).toHaveAttribute('href', 'https://padded.example.com')
+
+    expect(screen.getAllByRole('link')).toHaveLength(2)
+    for (const id of [3, 4, 5, 6]) {
+      const row = screen.getByText(`#${id} Site ${id}`).closest('tr')
+      if (!row) throw new Error('row not found')
+      expect(within(row).queryByRole('link')).toBeNull()
+      expect(
+        within(row).getAllByRole('cell')[headers.indexOf('Website URL')]
+      ).toHaveTextContent(/^-$/)
+    }
+
+    // Clicking the URL must not open the detail sheet or the conversation.
+    await user.click(longLink)
+    expect(api.get).toHaveBeenCalledTimes(1)
+    expect(screen.queryByRole('dialog')).toBeNull()
+
+    // Site name still opens details; the conversation entry is still in the site cell.
+    const siteRow = screen
+      .getByRole('button', { name: '#1 Site 1' })
+      .closest('tr')
+    if (!siteRow) throw new Error('site row not found')
+    expect(
+      within(siteRow).getByRole('button', { name: 'Conversation' })
+    ).toBeVisible()
+  })
+
+  it('never links malformed website URLs and keeps well-formed ones', async () => {
+    grant(true)
+    const malformed = [
+      'https:host.example',
+      'https:///host.example',
+      'https://@host.example',
+      'https://host.example\\@other.example',
+      '\u0000https://host.example',
+      'https://host.example/ab\u0000cd',
+    ]
+    const wellFormed = [
+      'https://host.example/path',
+      'http://example.com:8443/a?b=1#c',
+    ]
+    const withUrl = (id: number, site_url: string) => ({
+      ...adminApplication,
+      id,
+      site_name: `Site ${id}`,
+      site_url,
+    })
+    const urls = [...wellFormed, ...malformed]
+    vi.mocked(api.get).mockResolvedValue(
+      response({
+        page: 1,
+        page_size: 20,
+        total: urls.length,
+        items: urls.map((url, index) => withUrl(index + 1, url)),
+      })
+    )
+    render(<SupplierApplicationManagement />, { wrapper: Wrapper })
+    await screen.findByRole('button', { name: '#1 Site 1' })
+    const headers = screen
+      .getAllByRole('columnheader')
+      .map((header) => header.textContent)
+    const urlIndex = headers.indexOf('Website URL')
+
+    for (const url of wellFormed) {
+      const link = screen.getByRole('link', { name: url })
+      expect(link).toHaveAttribute('href', url)
+      expect(link).toHaveAttribute('target', '_blank')
+      expect(link).toHaveAttribute('rel', 'noopener noreferrer')
+    }
+    expect(screen.getAllByRole('link')).toHaveLength(wellFormed.length)
+    for (let id = wellFormed.length + 1; id <= urls.length; id++) {
+      const row = screen.getByText(`#${id} Site ${id}`).closest('tr')
+      if (!row) throw new Error('row not found')
+      expect(within(row).queryByRole('link')).toBeNull()
+      expect(within(row).getAllByRole('cell')[urlIndex]).toHaveTextContent(
+        /^-$/
+      )
+    }
+  })
+
+  it('rejects raw control characters before trimming the website URL', async () => {
+    grant(true)
+    const malformed = [
+      '\thttps://host.example/path',
+      'https://host.example/path\n',
+      '\r\nhttps://host.example/path\r\n',
+      'https://host.example/pa\u0085th',
+      'https://host.example/\u007fa',
+      'https://host.example/\u0080a',
+      'https://host.example/\u009fa',
+    ]
+    const padded = [
+      [
+        '  https://padded.example.com/path  ',
+        'https://padded.example.com/path',
+      ],
+      [' http://plain.example.com ', 'http://plain.example.com'],
+    ]
+    const withUrl = (id: number, site_url: string) => ({
+      ...adminApplication,
+      id,
+      site_name: `Site ${id}`,
+      site_url,
+    })
+    vi.mocked(api.get).mockResolvedValue(
+      response({
+        page: 1,
+        page_size: 50,
+        total: padded.length + malformed.length,
+        items: [
+          ...padded.map(([site_url], index) => withUrl(index + 1, site_url)),
+          ...malformed.map((site_url, index) =>
+            withUrl(padded.length + index + 1, site_url)
+          ),
+        ],
+      })
+    )
+    render(<SupplierApplicationManagement />, { wrapper: Wrapper })
+    await screen.findByRole('button', { name: '#1 Site 1' })
+    const headers = screen
+      .getAllByRole('columnheader')
+      .map((header) => header.textContent)
+    const urlIndex = headers.indexOf('Website URL')
+
+    for (const [raw, href] of padded) {
+      const link = screen.getByRole('link', { name: href })
+      expect(link).toHaveAttribute('href', href)
+      expect(link).toHaveAttribute('title', href)
+      expect(link).toHaveAttribute('target', '_blank')
+      expect(link).toHaveAttribute('rel', 'noopener noreferrer')
+      expect(raw.trim()).toBe(href)
+    }
+    expect(screen.getAllByRole('link')).toHaveLength(padded.length)
+    for (
+      let id = padded.length + 1;
+      id <= padded.length + malformed.length;
+      id++
+    ) {
+      const row = screen.getByText(`#${id} Site ${id}`).closest('tr')
+      if (!row) throw new Error('row not found')
+      expect(within(row).queryByRole('link')).toBeNull()
+      expect(within(row).getAllByRole('cell')[urlIndex]).toHaveTextContent(
+        /^-$/
+      )
+    }
+  })
+
   it('searches, opens details and saves status and note with the version', async () => {
     grant(true)
     const user = userEvent.setup()

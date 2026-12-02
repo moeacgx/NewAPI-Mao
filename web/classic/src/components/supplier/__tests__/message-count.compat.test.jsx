@@ -338,3 +338,156 @@ test('管理列表从站点名称旁直接打开对话，不请求详情', async
     API.post.mock.calls.some((call) => String(call[0]).endsWith('/11/read')),
   ).toBe(true);
 });
+
+test('管理列表网址列：合法网址新标签打开，非法/空值不生成链接', async () => {
+  const user = userEvent.setup();
+  const longUrl = `https://supplier.example.com/${'a'.repeat(160)}?ref=1`;
+  const withUrl = (id, site_url) => ({
+    ...quiet,
+    id,
+    site_name: `Site ${id}`,
+    site_url,
+  });
+  vi.spyOn(API, 'get').mockImplementation(async (url) => {
+    if (/\/\d+$/.test(String(url))) throw new Error(`unexpected ${url}`);
+    return page([
+      withUrl(1, longUrl),
+      withUrl(2, '  https://padded.example.com  '),
+      withUrl(3, 'javascript:alert(1)'),
+      withUrl(4, 'ftp://files.example.com'),
+      withUrl(5, ''),
+      withUrl(6, 'https://user@creds.example.com'),
+    ]);
+  });
+  render(<SupplierApplicationManagementTable />);
+  await screen.findByText('Site 1');
+
+  const headers = screen
+    .getAllByRole('columnheader')
+    .map((header) => header.textContent);
+  expect(headers.indexOf('Website URL')).toBe(headers.indexOf('Site name') + 1);
+
+  const longLink = screen.getByRole('link', { name: longUrl });
+  expect(longLink.getAttribute('href')).toBe(longUrl);
+  expect(longLink.getAttribute('target')).toBe('_blank');
+  expect(longLink.getAttribute('rel')).toBe('noopener noreferrer');
+  expect(longLink.getAttribute('title')).toBe(longUrl);
+  expect(longLink.querySelector('span').style.textOverflow).toBe('ellipsis');
+  expect(
+    screen
+      .getByRole('link', { name: 'https://padded.example.com' })
+      .getAttribute('href'),
+  ).toBe('https://padded.example.com');
+
+  expect(screen.getAllByRole('link')).toHaveLength(2);
+  for (const id of [3, 4, 5, 6]) {
+    const row = screen.getByText(`Site ${id}`).closest('tr');
+    expect(within(row).queryByRole('link')).toBeNull();
+    expect(row.querySelectorAll('td')[headers.indexOf('Website URL')].textContent).toBe('-');
+  }
+
+  await user.click(longLink);
+  expect(API.get).toHaveBeenCalledTimes(1);
+  expect(screen.queryByRole('dialog')).toBeNull();
+
+  const row = screen.getByText('Site 1').closest('tr');
+  expect(within(row).getByRole('button', { name: 'Conversation' })).toBeTruthy();
+  expect(within(row).getByRole('button', { name: /View details/ })).toBeTruthy();
+});
+
+test('管理列表网址列：异常 authority、反斜杠与控制字符不生成链接', async () => {
+  const malformed = [
+    'https:host.example',
+    'https:///host.example',
+    'https://@host.example',
+    'https://host.example\\@other.example',
+    '\u0000https://host.example',
+    'https://host.example/ab\u0000cd',
+  ];
+  const wellFormed = ['https://host.example/path', 'http://example.com:8443/a?b=1#c'];
+  const urls = [...wellFormed, ...malformed];
+  vi.spyOn(API, 'get').mockImplementation(async (url) => {
+    if (/\/\d+$/.test(String(url))) throw new Error(`unexpected ${url}`);
+    return page(
+      urls.map((site_url, index) => ({
+        ...quiet,
+        id: index + 1,
+        site_name: `Site ${index + 1}`,
+        site_url,
+      })),
+    );
+  });
+  render(<SupplierApplicationManagementTable />);
+  await screen.findByText('Site 1');
+  const headers = screen
+    .getAllByRole('columnheader')
+    .map((header) => header.textContent);
+  const urlIndex = headers.indexOf('Website URL');
+
+  for (const url of wellFormed) {
+    const link = screen.getByRole('link', { name: url });
+    expect(link.getAttribute('href')).toBe(url);
+    expect(link.getAttribute('target')).toBe('_blank');
+    expect(link.getAttribute('rel')).toBe('noopener noreferrer');
+  }
+  expect(screen.getAllByRole('link')).toHaveLength(wellFormed.length);
+  for (let id = wellFormed.length + 1; id <= urls.length; id++) {
+    const row = screen.getByText(`Site ${id}`).closest('tr');
+    expect(within(row).queryByRole('link')).toBeNull();
+    expect(row.querySelectorAll('td')[urlIndex].textContent).toBe('-');
+  }
+});
+
+test('管理列表网址列：修剪前的原始控制字符不生成链接', async () => {
+  const malformed = [
+    '\thttps://host.example/path',
+    'https://host.example/path\n',
+    '\r\nhttps://host.example/path\r\n',
+    'https://host.example/pa\u0085th',
+    'https://host.example/\u007fa',
+    'https://host.example/\u0080a',
+    'https://host.example/\u009fa',
+  ];
+  const padded = [
+    ['  https://padded.example.com/path  ', 'https://padded.example.com/path'],
+    [' http://plain.example.com ', 'http://plain.example.com'],
+  ];
+  vi.spyOn(API, 'get').mockImplementation(async (url) => {
+    if (/\/\d+$/.test(String(url))) throw new Error(`unexpected ${url}`);
+    return page([
+      ...padded.map(([site_url], index) => ({
+        ...quiet,
+        id: index + 1,
+        site_name: `Site ${index + 1}`,
+        site_url,
+      })),
+      ...malformed.map((site_url, index) => ({
+        ...quiet,
+        id: padded.length + index + 1,
+        site_name: `Site ${padded.length + index + 1}`,
+        site_url,
+      })),
+    ]);
+  });
+  render(<SupplierApplicationManagementTable />);
+  await screen.findByText('Site 1');
+  const headers = screen
+    .getAllByRole('columnheader')
+    .map((header) => header.textContent);
+  const urlIndex = headers.indexOf('Website URL');
+
+  for (const [raw, href] of padded) {
+    const link = screen.getByRole('link', { name: href });
+    expect(link.getAttribute('href')).toBe(href);
+    expect(link.getAttribute('title')).toBe(href);
+    expect(link.getAttribute('target')).toBe('_blank');
+    expect(link.getAttribute('rel')).toBe('noopener noreferrer');
+    expect(raw.trim()).toBe(href);
+  }
+  expect(screen.getAllByRole('link')).toHaveLength(padded.length);
+  for (let id = padded.length + 1; id <= padded.length + malformed.length; id++) {
+    const row = screen.getByText(`Site ${id}`).closest('tr');
+    expect(within(row).queryByRole('link')).toBeNull();
+    expect(row.querySelectorAll('td')[urlIndex].textContent).toBe('-');
+  }
+});

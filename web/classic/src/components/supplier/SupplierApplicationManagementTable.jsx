@@ -34,7 +34,7 @@ import {
   Spin,
   Banner,
 } from '@douyinfe/semi-ui';
-import { IconSearch, IconEyeOpened } from '@douyinfe/semi-icons';
+import { IconSearch, IconEyeOpened, IconExternalOpen } from '@douyinfe/semi-icons';
 import { useTranslation } from 'react-i18next';
 import { API, showError, showSuccess, timestamp2string } from '../../helpers';
 import {
@@ -80,6 +80,30 @@ const platformLabels = {
   deepseek: 'DeepSeek',
   other: 'Other',
 };
+
+// Display-boundary guard for stored site URLs: only an explicit, well-formed
+// absolute http(s) address becomes a link. Returns the trimmed href, or null.
+function getSafeSiteHref(value) {
+  if (typeof value !== 'string') return null;
+  // Reject raw C0, DEL and C1 control characters before trimming; trim() would
+  // otherwise hide leading tabs, trailing newlines or surrounding CRLF.
+  if (/[\u0000-\u001f\u007f-\u009f]/.test(value)) return null;
+  const text = value.trim();
+  if (/[\s\u0000-\u001f\u007f\\]/.test(text)) return null;
+  const match = /^https?:\/\/([^/?#]*)/i.exec(text);
+  if (!match || match[1] === '' || match[1].includes('@')) return null;
+  try {
+    const url = new URL(text);
+    if (url.hostname === '') return null;
+    // The href must resolve to the same target the parser validated, whatever
+    // the current page base is.
+    if (new URL(text, 'https://base.invalid/a/b').href !== url.href)
+      return null;
+    return text;
+  } catch {
+    return null;
+  }
+}
 
 const SupplierApplicationManagementTable = () => {
   const { t } = useTranslation();
@@ -267,6 +291,47 @@ const SupplierApplicationManagementTable = () => {
           {conversationFor(record, false)}
         </span>
       ),
+    },
+    {
+      title: t('Website URL'),
+      dataIndex: 'site_url',
+      width: 220,
+      render: (text) => {
+        const url = getSafeSiteHref(text);
+        if (!url) {
+          return <Text type='tertiary'>-</Text>;
+        }
+        return (
+          <a
+            href={url}
+            target='_blank'
+            rel='noopener noreferrer'
+            title={url}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 4,
+              maxWidth: 200,
+              color: 'var(--semi-color-link)',
+            }}
+          >
+            <span
+              style={{
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              {url}
+            </span>
+            <IconExternalOpen
+              size='small'
+              aria-hidden='true'
+              style={{ flexShrink: 0 }}
+            />
+          </a>
+        );
+      },
     },
     {
       title: t('Contact'),
