@@ -18,7 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery } from '@tanstack/react-query'
 import { Plus, RefreshCw } from 'lucide-react'
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { SectionPageLayout } from '@/components/layout/components/section-page-layout'
@@ -49,6 +49,12 @@ import { formatTimestampToDate } from '@/lib/format'
 import { ROLE } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth-store'
 
+import {
+  isTicketAccessSnapshotCurrent,
+  ticketAccessQueryKey,
+  verifyTicketAdminAccess,
+  type TicketAdminAccess,
+} from './access'
 import { getTickets } from './api'
 import { CreateTicketDialog } from './create-ticket-dialog'
 import { getTicketErrorKey } from './errors'
@@ -67,11 +73,72 @@ export function Tickets(props: {
   const { t } = useTranslation()
   const admin = props.admin ?? false
   const user = useAuthStore((state) => state.auth.user)
-  const canRead = Boolean(
-    user &&
-    (!admin ||
-      (user.role >= ROLE.ADMIN && hasPermission(user, 'tickets', 'read')))
+  const sid = useAuthStore((state) => state.auth.session?.sid ?? null)
+  // 订阅快照代次：其它组件写入新快照后，本页需要重新评估旧的复核结论。
+  const snapshotVersion = useAuthStore((state) => state.auth.snapshotVersion)
+  const cachedTicketRead = hasPermission(user, 'tickets', 'read')
+  const roleAllowsAdmin = Boolean(user && user.role >= ROLE.ADMIN)
+  // 登录时缓存的权限快照可能落后于服务端策略。缓存拒绝时不直接判为无权限，
+  // 先向服务端复核；复核结果写回登录态后，侧栏、路由守卫与本页共用同一份快照。
+  const needsAccessCheck = admin && roleAllowsAdmin && !cachedTicketRead
+  const accessQuery = useQuery({
+    // 会话 SID 参与缓存键：同账号的新会话不会复用旧会话的复核结论。
+    queryKey: ticketAccessQueryKey(admin, user?.id, sid),
+    queryFn: ({ signal }) => verifyTicketAdminAccess({ signal }),
+    enabled: needsAccessCheck,
+    staleTime: 0,
+    // 守卫已经为同一次导航复核过时直接复用，不再重复请求。
+    refetchOnMount: false,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    retry: false,
+  })
+  const accessDecision = accessQuery.data
+  // 只有结论对应的登录态快照仍是当前状态时才采信，旧结果不得恢复列表。
+  const accessSnapshotCurrent = Boolean(
+    accessDecision && isTicketAccessSnapshotCurrent(accessDecision.snapshot)
   )
+  let access: TicketAdminAccess = 'unavailable'
+  if (!user) {
+    access = 'unavailable'
+  } else if (!admin) {
+    access = 'allowed'
+  } else if (!roleAllowsAdmin) {
+    access = 'denied'
+  } else if (cachedTicketRead) {
+    access = 'allowed'
+  } else if (accessSnapshotCurrent && accessDecision) {
+    access = accessDecision.access
+  }
+  const checkingAccess =
+    needsAccessCheck &&
+    (accessQuery.isPending ||
+      (Boolean(accessDecision) && !accessSnapshotCurrent))
+  useEffect(() => {
+    // 同一会话内写入了更新的权限快照：旧结论作废，按新快照重新复核一次。
+    if (!needsAccessCheck || !accessDecision || accessSnapshotCurrent) return
+    if (accessQuery.isFetching) return
+    void accessQuery.refetch()
+  }, [
+    needsAccessCheck,
+    accessDecision,
+    accessSnapshotCurrent,
+    accessQuery,
+    snapshotVersion,
+  ])
+  const canRead = Boolean(user) && (admin ? access === 'allowed' : true)
+  let contentState: 'waiting' | 'checking' | 'unverified' | 'denied' | 'ready'
+  if (!user) {
+    contentState = 'waiting'
+  } else if (checkingAccess) {
+    contentState = 'checking'
+  } else if (admin && access === 'unavailable') {
+    contentState = 'unverified'
+  } else if (!canRead) {
+    contentState = 'denied'
+  } else {
+    contentState = 'ready'
+  }
   const canWrite = Boolean(
     user &&
     (!admin ||
@@ -111,7 +178,8 @@ export function Tickets(props: {
     )
   const labels = getTicketLabels(t)
   const query = useQuery({
-    queryKey: ['tickets', user?.id, admin, 'list', filters],
+    // SID 参与列表缓存键：旧会话的在途/缓存列表不会落到新会话上。
+    queryKey: ['tickets', user?.id, sid, admin, 'list', filters],
     queryFn: ({ signal }) => getTickets(admin, filters, signal),
     enabled: canRead,
   })
@@ -147,13 +215,42 @@ export function Tickets(props: {
         )}
       </SectionPageLayout.Actions>
       <SectionPageLayout.Content>
-        {!canRead ? (
+        {contentState === 'waiting' && (
+          <Alert>
+            <AlertDescription role='status'>
+              {t('Waiting for your session…')}
+            </AlertDescription>
+          </Alert>
+        )}
+        {contentState === 'checking' && (
+          <Alert>
+            <AlertDescription role='status'>
+              {t('Checking ticket permissions…')}
+            </AlertDescription>
+          </Alert>
+        )}
+        {contentState === 'unverified' && (
+          <Alert variant='destructive'>
+            <AlertDescription className='flex flex-wrap items-center gap-2'>
+              {t('Could not verify ticket permissions.')}
+              <Button
+                variant='outline'
+                disabled={accessQuery.isFetching}
+                onClick={() => void accessQuery.refetch()}
+              >
+                {t('Retry')}
+              </Button>
+            </AlertDescription>
+          </Alert>
+        )}
+        {contentState === 'denied' && (
           <Alert variant='destructive'>
             <AlertDescription>
               {t('You do not have permission to view tickets.')}
             </AlertDescription>
           </Alert>
-        ) : (
+        )}
+        {contentState === 'ready' && (
           <Card>
             <CardHeader>
               <CardTitle>
