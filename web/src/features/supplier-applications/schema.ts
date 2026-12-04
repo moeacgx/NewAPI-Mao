@@ -77,6 +77,30 @@ export function isValidSupplierUrl(value: string): boolean {
   }
 }
 
+// Display-boundary guard for stored site URLs: only an explicit, well-formed
+// absolute http(s) address becomes a link. Returns the trimmed href, or null.
+export function getSafeSupplierSiteHref(value: string): string | null {
+  // Reject raw C0, DEL and C1 control characters before trimming; trim() would
+  // otherwise hide leading tabs, trailing newlines or surrounding CRLF.
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u001f\u007f-\u009f]/.test(value)) return null
+  const text = value.trim()
+  // eslint-disable-next-line no-control-regex
+  if (/[\s\u0000-\u001f\u007f\\]/.test(text)) return null
+  const match = /^https?:\/\/([^/?#]*)/i.exec(text)
+  if (!match || match[1] === '' || match[1].includes('@')) return null
+  try {
+    const url = new URL(text)
+    if (url.hostname === '') return null
+    // The href must resolve to the same target the parser validated, whatever
+    // the current page base is.
+    if (new URL(text, 'https://base.invalid/a/b').href !== url.href) return null
+    return text
+  } catch {
+    return null
+  }
+}
+
 export function parseSupplierRatio(value: string): number | null {
   const text = value.trim()
   if (!/^\d+(\.\d{1,4})?$/.test(text)) return null

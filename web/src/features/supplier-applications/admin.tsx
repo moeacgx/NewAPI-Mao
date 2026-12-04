@@ -23,7 +23,7 @@ import {
   useQueryClient,
   type QueryClient,
 } from '@tanstack/react-query'
-import { RefreshCw } from 'lucide-react'
+import { ExternalLink, RefreshCw } from 'lucide-react'
 import { useRef, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
@@ -83,6 +83,7 @@ import { getSupplierLabels } from './labels'
 import { SupplierSiteLink } from './my-submissions'
 import { SupplierQuoteList } from './quote-list'
 import {
+  getSafeSupplierSiteHref,
   supplierReviewSchema,
   supplierStatuses,
   type SupplierReviewFormValues,
@@ -664,6 +665,7 @@ export function SupplierApplicationManagement(props: {
                     <TableHeader>
                       <TableRow>
                         <TableHead>{t('Site')}</TableHead>
+                        <TableHead>{t('Website URL')}</TableHead>
                         <TableHead>{t('Applicant')}</TableHead>
                         <TableHead>{t('Contact')}</TableHead>
                         <TableHead>{t('Groups')}</TableHead>
@@ -673,74 +675,98 @@ export function SupplierApplicationManagement(props: {
                       </TableRow>
                     </TableHeader>
                     <TableBody>
-                      {query.data.items.map((application) => (
-                        <TableRow key={application.id}>
-                          <TableCell className='max-w-64 min-w-40 whitespace-normal'>
-                            <div className='flex items-start gap-2'>
-                              <button
-                                type='button'
-                                className='text-primary block max-w-60 text-left font-medium [overflow-wrap:anywhere] whitespace-normal underline-offset-4 hover:underline focus-visible:underline'
-                                onClick={() => setSelectedId(application.id)}
-                              >
-                                #{application.id} {application.site_name}
-                              </button>
-                              <SupplierConversationDialog
-                                applicationId={application.id}
-                                siteName={application.site_name}
-                                messages={application.messages}
-                                canSend={canWrite}
-                                mode='admin'
-                                unreadCount={application.unread_count}
-                                onRead={(unreadCount) =>
-                                  patchAdminApplication(
-                                    queryClient,
-                                    user?.id,
-                                    application.id,
-                                    withUnread(unreadCount),
-                                  )
-                                }
-                                onSent={(message) =>
-                                  patchAdminApplication(
-                                    queryClient,
-                                    user?.id,
-                                    application.id,
-                                    withSentMessage(message),
-                                  )
-                                }
-                              />
-                            </div>
-                          </TableCell>
-                          <TableCell className='max-w-40 [overflow-wrap:anywhere] whitespace-normal'>
-                            {application.username || '-'} ({application.user_id}
-                            )
-                          </TableCell>
-                          <TableCell className='max-w-48 [overflow-wrap:anywhere] whitespace-normal'>
-                            {labels.contactType[application.contact_type]}:{' '}
-                            {application.contact}
-                          </TableCell>
-                          <TableCell className='whitespace-nowrap tabular-nums'>
-                            {t('{{count}} groups', {
-                              count: application.groups.length,
-                            })}
-                            <span className='text-muted-foreground block text-xs'>
-                              {ratioSummary(application)}
-                            </span>
-                          </TableCell>
-                          <TableCell>
-                            <Badge variant='outline'>
-                              {labels.status[application.status]}
-                            </Badge>
-                          </TableCell>
-                          <TableCell className='whitespace-nowrap'>
-                            {formatTimestampToDate(application.created_at)}
-                          </TableCell>
-                          <TableCell className='max-w-40 [overflow-wrap:anywhere] whitespace-normal'>
-                            {application.handled_by > 0
-                              ? `${application.handled_by_name || application.handled_by}`
-                              : '-'}
-                          </TableCell>
-                        </TableRow>
-                      ))}
+                      {query.data.items.map((application) => {
+                        const siteHref = getSafeSupplierSiteHref(
+                          application.site_url
+                        )
+                        return (
+                          <TableRow key={application.id}>
+                            <TableCell className='max-w-64 min-w-40 whitespace-normal'>
+                              <div className='flex items-start gap-2'>
+                                <button
+                                  type='button'
+                                  className='text-primary block max-w-60 text-left font-medium [overflow-wrap:anywhere] whitespace-normal underline-offset-4 hover:underline focus-visible:underline'
+                                  onClick={() => setSelectedId(application.id)}
+                                >
+                                  #{application.id} {application.site_name}
+                                </button>
+                                <SupplierConversationDialog
+                                  applicationId={application.id}
+                                  siteName={application.site_name}
+                                  messages={application.messages}
+                                  canSend={canWrite}
+                                  mode='admin'
+                                  unreadCount={application.unread_count}
+                                  onRead={(unreadCount) =>
+                                    patchAdminApplication(
+                                      queryClient,
+                                      user?.id,
+                                      application.id,
+                                      withUnread(unreadCount)
+                                    )
+                                  }
+                                  onSent={(message) =>
+                                    patchAdminApplication(
+                                      queryClient,
+                                      user?.id,
+                                      application.id,
+                                      withSentMessage(message)
+                                    )
+                                  }
+                                />
+                              </div>
+                            </TableCell>
+                            <TableCell className='max-w-56 min-w-32'>
+                              {siteHref ? (
+                                <a
+                                  href={siteHref}
+                                  target='_blank'
+                                  rel='noopener noreferrer'
+                                  title={siteHref}
+                                  className='text-primary inline-flex max-w-full items-center gap-1 underline-offset-4 hover:underline focus-visible:underline'
+                                >
+                                  <span className='truncate'>{siteHref}</span>
+                                  <ExternalLink
+                                    aria-hidden='true'
+                                    className='size-3 shrink-0'
+                                  />
+                                </a>
+                              ) : (
+                                <span className='text-muted-foreground'>-</span>
+                              )}
+                            </TableCell>
+                            <TableCell className='max-w-40 [overflow-wrap:anywhere] whitespace-normal'>
+                              {application.username || '-'} (
+                              {application.user_id})
+                            </TableCell>
+                            <TableCell className='max-w-48 [overflow-wrap:anywhere] whitespace-normal'>
+                              {labels.contactType[application.contact_type]}:{' '}
+                              {application.contact}
+                            </TableCell>
+                            <TableCell className='whitespace-nowrap tabular-nums'>
+                              {t('{{count}} groups', {
+                                count: application.groups.length,
+                              })}
+                              <span className='text-muted-foreground block text-xs'>
+                                {ratioSummary(application)}
+                              </span>
+                            </TableCell>
+                            <TableCell>
+                              <Badge variant='outline'>
+                                {labels.status[application.status]}
+                              </Badge>
+                            </TableCell>
+                            <TableCell className='whitespace-nowrap'>
+                              {formatTimestampToDate(application.created_at)}
+                            </TableCell>
+                            <TableCell className='max-w-40 [overflow-wrap:anywhere] whitespace-normal'>
+                              {application.handled_by > 0
+                                ? `${application.handled_by_name || application.handled_by}`
+                                : '-'}
+                            </TableCell>
+                          </TableRow>
+                        )
+                      })}
                     </TableBody>
                   </Table>
                 </div>
