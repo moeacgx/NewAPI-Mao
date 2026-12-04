@@ -169,6 +169,7 @@
 - [工单批量操作与超时归档](../workflows/2026-10/24_ticket_bulk_archive.md)：批量状态/软删除、版本与事务保护、可配置自动归档、系统任务与操作审计。
 - [Default 工单实现](../workflows/2026-10/22_ticket_default.md)：个人和管理员页面、浮窗、消息历史、权限及账号切换回调隔离。
 - [Classic 工单实现](../workflows/2026-10/22_ticket_classic.md)：独立 UI、侧栏配置、通知编辑器与账号切换回归。
+- [后台工单首次加载复核修复](../workflows/2026-12/03_ticket_initial_load.md)：缓存权限快照落后时的单次复核、会话与快照绑定、整次复核截止及真实内存路由回归；线上“页内刷新恢复”根因仍未确认。
 
 - [令牌按分组限定渠道](../workflows/2026-10/23_token_group_channel_restriction.md)：双模板管理员逐组配置渠道 ID、正式路由约束、迁移保护与本地验证边界。
 

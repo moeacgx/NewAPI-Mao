@@ -258,20 +258,32 @@ describe('工单列表筛选与权限', () => {
     )
     expect(screen.queryByLabelText('User ID')).not.toBeInTheDocument()
   })
-  it('缺少管理读取权限时不发送管理查询', async () => {
-    useAuthStore.getState().auth.setUser({
+  it('缺少管理读取权限时经服务端复核后拒绝且不发送管理查询', async () => {
+    const deniedAdmin = {
       id: 7,
       username: 'admin',
       role: 10,
       permissions: {
         admin_permissions: { tickets: { read: false, write: true } },
       },
+    }
+    useAuthStore.getState().auth.setUser(deniedAdmin)
+    vi.mocked(api.get).mockImplementation(async (url) => {
+      if (String(url) === '/api/user/self') return response(deniedAdmin)
+      return response({ page: 1, page_size: 20, total: 0, items: [] })
     })
     render(<Tickets admin />, { wrapper: Wrapper })
     expect(
-      screen.getByText('You do not have permission to view tickets.')
+      await screen.findByText('You do not have permission to view tickets.')
     ).toBeVisible()
-    expect(api.get).not.toHaveBeenCalled()
+    expect(api.get).toHaveBeenCalledWith(
+      '/api/user/self',
+      expect.objectContaining({ disableDuplicate: true })
+    )
+    expect(api.get).not.toHaveBeenCalledWith(
+      '/api/ticket-admin',
+      expect.anything()
+    )
     expect(
       screen.queryByRole('button', { name: 'Create ticket' })
     ).not.toBeInTheDocument()
