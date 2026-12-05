@@ -1,4 +1,6 @@
 # NewAPI-Mao 开发文档
+
+- [概览页移除完成引导后的独立快捷操作栏](../workflows/2026-12/06_overview_quick_actions_removal.md)：Default `/dashboard/overview` 完成新手引导后不再渲染右上角四项快捷操作 nav，概览从用量模块开始；引导内部入口保留，Classic 无同类残留。
 - [供货商申请管理列表网址列](../workflows/2026-12/02_supplier_application_admin_url_column.md)：Default 与 Classic 管理列表在站点列后直接展示站点网址，仅严格合规的 http(s) 地址可新标签点击，异常或空值显示 -。
 - [供货商申请页接入站点侧栏与公共导航](../workflows/2026-12/01_supplier_application_public_layout.md)：Default 与 Classic 的访客也能看到与相邻页面一致的侧栏，只显示公开导航、不请求账号数据；登录后保持原侧栏；表单、草稿、提交与鉴权未改。
 - [邮箱注册与绑定验证码 Redis 共享修复](../workflows/2026-11/30_signup_email_verification_shared_redis.md)：Redis 启用时验证码跨节点共享、绑定原子消费及滚动升级边界。

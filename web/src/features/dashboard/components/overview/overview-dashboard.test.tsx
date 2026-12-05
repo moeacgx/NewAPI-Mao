@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -169,6 +169,10 @@ describe('OverviewDashboard setup guide', () => {
     await screen.findByText('Build on your API gateway in minutes')
     expect(screen.getByText('Hide setup guide')).toBeInTheDocument()
 
+    // Recommended actions inside the guide still navigate.
+    await userEvent.click(screen.getByText('Usage Logs'))
+    expect(navigatedTo).toEqual(['/usage-logs'])
+
     await userEvent.click(screen.getByText('Hide setup guide'))
     expect(screen.getByText('Show setup guide')).toBeInTheDocument()
     expect(screen.getByText('Setup progress: 0/3')).toBeInTheDocument()
@@ -191,47 +195,52 @@ describe('OverviewDashboard setup guide', () => {
     window.localStorage.setItem(STORAGE_KEY, 'expanded')
     mockKeys({ [doneUser.id]: [key] })
     useAuthStore.getState().auth.setUser(doneUser)
-    renderOverview()
+    const { client } = renderOverview()
 
-    // The quick entries only render after the key query resolves, so wait for
-    // them before asserting the guide is gone; otherwise the negative checks
-    // below could pass while the data is still loading.
-    const actions = await screen.findByRole('navigation', {
-      name: 'Quick actions',
-    })
+    // Wait for the key query to settle so the absence checks below cannot pass
+    // while the data is still loading.
+    await waitFor(() =>
+      expect(
+        client.getQueryState(['dashboard', 'overview', 'api-keys', doneUser.id])
+          ?.status
+      ).toBe('success')
+    )
     expect(guideVisible()).toBe(false)
     expect(screen.queryByText(/Setup progress/)).not.toBeInTheDocument()
     expect(screen.queryByText('Setup guide complete')).not.toBeInTheDocument()
     expect(screen.queryByText('Hide setup guide')).not.toBeInTheDocument()
 
-    // The compact quick entries stay in the overview action area and still
-    // navigate; Channels keeps its admin-only gate.
+    // A completed setup renders no quick-entry bar in the overview.
     expect(
-      Array.from(actions.querySelectorAll('a'), (link) =>
-        link.getAttribute('href')
-      )
-    ).toEqual(['/keys', '/usage-logs', '/pricing'])
-    await userEvent.click(within(actions).getByText('Usage Logs'))
-    await userEvent.click(within(actions).getByText('Pricing'))
-    expect(navigatedTo).toEqual(['/usage-logs', '/pricing'])
+      screen.queryByRole('navigation', { name: 'Quick actions' })
+    ).not.toBeInTheDocument()
+    for (const target of ['/keys', '/channels', '/usage-logs', '/pricing']) {
+      expect(document.querySelector(`a[href="${target}"]`)).toBeNull()
+    }
   })
 
-  it('keeps all four quick entries for a completed admin, including Channels', async () => {
+  it('renders no quick-entry bar for a completed admin', async () => {
     mockKeys({ [doneAdmin.id]: [key] })
     useAuthStore.getState().auth.setUser(doneAdmin)
-    renderOverview()
+    const { client } = renderOverview()
 
-    const actions = await screen.findByRole('navigation', {
-      name: 'Quick actions',
-    })
+    await waitFor(() =>
+      expect(
+        client.getQueryState([
+          'dashboard',
+          'overview',
+          'api-keys',
+          doneAdmin.id,
+        ])?.status
+      ).toBe('success')
+    )
     expect(guideVisible()).toBe(false)
     expect(
-      Array.from(actions.querySelectorAll('a'), (link) =>
-        link.getAttribute('href')
-      )
-    ).toEqual(['/keys', '/channels', '/usage-logs', '/pricing'])
-    await userEvent.click(within(actions).getByText('Channels'))
-    expect(navigatedTo).toEqual(['/channels'])
+      screen.queryByRole('navigation', { name: 'Quick actions' })
+    ).not.toBeInTheDocument()
+    for (const target of ['/keys', '/channels', '/usage-logs', '/pricing']) {
+      expect(document.querySelector(`a[href="${target}"]`)).toBeNull()
+    }
   })
 
   it('keeps quick entries inside the guide while setup is incomplete', async () => {
@@ -261,9 +270,13 @@ describe('OverviewDashboard setup guide', () => {
 
     await act(async () => resolveKeys(keysOf([key])))
     expect(guideVisible()).toBe(false)
+    // Settled, complete setup still renders no quick-entry bar.
     expect(
-      screen.getByRole('navigation', { name: 'Quick actions' })
-    ).toBeInTheDocument()
+      screen.queryByRole('navigation', { name: 'Quick actions' })
+    ).not.toBeInTheDocument()
+    for (const target of ['/keys', '/channels', '/usage-logs', '/pricing']) {
+      expect(document.querySelector(`a[href="${target}"]`)).toBeNull()
+    }
   })
 
   it('does not flash the guide back on refetch failure or account switch', async () => {
