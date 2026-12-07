@@ -409,10 +409,12 @@ func validateOptionValue(key string, value string) error {
 		}
 		return nil
 	case "theme.frontend":
-		if value != system_setting.FrontendThemeDefault && value != system_setting.FrontendThemeClassic {
-			return errors.New("前端主题只能是 default 或 classic")
+		switch value {
+		case system_setting.FrontendThemeDefault, system_setting.FrontendThemeClassic, system_setting.FrontendThemeWave:
+			return nil
+		default:
+			return errors.New("前端主题只能是 default、classic 或 wave")
 		}
-		return nil
 	case setting.AffiliatePromotionNoticeEnabledKey, setting.AffiliatePromotionNoticeTitleKey, setting.AffiliatePromotionNoticeTextKey:
 		return setting.ValidateAffiliatePromotionNoticeOption(key, value)
 	default:

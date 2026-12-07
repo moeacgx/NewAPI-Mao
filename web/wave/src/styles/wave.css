@@ -521,6 +521,13 @@ img {
   display: none;
 }
 
+.wave-mobile-languages {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+}
+
 /* ------------------------------------------------------------------ */
 /* Hero                                                                */
 /* ------------------------------------------------------------------ */
@@ -1530,7 +1537,17 @@ img {
   padding-right: 1.125rem;
 }
 
+.wave-gallery-window {
+  scrollbar-width: none;
+}
+
+.wave-gallery-window::-webkit-scrollbar {
+  display: none;
+}
+
 .wave-gallery-card {
+  flex: none;
+  scroll-snap-align: start;
   position: relative;
   width: 18.75rem;
   height: 17.8125rem;
@@ -2083,6 +2100,23 @@ img {
 }
 
 @media (max-width: 900px) {
+  .wave-gallery-window {
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scroll-snap-type: x mandatory;
+    -webkit-overflow-scrolling: touch;
+    mask-image: none;
+  }
+
+  .wave-gallery-track {
+    animation: none;
+    width: max-content;
+  }
+
+  .wave-gallery-row:nth-child(2) {
+    display: none;
+  }
+
   .wave-section-heading {
     flex-direction: column;
     align-items: flex-start;
@@ -2115,7 +2149,8 @@ img {
     gap: 0.375rem;
   }
 
-  .wave-header-actions .wave-search {
+  .wave-header-actions .wave-search,
+  .wave-header-language {
     display: none;
   }
 

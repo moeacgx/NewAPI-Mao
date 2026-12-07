@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Moon, Sun, X } from 'lucide-react'
 import { FaDiscord, FaGithub, FaXTwitter } from 'react-icons/fa6'
 import { useTranslation } from 'react-i18next'
@@ -45,8 +45,21 @@ export function SiteFooter(props: SiteFooterProps) {
   const { theme, toggle } = useWaveTheme()
   const featured = props.models.slice(0, 6)
   const [legal, setLegal] = useState<LegalDialogState | null>(null)
+  const triggerRef = useRef<HTMLElement | null>(null)
+  const dialogRef = useRef<HTMLDivElement>(null)
+  const closeButtonRef = useRef<HTMLButtonElement>(null)
+
+  const closeLegal = () => {
+    setLegal(null)
+    triggerRef.current?.focus()
+    triggerRef.current = null
+  }
 
   const openLegal = (key: LegalKey) => {
+    triggerRef.current =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null
     setLegal({ key, loading: true, body: '' })
     fetch(`/api/${key}`)
       .then((response) => {
@@ -67,8 +80,12 @@ export function SiteFooter(props: SiteFooterProps) {
 
   useEffect(() => {
     if (!legal) return
+    closeButtonRef.current?.focus()
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setLegal(null)
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        closeLegal()
+      }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
@@ -262,22 +279,25 @@ export function SiteFooter(props: SiteFooterProps) {
         <div
           className="wave-legal-backdrop"
           role="presentation"
-          onClick={() => setLegal(null)}
+          onClick={closeLegal}
         >
           <div
+            ref={dialogRef}
             className="wave-legal-dialog"
             role="dialog"
             aria-modal="true"
             aria-labelledby="wave-legal-title"
+            tabIndex={-1}
             onClick={(event) => event.stopPropagation()}
           >
             <div className="wave-legal-head">
               <h2 id="wave-legal-title">{legalTitle}</h2>
               <button
+                ref={closeButtonRef}
                 type="button"
                 className="wave-icon-button"
                 aria-label={t('Close')}
-                onClick={() => setLegal(null)}
+                onClick={closeLegal}
               >
                 <X size={16} aria-hidden="true" />
               </button>

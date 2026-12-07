@@ -57,5 +57,5 @@ CI、Dockerfile、`release.yml`、`electron-build.yml` 均需为 Wave 产出构�
 
 - Wave 不实现模型广场、模型详情、登录、控制台等路由；访问时显示“暂未提供该页面”的提示并返回首页。
 - 只打包 `en` 与 `zhCN` 两套翻译；其它浏览器语言回退英文。
-- `ThemeAwarePath` 对 Wave 仍指向 Default 的控制台路径，支付回跳在 Wave 下不可用，需在控制台阶段补齐。
+- `ThemeAwarePath` 对 Wave 返回 `/`，支付与绑定回跳落到首页而非控制台；控制台路由补齐后需改为对应的 Wave 路径。
 - 参考站截图对比只覆盖布局、间距、层级与断点；字体、图片和文案为本站自有内容。

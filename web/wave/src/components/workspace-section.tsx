@@ -39,8 +39,7 @@ const SAMPLE_RESPONSE = `{
   "object": "chat.completion",
   "choices": [
     { "message": { "role": "assistant", "content": "Hello!" } }
-  ],
-  "usage": { "prompt_tokens": 8, "completion_tokens": 3 }
+  ]
 }`
 
 type TabKey = 'studio' | 'api'

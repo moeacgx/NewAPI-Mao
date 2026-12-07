@@ -23,6 +23,7 @@ import { useTranslation } from 'react-i18next'
 
 import { Brand } from './brand'
 import { LanguageSwitcher } from './language-switcher'
+import { languageOptions } from '../i18n'
 import { getVendorName, type PricingModel, type PricingVendor } from '../lib/pricing'
 import { useWaveTheme } from '../lib/theme'
 import { useEscapeKey, useOutsideClick } from '../lib/use-popover'
@@ -40,7 +41,7 @@ const NAV_LINKS = [
 ] as const
 
 export function SiteHeader(props: SiteHeaderProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const { theme, toggle } = useWaveTheme()
   const [scrolled, setScrolled] = useState(false)
   const [modelsOpen, setModelsOpen] = useState(false)
@@ -167,7 +168,9 @@ export function SiteHeader(props: SiteHeaderProps) {
               <Moon size={18} aria-hidden="true" />
             )}
           </button>
-          <LanguageSwitcher />
+          <div className="wave-header-language">
+            <LanguageSwitcher />
+          </div>
           <a className="wave-button wave-button-gold" href="#featured-models">
             {t('Explore models')}
           </a>
@@ -190,6 +193,22 @@ export function SiteHeader(props: SiteHeaderProps) {
                 <strong>{t(link.key)}</strong>
               </a>
             ))}
+            <div className="wave-mobile-languages">
+              {languageOptions.map((option) => (
+                <button
+                  key={option.code}
+                  type="button"
+                  className="wave-filter-tab"
+                  aria-pressed={i18n.resolvedLanguage === option.code}
+                  onClick={() => {
+                    void i18n.changeLanguage(option.code)
+                    setMobileOpen(false)
+                  }}
+                >
+                  {option.label}
+                </button>
+              ))}
+            </div>
           </div>
         </nav>
       )}
