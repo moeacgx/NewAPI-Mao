@@ -14,7 +14,10 @@ import (
 const ChannelEventRetention = 72 * time.Hour
 const channelEventCaptureRevision = 2
 
-var errChannelEventCaptureRevision = errors.New("channel event feed capture revision unavailable")
+var (
+	errChannelEventCaptureRevision = errors.New("channel event feed capture revision unavailable")
+	errChannelEventMissingHead     = errors.New("channel event feed missing log stream head with event history")
+)
 
 type ChannelEventScope struct {
 	InstanceID string `gorm:"size:63;not null;index:idx_attempt_feed_scope,priority:1" json:"instance_id"`
@@ -109,6 +112,23 @@ func MigrateChannelEventFeed(db *gorm.DB) error {
 		}).Error; err != nil {
 			return err
 		}
+		var head channelEventFeedHead
+		if err := tx.Select("stream_id").First(&head, 1).Error; err != nil {
+			return err
+		}
+		if head.StreamID == streamID {
+			// 新流头在提交前不可见，发现历史记录时回滚创建。
+			for _, history := range []any{&ChannelAttemptEvent{}, &channelEventFeedTrim{}} {
+				var positions []int64
+				if err := tx.Model(history).Limit(1).Pluck("position_id", &positions).Error; err != nil {
+					return err
+				}
+				if len(positions) != 0 {
+					return errChannelEventMissingHead
+				}
+			}
+			return nil
+		}
 		return tx.Model(&channelEventFeedHead{}).
 			Where("id = ? AND (stream_id IS NULL OR stream_id = '' OR capture_revision IS NULL OR capture_revision < ?)", 1, channelEventCaptureRevision).
 			UpdateColumns(map[string]any{
@@ -123,9 +143,13 @@ func AppendChannelAttemptEvents(ctx context.Context, db *gorm.DB, events []Chann
 	}
 	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		// 先取得写锁再分配序号，提交较晚的事务无法占到较早的位置。
-		if err := tx.Model(&channelEventFeedHead{}).Where("id = ?", 1).
-			UpdateColumn("last_position", gorm.Expr("last_position + ?", len(events))).Error; err != nil {
-			return err
+		reservation := tx.Model(&channelEventFeedHead{}).Where("id = ?", 1).
+			UpdateColumn("last_position", gorm.Expr("last_position + ?", len(events)))
+		if reservation.Error != nil {
+			return reservation.Error
+		}
+		if reservation.RowsAffected == 0 {
+			return gorm.ErrRecordNotFound
 		}
 		var head channelEventFeedHead
 		if err := tx.First(&head, 1).Error; err != nil {
@@ -231,6 +255,13 @@ func TrimChannelAttemptEvents(ctx context.Context, db *gorm.DB, cutoff int64) (i
 		if err := tx.Model(&channelEventFeedHead{}).Where("id = ?", 1).
 			UpdateColumn("last_position", gorm.Expr("last_position")).Error; err != nil {
 			return err
+		}
+		var head channelEventFeedHead
+		if err := tx.Select("stream_id", "capture_revision").First(&head, 1).Error; err != nil {
+			return err
+		}
+		if head.StreamID == "" || head.CaptureRevision != channelEventCaptureRevision {
+			return errChannelEventCaptureRevision
 		}
 		var events []ChannelAttemptEvent
 		if err := tx.Select("position_id", "event_id", "instance_id", "channel_id", "group_id", "source", "result").

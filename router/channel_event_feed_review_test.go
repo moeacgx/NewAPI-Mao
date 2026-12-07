@@ -231,6 +231,60 @@ func TestChannelEventReviewMissingLogHeadIsUnavailable(t *testing.T) {
 	}, 2*time.Second, 10*time.Millisecond)
 }
 
+func TestChannelEventReviewMigrationRejectsMissingHeadWithHistory(t *testing.T) {
+	for _, history := range []string{"retained", "trimmed"} {
+		t.Run(history, func(t *testing.T) {
+			engine, db, group := setupChannelEventReview(t)
+			scope := model.ChannelEventScope{InstanceID: "review-node", GroupID: group.Id, ChannelID: 4, Source: "relay", Result: "failure"}
+			_, token, err := service.CreateChannelEventGrant(t.Context(), service.ChannelEventGrantInput{
+				Name: "restore-reader", ChannelEventFilter: model.ChannelEventFilter{Instances: []string{"review-node"}},
+			})
+			require.NoError(t, err)
+			empty, _ := readChannelFeedPage(t, engine, token, "", http.StatusOK)
+			require.Empty(t, empty.Events)
+			require.Nil(t, empty.Coverage.CommittedThrough)
+			require.NoError(t, model.AppendChannelAttemptEvents(t.Context(), db, []model.ChannelAttemptEvent{
+				{EventID: "fixture-retained-event", RequestedModel: "fixture-retained-model", ChannelEventScope: scope},
+			}))
+			first, _ := readChannelFeedPage(t, engine, token, "?cursor="+empty.NextCursor, http.StatusOK)
+			require.Len(t, first.Events, 1)
+			require.NotNil(t, first.Coverage.CommittedThrough)
+			cutoff := time.Now().Add(time.Minute).UnixMilli()
+			var eventCount, trimCount int64
+			if history == "trimmed" {
+				removed, err := model.TrimChannelAttemptEvents(t.Context(), db, cutoff)
+				require.NoError(t, err)
+				require.Equal(t, 1, removed)
+				trimCount = 1
+			} else {
+				eventCount = 1
+			}
+			require.NoError(t, db.Exec("DELETE FROM channel_event_feed_heads WHERE id = ?", 1).Error)
+			for attempt := 0; attempt < 2; attempt++ {
+				require.ErrorContains(t, model.MigrateChannelEventFeed(db), "missing log stream head with event history")
+				for _, query := range []string{"", "?cursor=" + first.NextCursor} {
+					response := sendChannelFeedRequest(engine, http.MethodGet, "/events"+query, token, "")
+					require.Equal(t, http.StatusServiceUnavailable, response.Code)
+					assert.JSONEq(t, `{"error":"feed_unavailable"}`, response.Body.String())
+				}
+				require.Error(t, model.AppendChannelAttemptEvents(t.Context(), db, []model.ChannelAttemptEvent{
+					{EventID: "fixture-blocked-write", ChannelEventScope: scope},
+				}))
+				removed, err := model.TrimChannelAttemptEvents(t.Context(), db, cutoff)
+				require.Error(t, err)
+				assert.Zero(t, removed)
+				var heads, events, trims int64
+				require.NoError(t, db.Table("channel_event_feed_heads").Count(&heads).Error)
+				require.NoError(t, db.Model(&model.ChannelAttemptEvent{}).Count(&events).Error)
+				require.NoError(t, db.Table("channel_event_feed_trims").Count(&trims).Error)
+				assert.Zero(t, heads)
+				assert.Equal(t, eventCount, events)
+				assert.Equal(t, trimCount, trims)
+			}
+		})
+	}
+}
+
 func TestChannelEventReviewCaptureRevisionRequiresRecovery(t *testing.T) {
 	engine, db, group := setupChannelEventReview(t)
 	scope := model.ChannelEventScope{InstanceID: "review-node", GroupID: group.Id, ChannelID: 4, Source: "task", Result: "failure"}
