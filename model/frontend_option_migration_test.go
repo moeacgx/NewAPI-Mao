@@ -224,6 +224,7 @@ func TestFrontendThemeDefaultsAndInvalidNormalizationUseDefault(t *testing.T) {
 
 	assert.Equal(t, system_setting.FrontendThemeDefault, system_setting.NormalizeFrontendTheme(""))
 	assert.Equal(t, system_setting.FrontendThemeDefault, system_setting.NormalizeFrontendTheme("legacy"))
+	assert.Equal(t, system_setting.FrontendThemeWave, system_setting.NormalizeFrontendTheme("wave"))
 
 	system_setting.GetThemeSettings().Frontend = "legacy"
 	system_setting.UpdateAndSyncTheme()

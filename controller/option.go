@@ -319,10 +319,11 @@ func UpdateOption(c *gin.Context) {
 			return
 		}
 	case "theme.frontend":
-		if option.Value != system_setting.FrontendThemeDefault && option.Value != system_setting.FrontendThemeClassic {
+		themeValue, ok := option.Value.(string)
+		if !ok || system_setting.NormalizeFrontendTheme(themeValue) != themeValue {
 			c.JSON(http.StatusOK, gin.H{
 				"success": false,
-				"message": "无效的主题值，可选值：default（新版前端）、classic（经典前端）",
+				"message": "无效的主题值，可选值：default（新版前端）、classic（经典前端）、wave（Wave 前端）",
 			})
 			return
 		}

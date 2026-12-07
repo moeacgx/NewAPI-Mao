@@ -22,46 +22,78 @@ type ThemeAssets struct {
 	DefaultIndexPage []byte
 	ClassicBuildFS   embed.FS
 	ClassicIndexPage []byte
+	WaveBuildFS      embed.FS
+	WaveIndexPage    []byte
 }
 
 type WebAssets = ThemeAssets
 
-type currentWebAssetPaths struct {
-	defaultIndexJS  string
-	defaultIndexCSS string
-	classicIndexJS  string
-	classicIndexCSS string
+type themeIndexAssetPaths struct {
+	js  string
+	css string
 }
 
+// currentWebAssetPaths maps a frontend theme to the fingerprint-hashed entry
+// assets referenced by that theme's index page.
+type currentWebAssetPaths map[string]themeIndexAssetPaths
+
+// Vite (Classic) emits /assets/index-<hash>.js while Rsbuild (Default and
+// Wave) emits /static/js/index.<hash>.js; both forms must resolve so a cached
+// document keeps working after the site theme changes.
 var (
-	indexJSAssetPattern  = regexp.MustCompile(`/assets/index-[^"']+\.js`)
-	indexCSSAssetPattern = regexp.MustCompile(`/assets/index-[^"']+\.css`)
+	indexJSAssetPattern  = regexp.MustCompile(`/(?:assets|static/js)/index[-.][^"']+\.js`)
+	indexCSSAssetPattern = regexp.MustCompile(`/(?:assets|static/css)/index[-.][^"']+\.css`)
 )
 
 func SetWebRouter(router *gin.Engine, assets ThemeAssets, pluginDispatcher ...gin.HandlerFunc) {
-	setThemeWebRouter(
+	// Wave is embedded from its own build directory. Older builds (and tests)
+	// may not provide it; only mount the filesystem when an index page exists.
+	var waveFS static.ServeFileSystem
+	if len(assets.WaveIndexPage) > 0 {
+		waveFS = common.EmbedFolder(assets.WaveBuildFS, "web/wave/dist")
+	}
+	setMultiThemeWebRouter(
 		router,
 		common.EmbedFolder(assets.DefaultBuildFS, "web/dist"),
 		assets.DefaultIndexPage,
 		common.EmbedFolder(assets.ClassicBuildFS, "web/classic/dist"),
 		assets.ClassicIndexPage,
+		waveFS,
+		assets.WaveIndexPage,
 		pluginDispatcher...,
 	)
 }
 
+// setWebRouter serves a single build for every theme. It backs backend-only
+// builds and tests where both themes resolve to the same filesystem.
 func setWebRouter(router *gin.Engine, frontendFS static.ServeFileSystem, indexPage []byte) {
 	setThemeWebRouter(router, frontendFS, indexPage, frontendFS, indexPage)
 }
 
+// setThemeWebRouter keeps the historical two-theme entry point used by tests
+// and any caller that only ships Default and Classic.
 func setThemeWebRouter(router *gin.Engine, defaultFS static.ServeFileSystem, defaultIndexPage []byte, classicFS static.ServeFileSystem, classicIndexPage []byte, pluginDispatcher ...gin.HandlerFunc) {
-	frontendFS := common.NewThemeAwareFS(defaultFS, classicFS)
+	setMultiThemeWebRouter(router, defaultFS, defaultIndexPage, classicFS, classicIndexPage, nil, nil, pluginDispatcher...)
+}
+
+func setMultiThemeWebRouter(router *gin.Engine, defaultFS static.ServeFileSystem, defaultIndexPage []byte, classicFS static.ServeFileSystem, classicIndexPage []byte, waveFS static.ServeFileSystem, waveIndexPage []byte, pluginDispatcher ...gin.HandlerFunc) {
+	frontendFS := common.NewThemeAwareFS(defaultFS, classicFS, waveFS)
 	defaultIndexPage = prepareSiteIndexPage(defaultIndexPage)
 	classicIndexPage = prepareSiteIndexPage(classicIndexPage)
+	waveIndexPage = prepareSiteIndexPage(waveIndexPage)
 	currentAssets := currentWebAssetPaths{
-		defaultIndexJS:  findIndexAssetPath(defaultIndexPage, indexJSAssetPattern),
-		defaultIndexCSS: findIndexAssetPath(defaultIndexPage, indexCSSAssetPattern),
-		classicIndexJS:  findIndexAssetPath(classicIndexPage, indexJSAssetPattern),
-		classicIndexCSS: findIndexAssetPath(classicIndexPage, indexCSSAssetPattern),
+		"default": {
+			js:  findIndexAssetPath(defaultIndexPage, indexJSAssetPattern),
+			css: findIndexAssetPath(defaultIndexPage, indexCSSAssetPattern),
+		},
+		"classic": {
+			js:  findIndexAssetPath(classicIndexPage, indexJSAssetPattern),
+			css: findIndexAssetPath(classicIndexPage, indexCSSAssetPattern),
+		},
+		"wave": {
+			js:  findIndexAssetPath(waveIndexPage, indexJSAssetPattern),
+			css: findIndexAssetPath(waveIndexPage, indexCSSAssetPattern),
+		},
 	}
 
 	router.Use(middleware.StatsMiddleware())
@@ -70,7 +102,7 @@ func setThemeWebRouter(router *gin.Engine, defaultFS static.ServeFileSystem, def
 		return isRealStaticWebAssetRequest(request, frontendFS)
 	}))
 	router.Use(middleware.Cache())
-	router.Use(serveSiteIndexForRoot(defaultIndexPage, classicIndexPage))
+	router.Use(serveSiteIndexForRoot(defaultIndexPage, classicIndexPage, waveIndexPage))
 	router.Use(static.Serve("/", frontendFS))
 	handlers := append([]gin.HandlerFunc{pathAwareCORS()}, pluginDispatcher...)
 	router.NoRoute(append(handlers, func(c *gin.Context) {
@@ -91,15 +123,26 @@ func setThemeWebRouter(router *gin.Engine, defaultFS static.ServeFileSystem, def
 			return
 		}
 		c.Header("Cache-Control", "no-cache")
-		if common.GetTheme() == "classic" {
-			c.Data(http.StatusOK, "text/html; charset=utf-8", renderSiteIndexPage(classicIndexPage))
-			return
-		}
-		c.Data(http.StatusOK, "text/html; charset=utf-8", renderSiteIndexPage(defaultIndexPage))
+		c.Data(http.StatusOK, "text/html; charset=utf-8", renderSiteIndexPage(selectThemeIndexPage(defaultIndexPage, classicIndexPage, waveIndexPage)))
 	})...)
 }
 
-func serveSiteIndexForRoot(defaultIndexPage, classicIndexPage []byte) gin.HandlerFunc {
+// selectThemeIndexPage returns the index page for the currently selected
+// frontend theme. Unknown themes (and a Wave selection without a Wave build)
+// fall back to Default so existing sites keep serving.
+func selectThemeIndexPage(defaultIndexPage, classicIndexPage, waveIndexPage []byte) []byte {
+	switch common.GetTheme() {
+	case "classic":
+		return classicIndexPage
+	case "wave":
+		if len(waveIndexPage) > 0 {
+			return waveIndexPage
+		}
+	}
+	return defaultIndexPage
+}
+
+func serveSiteIndexForRoot(defaultIndexPage, classicIndexPage, waveIndexPage []byte) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		requestPath := c.Request.URL.Path
 		if (c.Request.Method != http.MethodGet && c.Request.Method != http.MethodHead) ||
@@ -107,15 +150,9 @@ func serveSiteIndexForRoot(defaultIndexPage, classicIndexPage []byte) gin.Handle
 			c.Next()
 			return
 		}
-
 		c.Set(middleware.RouteTagKey, "web")
 		c.Header("Cache-Control", "no-cache")
-		if common.GetTheme() == "classic" {
-			c.Data(http.StatusOK, "text/html; charset=utf-8", renderSiteIndexPage(classicIndexPage))
-			c.Abort()
-			return
-		}
-		c.Data(http.StatusOK, "text/html; charset=utf-8", renderSiteIndexPage(defaultIndexPage))
+		c.Data(http.StatusOK, "text/html; charset=utf-8", renderSiteIndexPage(selectThemeIndexPage(defaultIndexPage, classicIndexPage, waveIndexPage)))
 		c.Abort()
 	}
 }
@@ -124,22 +161,27 @@ func findIndexAssetPath(indexPage []byte, pattern *regexp.Regexp) string {
 	return pattern.FindString(string(indexPage))
 }
 
+// currentIndexAssetPath resolves a request for another theme's fingerprint
+// entry asset to the equivalent asset of the selected theme. This keeps a
+// cached HTML document working after the site theme changes.
 func currentIndexAssetPath(requestPath string, assets currentWebAssetPaths) string {
-	if common.GetTheme() == "classic" {
-		if requestPath != "" && requestPath == assets.defaultIndexJS {
-			return assets.classicIndexJS
-		}
-		if requestPath != "" && requestPath == assets.defaultIndexCSS {
-			return assets.classicIndexCSS
-		}
+	selected := assets[common.GetTheme()]
+	if requestPath == "" || selected.js == "" || selected.css == "" {
 		return ""
 	}
-
-	if requestPath != "" && requestPath == assets.classicIndexJS {
-		return assets.defaultIndexJS
-	}
-	if requestPath != "" && requestPath == assets.classicIndexCSS {
-		return assets.defaultIndexCSS
+	for _, paths := range assets {
+		switch requestPath {
+		case paths.js:
+			if requestPath != selected.js {
+				return selected.js
+			}
+			return ""
+		case paths.css:
+			if requestPath != selected.css {
+				return selected.css
+			}
+			return ""
+		}
 	}
 	return ""
 }
@@ -150,25 +192,21 @@ func serveCurrentIndexAssetFallback(c *gin.Context, frontendFS static.ServeFileS
 	if currentPath == "" || currentPath == requestPath {
 		return false
 	}
-
 	file, err := frontendFS.Open(currentPath)
 	if err != nil {
 		return false
 	}
 	defer file.Close()
-
 	data, err := io.ReadAll(file)
 	if err != nil {
 		return false
 	}
-
 	contentType := "application/octet-stream"
 	if strings.HasSuffix(currentPath, ".js") {
 		contentType = "text/javascript; charset=utf-8"
 	} else if strings.HasSuffix(currentPath, ".css") {
 		contentType = "text/css; charset=utf-8"
 	}
-
 	c.Header("Cache-Control", "no-cache")
 	c.Data(http.StatusOK, contentType, data)
 	return true

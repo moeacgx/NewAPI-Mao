@@ -39,9 +39,10 @@ jobs:
 
       - name: Create frontend embed placeholder
         run: |
-          mkdir -p web/dist web/classic/dist
+          mkdir -p web/dist web/classic/dist web/wave/dist
           touch web/dist/index.html
           touch web/classic/dist/index.html
+          touch web/wave/dist/index.html
 
       - name: Vet root module
         run: go vet ./...
@@ -95,6 +96,9 @@ jobs:
       - name: Build Classic release stage without publishing
         working-directory: .
         run: docker build --target builder-classic .
+
+      - name: Build wave frontend
+        run: bun run build:wave
 
   dev-image:
     name: Build verified dev image (amd64)

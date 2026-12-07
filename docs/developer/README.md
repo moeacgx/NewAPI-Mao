@@ -9,6 +9,7 @@
 - [无限画布四类分组（#434）](../workflows/2026-11/28_issue434_canvas_modality_groups.md)：新版与经典版可分别预设文本、生图、音频、视频分组；留空跟随默认分组，打开链接使用相同查询参数。不改余额、渠道、计费；未做浏览器与部署验收。
 - [日志导出功能](../LOG_EXPORT.md)：用户和管理员 CSV 下载、Skill/UserId 过滤、权限隔离、非 365 天限制支持。
 - [供货商申请与分组报价（#408）](supplier-applications.md)：访客可访问 Default 与 Classic 申请表并保存完整浏览器草稿，提交时才要求登录并安全返回；成功提交清理草稿，失败保留，个人 API 仍强制鉴权。登录申请、管理权限、报价、处理记录与对话说明见专题文档。权限资源 `supplier_applications`；数据库对话隔离仅 SQLite 实测。
+- [第三套前端模板：Wave](frontend-theme-wave.md)：`theme.frontend` 新增 `wave`；独立构建 `web/wave`，复用 Default 的计费与系统配置模块；第一阶段只提供首页，模型广场/详情/登录/控制台未实现。
 - [网关模型准入（#417）](model-admission.md)：模型广场和模型管理目录、路由前拒绝及日志契约。
 - [令牌周期额度保存与总额度上限修复](../workflows/2026-11/26_token_quota_period_and_total.md)：周期额度补齐后端字段与原子账本，总额度上限改用 64 位令牌额度边界；Default 与 Classic 都拆分周期额度与总额度，总额度不限仍受周期限制；真实 MySQL/PostgreSQL、Redis 多实例与浏览器未验。
 - [模型详情按分组定价显示分组倍率](../workflows/2026-11/21_pricing_detail_group_ratio.md)：Default 分档卡片标题右侧与常规定价「Multiplier」列显示 `getConfiguredGroupRatio` 倍率（0、1 照常显示，缺失为 1），折扣与价格不变；Classic 已有同等展示，只补回归测试；未做浏览器验证。

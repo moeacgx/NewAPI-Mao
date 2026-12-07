@@ -16,9 +16,10 @@ RUN go mod download
 
 COPY . .
 
-RUN mkdir -p web/dist web/classic/dist && \
+RUN mkdir -p web/dist web/classic/dist web/wave/dist && \
     echo '<!doctype html><html><head><title>dev</title></head><body>use frontend dev server</body></html>' > web/dist/index.html && \
-    echo '<!doctype html><html><head><title>classic dev</title></head><body>use classic frontend dev server</body></html>' > web/classic/dist/index.html
+    echo '<!doctype html><html><head><title>classic dev</title></head><body>use classic frontend dev server</body></html>' > web/classic/dist/index.html && \
+    echo '<!doctype html><html><head><title>wave dev</title></head><body>use wave frontend dev server</body></html>' > web/wave/dist/index.html
 
 RUN go build -ldflags "-s -w -X 'github.com/QuantumNous/new-api/common.Version=$(cat VERSION)'" -o new-api
 

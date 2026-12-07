@@ -45,11 +45,19 @@ func EmbedFolder(fsEmbed embed.FS, targetPath string) static.ServeFileSystem {
 type themeAwareFileSystem struct {
 	defaultFS static.ServeFileSystem
 	classicFS static.ServeFileSystem
+	waveFS    static.ServeFileSystem
 }
 
 func (t *themeAwareFileSystem) selected() static.ServeFileSystem {
-	if GetTheme() == "classic" && t.classicFS != nil {
-		return t.classicFS
+	switch GetTheme() {
+	case "classic":
+		if t.classicFS != nil {
+			return t.classicFS
+		}
+	case "wave":
+		if t.waveFS != nil {
+			return t.waveFS
+		}
 	}
 	return t.defaultFS
 }
@@ -67,6 +75,12 @@ func (t *themeAwareFileSystem) Open(name string) (http.File, error) {
 	return selected.Open(name)
 }
 
-func NewThemeAwareFS(defaultFS, classicFS static.ServeFileSystem) static.ServeFileSystem {
-	return &themeAwareFileSystem{defaultFS: defaultFS, classicFS: classicFS}
+// NewThemeAwareFS 按当前主题选择前端构建产物。classicFS 与 waveFS 允许为空，
+// 为空时回退到 Default，确保旧的调用方（只传入两套构建）行为不变。
+func NewThemeAwareFS(defaultFS, classicFS static.ServeFileSystem, waveFS ...static.ServeFileSystem) static.ServeFileSystem {
+	fs := &themeAwareFileSystem{defaultFS: defaultFS, classicFS: classicFS}
+	if len(waveFS) > 0 {
+		fs.waveFS = waveFS[0]
+	}
+	return fs
 }
