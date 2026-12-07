@@ -465,7 +465,7 @@ func (a *TaskAdaptor) DoRequest(c *gin.Context, info *relaycommon.RelayInfo, bod
 	if info.TaskRelayInfo != nil {
 		info.UpstreamRequestSent = true
 	}
-	return bounded.Do(req)
+	return service.DoChannelMetricHTTP(c, info, &bounded, req)
 }
 
 func (a *TaskAdaptor) ParseResponse(c *gin.Context, resp *http.Response, info *relaycommon.RelayInfo) (_ *channel.TaskSubmitResponse, taskErr *dto.TaskError) {

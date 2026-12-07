@@ -3,16 +3,20 @@ package service
 import (
 	"context"
 	"encoding/hex"
+	"errors"
+	"fmt"
+	"net"
 	"net/http"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
 	channelmetrics "github.com/QuantumNous/new-api/pkg/channel_metrics"
-	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -21,15 +25,17 @@ import (
 
 var (
 	channelEventInstancePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,62}$`)
-	channelEventModelPattern    = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9.:_/-]{0,189}$`)
+	channelEventModelPattern    = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9.:_/@-]{0,189}$`)
+	channelEventThinkingModel   = regexp.MustCompile(`^gemini-2\.5-(flash|flash-lite|pro)-thinking-(0|-1|[1-9][0-9]{0,5})$`)
 )
 
 type channelEventWriter struct {
-	instance string
-	db       *gorm.DB
-	events   chan model.ChannelAttemptEvent
-	gaps     chan model.ChannelAttemptEvent
-	done     chan struct{}
+	instance        string
+	db              *gorm.DB
+	events          chan model.ChannelAttemptEvent
+	gaps            chan model.ChannelAttemptEvent
+	done            chan struct{}
+	reportlessDrops atomic.Uint64
 }
 
 func newChannelEventWriter(instance string, db *gorm.DB) *channelEventWriter {
@@ -54,14 +60,14 @@ func newChannelEventID() string {
 	return hex.EncodeToString(value[:])
 }
 
-func (writer *channelEventWriter) record(c *gin.Context, info *relaycommon.RelayInfo, sample channelmetrics.Sample,
-	traceID string, failure channelMetricFailureDraft,
+func (writer *channelEventWriter) record(c *gin.Context, sample channelmetrics.Sample,
+	traceID string, failure channelMetricFailureDraft, calls []channelMetricCallState, streamErr error,
 ) {
 	result := "failure"
 	switch {
 	case !sample.UpstreamStarted:
 		result = "not_sent"
-	case sample.Outcome == channelmetrics.OutcomeSuccess:
+	case sample.Outcome == channelmetrics.OutcomeSuccess && streamErr == nil:
 		result = "success"
 	case sample.Outcome == channelmetrics.OutcomeClientCancelled:
 		result = "cancelled"
@@ -77,27 +83,70 @@ func (writer *channelEventWriter) record(c *gin.Context, info *relaycommon.Relay
 	}
 	selected, ok := common.GetContextKeyType[*model.Channel](c, constant.ContextKeySelectedChannel)
 	if ok && selected != nil && selected.Id == event.ChannelID {
-		if common.GetContextKeyString(c, constant.ContextKeySelectedChannelGroup) == sample.Group {
+		if sample.TrafficSource != channelmetrics.TrafficSourceProbe &&
+			common.GetContextKeyString(c, constant.ContextKeySelectedChannelGroup) == sample.Group {
 			event.GroupID = common.GetContextKeyInt(c, constant.ContextKeySelectedChannelGroupID)
 		}
 		if channelEventModelPattern.MatchString(sample.RequestedModel) {
+			normalized := sample.RequestedModel
+			if channelEventThinkingModel.MatchString(normalized) {
+				normalized = ratio_setting.FormatMatchingModelName(normalized)
+			}
 			for configured := range strings.SplitSeq(selected.Models, ",") {
-				if strings.TrimSpace(configured) == sample.RequestedModel {
+				configured = strings.TrimSpace(configured)
+				if configured == sample.RequestedModel || configured == normalized {
 					event.RequestedModel = sample.RequestedModel
 					break
 				}
 			}
 		}
-		if channelEventModelPattern.MatchString(sample.UpstreamModel) &&
-			((info.ChannelMeta != nil && info.IsModelMapped) || event.RequestedModel == sample.UpstreamModel) {
-			event.UpstreamModel = sample.UpstreamModel
-		}
 	}
-	if failure.causalCall != nil && failure.causalCall.status.Present &&
-		failure.causalCall.status.Code >= 100 && failure.causalCall.status.Code < 600 {
-		event.UpstreamStatus = failure.causalCall.status.Code
-		if event.UpstreamStatus == http.StatusTooManyRequests && event.FailureType == "unknown" {
-			event.FailureType = "rate_limit"
+	if len(calls) != 0 {
+		call := calls[len(calls)-1]
+		if failure.causalCall != nil {
+			call = *failure.causalCall
+		}
+		routedModel := call.routedModel
+		if routedModel == "" && failure.causalCall == nil {
+			for index := len(calls) - 2; index >= 0; index-- {
+				if calls[index].routedModel != "" {
+					routedModel = calls[index].routedModel
+					break
+				}
+			}
+		}
+		if event.RequestedModel != "" && channelEventModelPattern.MatchString(routedModel) {
+			event.UpstreamModel = routedModel
+		}
+		if call.status.Present && call.status.Code >= 100 && call.status.Code < 600 {
+			event.UpstreamStatus = call.status.Code
+		}
+		if result == "failure" {
+			switch {
+			case event.UpstreamStatus == http.StatusTooManyRequests:
+				event.Outcome, event.FailureOwner = string(channelmetrics.OutcomeHTTPError), string(channelmetrics.FailureOwnerChannel)
+				event.FailureType, event.ErrorStage = "rate_limit", string(channelmetrics.ErrorStageUpstream)
+			case event.UpstreamStatus >= http.StatusInternalServerError || event.UpstreamStatus == http.StatusRequestTimeout:
+				event.Outcome, event.FailureOwner = string(channelmetrics.OutcomeHTTPError), string(channelmetrics.FailureOwnerChannel)
+				event.FailureType, event.ErrorStage = "upstream_error", string(channelmetrics.ErrorStageUpstream)
+				if event.UpstreamStatus == http.StatusGatewayTimeout || event.UpstreamStatus == http.StatusRequestTimeout {
+					event.FailureType = "timeout"
+				}
+			case event.UpstreamStatus == 0 && call.transportFail:
+				event.Outcome, event.FailureOwner = string(channelmetrics.OutcomeTransportError), string(channelmetrics.FailureOwnerChannel)
+				event.FailureType, event.ErrorStage = "transport_error", string(channelmetrics.ErrorStageConnect)
+				var timeout net.Error
+				if errors.Is(call.transportErr, context.DeadlineExceeded) || errors.As(call.transportErr, &timeout) && timeout.Timeout() {
+					event.FailureType = "timeout"
+				}
+			case streamErr != nil:
+				event.Outcome, event.FailureOwner = string(channelmetrics.OutcomeStreamError), string(channelmetrics.FailureOwnerChannel)
+				event.FailureType, event.ErrorStage = "stream_interrupted", string(channelmetrics.ErrorStageStream)
+				var timeout net.Error
+				if errors.Is(streamErr, context.DeadlineExceeded) || errors.As(streamErr, &timeout) && timeout.Timeout() {
+					event.FailureType = "timeout"
+				}
+			}
 		}
 	}
 	if sample.LatencyPresent {
@@ -115,6 +164,7 @@ func (writer *channelEventWriter) record(c *gin.Context, info *relaycommon.Relay
 			ChannelEventScope: event.ChannelEventScope, GapReason: "queue_full",
 		}:
 		default:
+			writer.reportlessDrops.Add(1)
 		}
 	}
 }
@@ -124,6 +174,8 @@ func (writer *channelEventWriter) run(ctx context.Context) {
 	ticker := time.NewTicker(250 * time.Millisecond)
 	defer ticker.Stop()
 	nextCleanup := time.Now().Add(time.Minute)
+	nextDiagnostic := time.Now()
+	failedWrites := 0
 	batch := make([]model.ChannelAttemptEvent, 0, 128)
 	for {
 		select {
@@ -132,9 +184,29 @@ func (writer *channelEventWriter) run(ctx context.Context) {
 			for writer.flush(finalCtx, &batch) == nil && (len(writer.events) != 0 || len(writer.gaps) != 0) {
 			}
 			cancel()
+			if dropped := len(batch) + len(writer.events) + len(writer.gaps); dropped != 0 {
+				common.SysError(fmt.Sprintf("channel event feed shutdown discarded %d records", dropped))
+			}
+			if dropped := writer.reportlessDrops.Swap(0); dropped != 0 {
+				common.SysError(fmt.Sprintf("channel event feed queue overflow without gap record: %d attempts", dropped))
+			}
 			return
 		case now := <-ticker.C:
-			if err := writer.flush(ctx, &batch); err != nil {
+			err := writer.flush(ctx, &batch)
+			if err != nil {
+				failedWrites++
+			}
+			if !now.Before(nextDiagnostic) {
+				if failedWrites != 0 {
+					common.SysError(fmt.Sprintf("channel event feed persistence failed %d times in interval", failedWrites))
+					failedWrites = 0
+				}
+				if dropped := writer.reportlessDrops.Swap(0); dropped != 0 {
+					common.SysError(fmt.Sprintf("channel event feed queue overflow without gap record: %d attempts", dropped))
+				}
+				nextDiagnostic = now.Add(time.Minute)
+			}
+			if err != nil {
 				continue
 			}
 			if !now.Before(nextCleanup) {

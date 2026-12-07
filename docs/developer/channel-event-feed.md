@@ -4,11 +4,13 @@
 
 ## 启用
 
-主节点迁移主库授权表及 SQL 日志库事件表。选择了 SQLite、MySQL 或 PostgreSQL 日志库的节点，在 `channel_metrics_setting.enabled` 开启且显式设置 `NODE_NAME` 时采集。实例名使用最长 63 字节的小写 ASCII 字母、数字、点、下划线或连字符，首字符为字母或数字。同一日志库的采集节点使用唯一实例名，并在重启后复用。记录从启用时开始，旧统计数据不回填。停用可关闭渠道指标采集或移除显式实例名并重启；撤销授权可立即终止后续读请求。本次迁移新增表和索引，回滚应用版本后保留已有数据。
+主节点迁移主库授权表及 SQL 日志库事件表。选择了 SQLite、MySQL 或 PostgreSQL 日志库的节点，在 `channel_metrics_setting.enabled` 开启且显式设置 `NODE_NAME` 时采集。实例名使用最长 63 字节的小写 ASCII 字母、数字、点、下划线或连字符，首字符为字母或数字。同一日志库的采集节点使用唯一实例名，并在重启后复用。进程重启沿用数据库中的日志流代次。参与同一订阅的写入与读取节点必须共享同一逻辑日志库，或将读取路由固定到对应的日志库。同一个主库可以管理不同日志库的授权，但各日志库需使用独立检查点。
+
+从首审候选升级时，应先停止旧版本写入者，再升级所有这一日志流的读写节点。迁移给每个日志库分配持久化随机代次，并将新流起点置于迁移时已分配的提交位置之后。候选版本已有事件继续按保留策略清理，但新版从新流起点读取，因为旧记录可能包含错误的探测归属。`v1` 游标返回 HTTP 400 `invalid_feed_cursor`，升级后把该位置记为覆盖断点，并发一次无游标请求。关闭采集可停用渠道指标或移除显式实例名并重启，撤销授权可终止后续读取。
 
 ## 接口
 
-读取接口使用专用授权，不接受管理员或用户 token：
+读取接口使用专用授权。
 
 ```http
 GET /api/channel-event-feed/events?limit=100&cursor=<opaque>
@@ -20,13 +22,13 @@ Authorization: Bearer cef.<grant_id>.<secret>
 - `instance_id`：可重复，稳定实例标识（部署时配置的 `NODE_NAME`）。
 - `channel_id`：可重复，渠道稳定 ID，不按名称匹配。
 - `group_id`：可重复，分组稳定 ID；沿用选渠时解析出的分组身份，读取时按 ID 批量查询当前名称。
-- `traffic_source`：`relay`、`probe`、`task`、`playground`、`canvas`。
+- `traffic_source`：可重复，接受 `relay`、`probe`、`task`、`playground`、`canvas`。
 - `result`：可重复，接受 `failure`、`success`、`not_sent`、`cancelled`。
 - `limit`：1–200，默认 100。
 
 接口按持久化提交顺序投递。迟到的尝试排在先提交的尝试之后，`occurred_at_ms` 可以早于上一条事件。提交位置只出现在定长加密游标中。
 
-每个尝试事件包含稳定 `event_id`、实例、发生时间、可读时间、渠道和分组 ID、请求模型、实际路由模型、结果、受控失败分类、延迟和重试信息。请求模型只在命中渠道显式配置时展示；实际模型仅来自该配置或已应用的模型映射。缺少可信的模型值时省略字段。`available_at_ms` 是提交事务标记的近似可见时间，读接口只能看到已提交行。`trace_id` 是仅为该逻辑请求生成的随机关联值。`retry_planned` 表示尝试结束时决定继续重试；若同一 `trace_id` 的其他获准事件使用了另一个渠道 ID，消费端即可识别切换。
+每个尝试事件包含稳定 `event_id`、实例、发生时间、可读时间、渠道和分组 ID、请求模型、实际路由模型、结果、受控失败分类、延迟和重试信息。请求模型来自命中的渠道配置名或受限的 Gemini 数字思考变体。实际模型采自传输边界上可证实的路径模型、映射、适配器转换或已执行的管理员字面覆盖。透传正文和复制任意请求字段的动态覆盖可能没有可信模型值，此时省略该字段。`available_at_ms` 是提交事务标记的近似可见时间，读接口只看到已提交行。`trace_id` 是每个逻辑请求的随机关联值，`retry_planned` 只表示尝试结束时计划重试。消费方须使用可信登记映射核对实例与数字 `channel_id`、`group_id`，并复核本地绑定代次。展示名称只用于展示，缺失模型和未知归属留作未归因。
 
 `attribution` 明确区分：
 
@@ -34,19 +36,22 @@ Authorization: Bearer cef.<grant_id>.<secret>
 - `not_sent`：没有发往上游，即使选到了渠道也不计入上游失败。
 - `unknown`：上游已启动，但渠道或分组身份缺失。带渠道/分组限制的授权永远不会返回未知归属事件；显式允许 `include_unknown` 的实例级授权才会返回，并保持 `unknown` 标记。
 
-主动试测通过 `traffic_source=probe` 区分，默认授权只允许 `relay`。其他来源是 `task`、`playground`、`canvas`。真实请求、主动试测、未发出和未知归属不会按名称混算。
+主动试测通过 `traffic_source=probe` 区分。直接指定渠道的试测没有生产选渠分组证据，已进入传输时归为 `unknown`。外层选渠前后的鉴权、策略拒绝等发生在尝试起点以前时，仅进入现有请求统计。尝试起点以后、本地准备阶段失败且尚未进入传输时，会生成 `not_sent`。Bedrock SDK、官方任务插件和 WebSocket 按实际 HTTP 或握手边界登记。故障类型优先使用可信上游 HTTP 证据，渠道配置的下游状态码映射继续决定调用方收到的状态。
+
+事件读取沿用普通全局 API 的每 IP 预算，默认 180 秒内 360 次。预算与同 IP 的其他 API 请求共享，以部署配置为准。建议按站点预算设置轮询间隔与抖动，收到 HTTP 429 时遵守 `Retry-After` 并保留当前检查点。历史合成记录中的 25 ms 轮询和 5 s 巡检是夹具参数。
 
 ## 游标、分页与完整性
 
-游标使用服务端专有授权密钥通过 AES-GCM 封装提交位置和签发时间，通过附加认证数据绑定授权 ID、权限代次和有效过滤条件。游标定长。过滤值顺序与 `limit` 可变化，生效范围变化时须首读。篡改、跨授权复用和旧代次均返回 HTTP 400 `invalid_feed_cursor`。同一读操作期间权限发生变化可返回 HTTP 409 `feed_grant_changed`。
+响应 `version` 为 `2`，续读游标以 `v2.` 开头。游标使用 AES-GCM 封装提交位置、签发时间、日志流代次及检查点处事件指纹，并绑定授权 ID、权限代次和有效过滤条件。过滤顺序与 `limit` 可以变化，生效范围变化时须首读。篡改、跨授权复用和旧授权代次返回 HTTP 400 `invalid_feed_cursor`。同一读操作期间权限发生变化可返回 HTTP 409 `feed_grant_changed`。
 
 首次读取从当前保留范围的起点开始。续页和断线补读原样带回 `next_cursor`。事务提交屏障保证新提交的行不会出现在已读游标之前；读取在同一数据库快照内先按授权过滤，再确定提交水位和分页。
 
-- `committed_through` 为授权范围内的提交水位，只用于描述响应的数据库快照。`has_more` 表示相同快照中存在下一页。水位证明持久化前缀已可读，无法证明现实中的所有尝试均已采集；当前快照没有保留记录时返回 `null`。
+- `committed_through` 为授权范围内的提交水位，`w2.` 前缀只用于描述响应的数据库快照。续读只能使用 `next_cursor` 或明确给出的 `recovery_cursor`。`has_more` 表示相同快照中存在下一页，当前快照没有保留记录时水位返回 `null`。
 - `behind` 表示还有已提交记录等待读取。`unsealed` 表示本页读到当前持久化尾部，但无法证明发生时间窗口封口。`gap` 表示读到明确的范围内采集丢弃标记；丢弃标记也占一个分页位置。
 - `expired` 返回 HTTP 410 和 `recovery_cursor`。恢复位置在当前保留范围起点，消费者应显式标记缺口再继续。空页始终保留采集覆盖的不确定性，包括重启、排队、未提交和写入故障。
+- `stream_changed` 返回 HTTP 409 和 `recovery_cursor`，适用于异库、还原后检查点高于当前提交位置、或原位置被不同事件复用。先核实当前连接确实指向预期日志库；意外路由时回到原日志库，确认切换或还原时记录覆盖断点并从恢复游标重放。
 
-记录按可读时间保留 72 小时。裁剪与写入使用同一事务屏障；每种实例、渠道、分组、来源、结果组合留一条仅含范围及位置的裁剪标记。服务重启后数据库位置及授权密钥保持有效。游标自签发起最多使用 72 小时，消费端应持久化最近一次处理完的 `next_cursor`，并按 `event_id` 去重。`history_truncated` 标示有效范围内存在已过保留期的历史。日志库不可读时返回 HTTP 503 `feed_unavailable`，从最近一次成功处理的游标重试。
+记录按可读时间保留 72 小时。裁剪与写入使用同一事务屏障，各范围组合保留最近一次裁剪的位置与事件 ID。游标自签发起最多使用 72 小时。消费方应按 `event_id` 去重，将事件处理结果和本页 `next_cursor` 原子保存。`history_truncated` 标示有效范围内存在已过保留期的新版记录。日志库不可读时返回 HTTP 503 `feed_unavailable`，可从最近成功处理的游标重试。空页、缺口或采集未封口均无法支持健康或控制结论。
 
 ## 授权管理
 
@@ -58,13 +63,13 @@ Root 管理接口：
 - `POST /api/channel-event-feed/grants/:id/rotate-token`：轮换凭据并递增代次。
 - `POST /api/channel-event-feed/grants/:id/revoke`：撤销授权。
 
-创建和修改接收 `name`、`instance_ids`、`channel_ids`、`group_ids`、`traffic_sources`、`results` 与 `include_unknown`。至少指定一个实例。实例最多 32 个，渠道和分组各最多 100 个。渠道或分组留空表示该维度全部。只有两项均留空才允许 `include_unknown: true`。默认来源为 `relay`，结果为 `failure`。服务端保存凭据的 SHA-256 指纹，明文只在创建和轮换时返回。每次读取在查询前后复验授权；撤销或使用轮换前凭据返回 HTTP 401 `invalid_feed_credential`。
+创建和修改接收 JSON 对象，字段为 `name`、`instance_ids`、`channel_ids`、`group_ids`、`traffic_sources`、`results` 与 `include_unknown`。未知字段、重复字段、`null` 和尾随 JSON 返回 HTTP 400，授权不会写入。至少指定一个实例，实例最多 32 个，渠道和分组各最多 100 个。渠道或分组省略或显式为 `[]` 时代表该维度全部。只有两项均不限制才允许 `include_unknown: true`。默认来源为 `relay`，默认 `failure` 只观察失败。服务端保存凭据的 SHA-256 指纹，明文只在创建和轮换时返回。每次读取在查询前后复验授权，撤销或使用轮换前凭据返回 HTTP 401 `invalid_feed_credential`。
 
 ## 脱敏与写入隔离
 
 事件表只保存白名单结构化字段。关联值由采集器生成。错误与重试只输出受控类别、上游状态码及布尔标记。实例、渠道、分组、来源、结果条件同样约束事件、缺口和水位。接口响应禁止缓存。
 
-采集端只向有界内存队列追加结构化记录，数据库写入和清理由独立任务处理。主队列满时使用独立的有界队列登记范围内缺口，持久化失败保留当前批次重试。进程在写入前退出或两条队列均满时可能失去缺口细节，因此采集覆盖始终保持未封口。
+采集端只向有界内存队列追加结构化记录。主队列满时使用独立有界队列登记范围内缺口，持久化失败保留当前批次重试。后台为写入失败、无法登记的队列溢出及关停丢弃记录脱敏计数。进程在写入前异常退出或两条队列均满时可能失去缺口细节，采集覆盖始终保持未封口。
 
 ## 与现有统计的关系
 
@@ -72,11 +77,22 @@ Root 管理接口：
 
 ## 合成联调示例
 
-以下是一次真实请求尝试的合成示例。示例中的游标仅表示字段格式。
+以下是模型 A 的一次合成 429。要同时观察 A 的超时、切换后的成功和模型 B 的独立成功，创建授权时要覆盖原、新渠道及对应分组，并在授权和有效过滤中包含 `failure` 与 `success`。读取时可用 `?result=failure&result=success`。A 的三条记录使用相同 `trace_id`，B 使用独立值。示例游标仅表示格式。
 
 ```json
 {
-  "version": 1,
+  "name": "synthetic-reader",
+  "instance_ids": ["synthetic-node"],
+  "channel_ids": [51, 52],
+  "group_ids": [12, 13],
+  "traffic_sources": ["relay"],
+  "results": ["failure", "success"]
+}
+```
+
+```json
+{
+  "version": 2,
   "events": [{
     "event_id": "0ea63103b2554b069f7e64e9b3f69635",
     "trace_id": "2cb2c54ae82b4eeaa131c920fe32ac24",
@@ -101,12 +117,12 @@ Root 管理接口：
     "retry_planned": true
   }],
   "has_more": false,
-  "next_cursor": "v1.<opaque>",
+  "next_cursor": "v2.<opaque>",
   "coverage": {
     "state": "unsealed",
     "capture_unverified": true,
     "history_truncated": false,
-    "committed_through": "w1.<opaque>"
+    "committed_through": "w2.<opaque>"
   }
 }
 ```
@@ -115,14 +131,31 @@ Root 管理接口：
 
 ```json
 {
-  "version": 1,
+  "version": 2,
   "events": [],
   "has_more": false,
-  "recovery_cursor": "v1.<opaque>",
+  "recovery_cursor": "v2.<opaque>",
   "coverage": {
     "state": "expired",
     "capture_unverified": true,
     "history_truncated": true,
+    "committed_through": null
+  }
+}
+```
+
+异库或回退返回 HTTP 409。确认目标日志库后，客户端记下覆盖断点并用恢复游标继续。
+
+```json
+{
+  "version": 2,
+  "events": [],
+  "has_more": false,
+  "recovery_cursor": "v2.<opaque>",
+  "coverage": {
+    "state": "stream_changed",
+    "capture_unverified": true,
+    "history_truncated": false,
     "committed_through": null
   }
 }

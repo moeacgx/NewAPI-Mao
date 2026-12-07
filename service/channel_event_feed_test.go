@@ -7,6 +7,7 @@ import (
 
 	"github.com/QuantumNous/new-api/model"
 	channelmetrics "github.com/QuantumNous/new-api/pkg/channel_metrics"
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
@@ -25,8 +26,8 @@ func TestChannelEventWriterRetainsFailedBatchAndPublishesScopedLoss(t *testing.T
 	sample.UpstreamStarted = true
 	sample.TrafficSource = channelmetrics.TrafficSourceRelay
 	request := newChannelMetricTestContext(t, "合成请求")
-	writer.record(request, nil, sample, newChannelEventID(), channelMetricFailureDraft{})
-	writer.record(request, nil, sample, newChannelEventID(), channelMetricFailureDraft{})
+	writer.record(request, sample, newChannelEventID(), channelMetricFailureDraft{}, nil, nil)
+	writer.record(request, sample, newChannelEventID(), channelMetricFailureDraft{}, nil, nil)
 
 	blocked := true
 	writeFailure := errors.New("合成写入故障")
@@ -73,7 +74,9 @@ func TestChannelEventOldCursorRequiresExplicitRecovery(t *testing.T) {
 	require.NoError(t, err)
 	codec, err := newChannelEventCursorCodec(grant.ChannelEventGrant, grant.ChannelEventFilter)
 	require.NoError(t, err)
-	cursor := codec.encode(0, time.Now().Add(-model.ChannelEventRetention-time.Minute).UnixMilli())
+	store, err := model.ReadChannelAttemptEvents(t.Context(), db, grant.ChannelEventFilter, 0, 1, 0, true)
+	require.NoError(t, err)
+	cursor := codec.encode(0, time.Now().Add(-model.ChannelEventRetention-time.Minute).UnixMilli(), uuid.MustParse(store.StreamID), "")
 	expired, err := GetChannelEventFeed(t.Context(), token, cursor, model.ChannelEventFilter{}, 1)
 	require.NoError(t, err)
 	assert.Equal(t, "expired", expired.Coverage.State)

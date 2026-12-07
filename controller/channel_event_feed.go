@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -94,6 +95,9 @@ func GetChannelEventFeed(c *gin.Context) {
 	if page.Coverage.State == "expired" {
 		status = http.StatusGone
 	}
+	if page.Coverage.State == "stream_changed" {
+		status = http.StatusConflict
+	}
 	c.JSON(status, page)
 }
 
@@ -106,9 +110,18 @@ func ListChannelEventGrants(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"grants": grants})
 }
 
+func decodeChannelEventGrant(reader io.Reader, input *service.ChannelEventGrantInput) error {
+	return common.DecodeUniqueJSONObject(reader, map[string]any{
+		"name": &input.Name, "instance_ids": &input.Instances, "channel_ids": &input.Channels,
+		"group_ids": &input.Groups, "traffic_sources": &input.Sources,
+		"results": &input.Results, "include_unknown": &input.IncludeUnknown,
+	})
+}
+
 func CreateChannelEventGrant(c *gin.Context) {
 	var input service.ChannelEventGrantInput
-	if err := common.DecodeJson(c.Request.Body, &input); err != nil {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 16<<10)
+	if err := decodeChannelEventGrant(c.Request.Body, &input); err != nil {
 		channelEventFeedError(c, service.ErrChannelEventFilter)
 		return
 	}
@@ -122,7 +135,8 @@ func CreateChannelEventGrant(c *gin.Context) {
 
 func UpdateChannelEventGrant(c *gin.Context) {
 	var input service.ChannelEventGrantInput
-	if err := common.DecodeJson(c.Request.Body, &input); err != nil {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 16<<10)
+	if err := decodeChannelEventGrant(c.Request.Body, &input); err != nil {
 		channelEventFeedError(c, service.ErrChannelEventFilter)
 		return
 	}

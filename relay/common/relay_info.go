@@ -122,6 +122,9 @@ type RelayInfo struct {
 	// UpstreamResponseModelName 是上游响应声明的模型标识。
 	// 它与请求中发送的映射模型 UpstreamModelName 分开保存。
 	UpstreamResponseModelName string
+	ChannelEventCaptureModels bool
+	ChannelEventOverrideModel *string
+	ChannelEventRouteModel    string
 	// OnUpstreamModelEvidence 同步通知宿主正文模型声明，来源字段保持历史兼容。
 	OnUpstreamModelEvidence func(*RelayInfo, UpstreamModelEvidence) `json:"-"`
 	// OriginalRequestURLPath preserves the exact incoming path and query for

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -48,7 +49,10 @@ var paramOverrideSensitivePathPrefixes = []string{
 }
 
 type paramOverrideAuditRecorder struct {
-	lines []string
+	lines             []string
+	enabled           bool
+	captureEventModel bool
+	channelEventModel string
 }
 
 type ConditionOperation struct {
@@ -188,8 +192,10 @@ func ApplyParamOverrideWithRelayInfo(jsonData []byte, info *RelayInfo) ([]byte, 
 
 	overrideCtx := BuildParamOverrideContext(info)
 	var recorder *paramOverrideAuditRecorder
-	if shouldEnableParamOverrideAudit(paramOverride) {
-		recorder = &paramOverrideAuditRecorder{}
+	auditEnabled := shouldEnableParamOverrideAudit(paramOverride)
+	captureEventModel := info != nil && info.ChannelEventCaptureModels
+	if auditEnabled || captureEventModel {
+		recorder = &paramOverrideAuditRecorder{enabled: auditEnabled, captureEventModel: captureEventModel}
 		overrideCtx[paramOverrideContextAuditRecorder] = recorder
 	}
 	result, err := ApplyParamOverride(jsonData, paramOverride, overrideCtx)
@@ -199,7 +205,17 @@ func ApplyParamOverrideWithRelayInfo(jsonData []byte, info *RelayInfo) ([]byte, 
 	syncReasoningEffortAfterParamOverride(info, jsonData, result)
 	syncRuntimeHeaderOverrideFromContext(info, overrideCtx)
 	if info != nil {
-		if recorder != nil {
+		if info.ChannelEventCaptureModels {
+			before, after := gjson.GetBytes(jsonData, "model"), gjson.GetBytes(result, "model")
+			if before.Raw != after.Raw {
+				candidate := ""
+				if recorder != nil && after.Type == gjson.String && recorder.channelEventModel == after.Str {
+					candidate = recorder.channelEventModel
+				}
+				info.ChannelEventOverrideModel = &candidate
+			}
+		}
+		if auditEnabled {
 			info.ParamOverrideAudit = recorder.lines
 		} else {
 			info.ParamOverrideAudit = nil
@@ -292,7 +308,7 @@ func getParamOverrideAuditRecorder(context map[string]interface{}) *paramOverrid
 }
 
 func (r *paramOverrideAuditRecorder) recordOperation(mode, path, from, to string, value interface{}) {
-	if r == nil {
+	if r == nil || !r.enabled {
 		return
 	}
 	line := buildParamOverrideAuditLine(mode, path, from, to, value)
@@ -741,6 +757,9 @@ func applyOperationsLegacy(jsonData []byte, paramOverride map[string]interface{}
 			return nil, err
 		}
 		result = next
+		if auditRecorder != nil && auditRecorder.captureEventModel && key == "model" {
+			auditRecorder.channelEventModel, _ = value.(string)
+		}
 		auditRecorder.recordOperation("set", key, "", "", value)
 	}
 
@@ -804,6 +823,10 @@ func applyOperations(jsonData []byte, operations []ParamOperation, conditionCont
 			}
 		}
 
+		var modelBefore string
+		if auditRecorder != nil && auditRecorder.captureEventModel {
+			modelBefore = gjson.GetBytes(result, "model").Raw
+		}
 		switch op.Mode {
 		case "delete":
 			for _, path := range opPaths {
@@ -1018,6 +1041,12 @@ func applyOperations(jsonData []byte, operations []ParamOperation, conditionCont
 		}
 		if err != nil {
 			return nil, fmt.Errorf("operation %s failed: %w", op.Mode, err)
+		}
+		if auditRecorder != nil && auditRecorder.captureEventModel && modelBefore != gjson.GetBytes(result, "model").Raw {
+			auditRecorder.channelEventModel = ""
+			if op.Mode == "set" && slices.Contains(opPaths, "model") {
+				auditRecorder.channelEventModel, _ = op.Value.(string)
+			}
 		}
 	}
 	return result, nil

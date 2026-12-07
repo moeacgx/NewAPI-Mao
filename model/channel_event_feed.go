@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"time"
 
+	"github.com/google/uuid"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -41,9 +42,11 @@ type ChannelAttemptEvent struct {
 }
 
 type channelEventFeedHead struct {
-	ID             int   `gorm:"primaryKey;autoIncrement:false"`
-	LastPosition   int64 `gorm:"not null"`
-	LastReadTimeMS int64 `gorm:"not null"`
+	ID              int    `gorm:"primaryKey;autoIncrement:false"`
+	StreamID        string `gorm:"size:36"`
+	InitialPosition int64
+	LastPosition    int64 `gorm:"not null"`
+	LastReadTimeMS  int64 `gorm:"not null"`
 }
 
 type channelEventFeedTrim struct {
@@ -53,6 +56,7 @@ type channelEventFeedTrim struct {
 	Source     string `gorm:"size:16;primaryKey"`
 	Result     string `gorm:"size:16;primaryKey"`
 	PositionID int64  `gorm:"not null"`
+	EventID    string `gorm:"size:32"`
 }
 
 type ChannelEventGrant struct {
@@ -93,7 +97,14 @@ func MigrateChannelEventFeed(db *gorm.DB) error {
 	if err := db.AutoMigrate(&ChannelAttemptEvent{}, &channelEventFeedHead{}, &channelEventFeedTrim{}); err != nil {
 		return err
 	}
-	return db.Clauses(clause.OnConflict{DoNothing: true}).Create(&channelEventFeedHead{ID: 1}).Error
+	return db.Transaction(func(tx *gorm.DB) error {
+		streamID := uuid.NewString()
+		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&channelEventFeedHead{ID: 1, StreamID: streamID}).Error; err != nil {
+			return err
+		}
+		return tx.Model(&channelEventFeedHead{}).Where("id = ? AND (stream_id IS NULL OR stream_id = '')", 1).
+			UpdateColumns(map[string]any{"stream_id": streamID, "initial_position": gorm.Expr("last_position")}).Error
+	})
 }
 
 func AppendChannelAttemptEvents(ctx context.Context, db *gorm.DB, events []ChannelAttemptEvent) error {
@@ -124,10 +135,14 @@ func AppendChannelAttemptEvents(ctx context.Context, db *gorm.DB, events []Chann
 }
 
 type ChannelEventPage struct {
-	Events    []ChannelAttemptEvent
-	Trimmed   int64
-	Committed int64
-	HasMore   bool
+	Events       []ChannelAttemptEvent
+	StreamID     string
+	Head         int64
+	AnchorID     string
+	TrimAnchorID string
+	Trimmed      int64
+	Committed    int64
+	HasMore      bool
 }
 
 func ReadChannelAttemptEvents(ctx context.Context, db *gorm.DB, filter ChannelEventFilter, after int64,
@@ -139,20 +154,44 @@ func ReadChannelAttemptEvents(ctx context.Context, db *gorm.DB, filter ChannelEv
 		options = nil
 	}
 	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := filter.match(tx.Model(&channelEventFeedTrim{})).
+		var head channelEventFeedHead
+		if err := tx.First(&head, 1).Error; err != nil {
+			return err
+		}
+		page.StreamID, page.Head = head.StreamID, head.LastPosition
+		if err := filter.match(tx.Model(&channelEventFeedTrim{})).Where("position_id > ?", head.InitialPosition).
 			Select("COALESCE(MAX(position_id), 0)").Scan(&page.Trimmed).Error; err != nil {
 			return err
 		}
 		var pendingTrim int64
-		if err := filter.match(tx.Model(&ChannelAttemptEvent{})).Where("available_at_ms <= ?", cutoff).
+		if err := filter.match(tx.Model(&ChannelAttemptEvent{})).Where("available_at_ms <= ? AND position_id > ?", cutoff, head.InitialPosition).
 			Select("COALESCE(MAX(position_id), 0)").Scan(&pendingTrim).Error; err != nil {
 			return err
 		}
 		page.Trimmed = max(page.Trimmed, pendingTrim)
+		if page.Trimmed > 0 {
+			trimSource := tx.Model(&channelEventFeedTrim{})
+			if page.Trimmed == pendingTrim {
+				trimSource = tx.Model(&ChannelAttemptEvent{})
+			}
+			if err := filter.match(trimSource).Where("position_id = ?", page.Trimmed).Select("event_id").
+				Scan(&page.TrimAnchorID).Error; err != nil {
+				return err
+			}
+		}
 		if !first && after < page.Trimmed {
 			return nil
 		}
-		visible := filter.match(tx.Model(&ChannelAttemptEvent{})).Where("available_at_ms > ?", cutoff)
+		if after == page.Trimmed {
+			page.AnchorID = page.TrimAnchorID
+		}
+		visible := filter.match(tx.Model(&ChannelAttemptEvent{})).Where("available_at_ms > ? AND position_id > ?", cutoff, head.InitialPosition)
+		if after > page.Trimmed && after <= page.Head {
+			if err := visible.Session(&gorm.Session{}).Where("position_id = ?", after).Select("event_id").
+				Scan(&page.AnchorID).Error; err != nil {
+				return err
+			}
+		}
 		if err := visible.Session(&gorm.Session{}).Select("COALESCE(MAX(position_id), 0)").Scan(&page.Committed).Error; err != nil {
 			return err
 		}
@@ -178,7 +217,7 @@ func TrimChannelAttemptEvents(ctx context.Context, db *gorm.DB, cutoff int64) (i
 			return err
 		}
 		var events []ChannelAttemptEvent
-		if err := tx.Select("position_id", "instance_id", "channel_id", "group_id", "source", "result").
+		if err := tx.Select("position_id", "event_id", "instance_id", "channel_id", "group_id", "source", "result").
 			Where("available_at_ms <= ?", cutoff).Order("position_id ASC").Limit(batchSize).Find(&events).Error; err != nil {
 			return err
 		}
@@ -190,7 +229,7 @@ func TrimChannelAttemptEvents(ctx context.Context, db *gorm.DB, cutoff int64) (i
 		for _, event := range events {
 			trims[event.ChannelEventScope] = channelEventFeedTrim{
 				InstanceID: event.InstanceID, ChannelID: event.ChannelID, GroupID: event.GroupID,
-				Source: event.Source, Result: event.Result, PositionID: event.PositionID,
+				Source: event.Source, Result: event.Result, PositionID: event.PositionID, EventID: event.EventID,
 			}
 			positions = append(positions, event.PositionID)
 		}
@@ -198,7 +237,7 @@ func TrimChannelAttemptEvents(ctx context.Context, db *gorm.DB, cutoff int64) (i
 		for _, trim := range trims {
 			rows = append(rows, trim)
 		}
-		if err := tx.Clauses(clause.OnConflict{DoUpdates: clause.AssignmentColumns([]string{"position_id"})}).
+		if err := tx.Clauses(clause.OnConflict{DoUpdates: clause.AssignmentColumns([]string{"position_id", "event_id"})}).
 			CreateInBatches(rows, 100).Error; err != nil {
 			return err
 		}

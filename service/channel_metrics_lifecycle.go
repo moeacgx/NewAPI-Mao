@@ -16,6 +16,7 @@ import (
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
+	"github.com/QuantumNous/new-api/setting/model_setting"
 	"github.com/gin-gonic/gin"
 )
 
@@ -85,21 +86,23 @@ type channelMetricCallState struct {
 	status        channelmetrics.StatusCode
 	transportFail bool
 	transportErr  error
+	routedModel   string
 }
 
 type channelMetricAttemptState struct {
-	seq            int
-	retryMetricSeq int
-	startedAt      time.Time
-	channelID      int
-	channelName    string
-	channelType    int
-	upstreamModel  string
-	calls          []channelMetricCallState
-	usage          *ChannelMetricUsage
-	receivedCount  int
-	sentCount      int
-	sentResponse   bool
+	seq               int
+	retryMetricSeq    int
+	startedAt         time.Time
+	channelID         int
+	channelName       string
+	channelType       int
+	upstreamModel     string
+	calls             []channelMetricCallState
+	usage             *ChannelMetricUsage
+	receivedCount     int
+	sentCount         int
+	sentResponse      bool
+	upstreamStreamErr error
 }
 
 type channelMetricFailureDraft struct {
@@ -266,6 +269,9 @@ func beginChannelMetricAttempt(c *gin.Context, info *relaycommon.RelayInfo, chan
 	info.ChannelMetricTextStreams = 0
 	info.ChannelMetricPreviousStatus = info.StreamStatus
 	info.ChannelMetricNonStreamText = false
+	info.ChannelEventCaptureModels = currentChannelEventWriter() != nil
+	info.ChannelEventOverrideModel = nil
+	info.ChannelEventRouteModel = ""
 	state.mu.Lock()
 	state.attemptSeq++
 	state.gatewaySkillRounds = state.gatewaySkillRounds || gatewaySkillRound
@@ -302,6 +308,10 @@ func beginChannelMetricAttempt(c *gin.Context, info *relaycommon.RelayInfo, chan
 
 // BeginChannelMetricUpstreamCall 返回当前尝试内从 1 开始的调用序号；0 表示未启用采集。
 func BeginChannelMetricUpstreamCall(c *gin.Context) int {
+	return beginChannelMetricUpstreamCall(c, "")
+}
+
+func beginChannelMetricUpstreamCall(c *gin.Context, routedModel string) int {
 	state := getChannelMetricRequestState(c)
 	if state == nil {
 		return 0
@@ -312,8 +322,52 @@ func BeginChannelMetricUpstreamCall(c *gin.Context) int {
 		return 0
 	}
 	index := len(state.current.calls) + 1
-	state.current.calls = append(state.current.calls, channelMetricCallState{index: index, startedAt: time.Now()})
+	state.current.calls = append(state.current.calls, channelMetricCallState{
+		index: index, startedAt: time.Now(), routedModel: routedModel,
+	})
 	return index
+}
+
+func BeginChannelMetricTransport(c *gin.Context, info *relaycommon.RelayInfo) int {
+	modelName := ""
+	if info != nil && info.ChannelEventCaptureModels {
+		switch {
+		case info.ChannelEventRouteModel != "":
+			modelName = info.ChannelEventRouteModel
+		case info.ChannelEventOverrideModel != nil:
+			modelName = *info.ChannelEventOverrideModel
+		case info.ChannelMeta != nil && !info.ChannelSetting.PassThroughBodyEnabled &&
+			!model_setting.GetGlobalSettings().PassThroughRequestEnabled:
+			modelName = info.GetUpstreamModelName()
+		}
+	}
+	return beginChannelMetricUpstreamCall(c, modelName)
+}
+
+func DoChannelMetricHTTP(c *gin.Context, info *relaycommon.RelayInfo, client *http.Client, req *http.Request) (*http.Response, error) {
+	callIndex := BeginChannelMetricTransport(c, info)
+	response, err := client.Do(req)
+	status := 0
+	if response != nil {
+		status = response.StatusCode
+	}
+	CompleteChannelMetricUpstreamHeader(c, callIndex, status, err)
+	return response, err
+}
+
+func RecordChannelMetricUpstreamStreamError(c *gin.Context, err error) {
+	if err == nil {
+		return
+	}
+	state := getChannelMetricRequestState(c)
+	if state == nil {
+		return
+	}
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	if state.current != nil {
+		state.current.upstreamStreamErr = err
+	}
 }
 
 // CompleteChannelMetricUpstreamHeader 只记录 transport/header 证据，业务结果在尝试结束后判定。
@@ -472,7 +526,7 @@ func FinishChannelMetricAttempt(c *gin.Context, info *relaycommon.RelayInfo, rel
 	}
 	recordChannelMetric(attemptSample)
 	if eventWriter != nil {
-		eventWriter.record(c, info, attemptSample, eventTraceID, publicFailure)
+		eventWriter.record(c, attemptSample, eventTraceID, publicFailure, attempt.calls, attempt.upstreamStreamErr)
 	}
 	recordChannelMetricCalls(state.requestID, attempt, requestedModel, group, trafficSource, info.IsStream, finishedAt, outcome, owner, stage, partial, relayErr)
 }

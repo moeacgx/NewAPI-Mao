@@ -85,3 +85,31 @@ func TestChannelEventFeedCommitOrderAndScopedRetention(t *testing.T) {
 	require.Len(t, recovered.Events, 1)
 	assert.Equal(t, "second", recovered.Events[0].EventID)
 }
+
+func TestChannelEventFeedMigrationSeparatesUnversionedHistory(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	sqlDB.SetMaxOpenConns(1)
+	t.Cleanup(func() { require.NoError(t, sqlDB.Close()) })
+	require.NoError(t, MigrateChannelEventFeed(db))
+	scope := ChannelEventScope{InstanceID: "site-a", ChannelID: 1, GroupID: 10, Source: "probe", Result: "failure"}
+	require.NoError(t, AppendChannelAttemptEvents(t.Context(), db, []ChannelAttemptEvent{{EventID: "legacy", ChannelEventScope: scope}}))
+	require.NoError(t, db.Model(&channelEventFeedHead{}).Where("id = ?", 1).Update("stream_id", nil).Error)
+	require.NoError(t, MigrateChannelEventFeed(db))
+	require.NoError(t, AppendChannelAttemptEvents(t.Context(), db, []ChannelAttemptEvent{{EventID: "current", ChannelEventScope: scope}}))
+	filter := ChannelEventFilter{Instances: []string{"site-a"}, Sources: []string{"probe"}, Results: []string{"failure"}}
+	cutoff := time.Now().Add(-ChannelEventRetention).UnixMilli()
+	page, err := ReadChannelAttemptEvents(t.Context(), db, filter, 0, 10, cutoff, true)
+	require.NoError(t, err)
+	require.Len(t, page.Events, 1)
+	assert.Equal(t, "current", page.Events[0].EventID)
+	assert.NotEmpty(t, page.StreamID)
+	require.NoError(t, MigrateChannelEventFeed(db))
+	reopened, err := ReadChannelAttemptEvents(t.Context(), db, filter, 0, 10, cutoff, true)
+	require.NoError(t, err)
+	require.Len(t, reopened.Events, 1)
+	assert.Equal(t, "current", reopened.Events[0].EventID)
+	assert.Equal(t, page.StreamID, reopened.StreamID)
+}

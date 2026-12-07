@@ -22,7 +22,6 @@ func registerFeatureAPIRoutes(apiRouter *gin.RouterGroup) {
 
 func registerChannelEventFeedRoutes(apiRouter *gin.RouterGroup) {
 	feed := apiRouter.Group("/channel-event-feed", middleware.DisableCache())
-	feed.GET("/events", controller.GetChannelEventFeed)
 	grants := feed.Group("/grants", middleware.RootAuth())
 	grants.GET("", controller.ListChannelEventGrants)
 	grants.POST("", middleware.AnonymousRequestBodyLimit(), controller.CreateChannelEventGrant)

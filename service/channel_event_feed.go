@@ -19,6 +19,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 	channelmetrics "github.com/QuantumNous/new-api/pkg/channel_metrics"
+	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
 
@@ -28,6 +29,8 @@ var (
 	ErrChannelEventCursor       = errors.New("invalid_feed_cursor")
 	ErrChannelEventGrantChanged = errors.New("feed_grant_changed")
 )
+
+const ChannelEventCredentialPrefix = "cef."
 
 type ChannelEventGrantInput struct {
 	Name string `json:"name"`
@@ -175,7 +178,7 @@ func newChannelEventCredential(grantID string) (string, string) {
 	rand.Read(secret[:])
 	encoded := hex.EncodeToString(secret[:])
 	hash := sha256.Sum256([]byte(encoded))
-	return "cef." + grantID + "." + encoded, hex.EncodeToString(hash[:])
+	return ChannelEventCredentialPrefix + grantID + "." + encoded, hex.EncodeToString(hash[:])
 }
 
 func CreateChannelEventGrant(ctx context.Context, input ChannelEventGrantInput) (ChannelEventGrantView, string, error) {
@@ -258,7 +261,7 @@ func MutateChannelEventGrant(ctx context.Context, grantID string, input *Channel
 
 func authenticateChannelEventFeed(ctx context.Context, token string) (model.ChannelEventGrant, error) {
 	var grant model.ChannelEventGrant
-	if len(token) != 101 || !strings.HasPrefix(token, "cef.") || token[36] != '.' ||
+	if len(token) != 101 || !strings.HasPrefix(token, ChannelEventCredentialPrefix) || token[36] != '.' ||
 		!validChannelEventHex(token[4:36], 16) || !validChannelEventHex(token[37:], 32) {
 		return grant, ErrChannelEventUnauthorized
 	}
@@ -299,35 +302,50 @@ func newChannelEventCursorCodec(grant model.ChannelEventGrant, filter model.Chan
 		GrantID    string
 		Generation int64
 		Filter     model.ChannelEventFilter
-	}{1, grant.ID, grant.Generation, filter})
+	}{2, grant.ID, grant.Generation, filter})
 	return channelEventCursorCodec{aead: aead, aad: aad}, err
 }
 
-func (codec channelEventCursorCodec) encode(position, issuedAt int64) string {
-	var payload [16]byte
+func (codec channelEventCursorCodec) encode(position, issuedAt int64, stream uuid.UUID, anchorID string) string {
+	var payload [48]byte
 	binary.BigEndian.PutUint64(payload[:8], uint64(position))
-	binary.BigEndian.PutUint64(payload[8:], uint64(issuedAt))
-	return "v1." + base64.RawURLEncoding.EncodeToString(codec.aead.Seal(nil, nil, payload[:], codec.aad))
+	binary.BigEndian.PutUint64(payload[8:16], uint64(issuedAt))
+	copy(payload[16:32], stream[:])
+	anchor := sha256.Sum256([]byte(anchorID))
+	copy(payload[32:], anchor[:16])
+	return "v2." + base64.RawURLEncoding.EncodeToString(codec.aead.Seal(nil, nil, payload[:], codec.aad))
 }
 
-func (codec channelEventCursorCodec) watermark(position, issuedAt int64) string {
+func (codec channelEventCursorCodec) watermark(position, issuedAt int64, stream uuid.UUID) string {
 	codec.aad = append(slices.Clone(codec.aad), 1)
-	return "w1." + codec.encode(position, issuedAt)[3:]
+	return "w2." + codec.encode(position, issuedAt, stream, "")[3:]
 }
 
-func (codec channelEventCursorCodec) decode(cursor string) (position, issuedAt int64, err error) {
-	if len(cursor) != 3+base64.RawURLEncoding.EncodedLen(16+codec.aead.Overhead()) || !strings.HasPrefix(cursor, "v1.") {
-		return 0, 0, ErrChannelEventCursor
+type channelEventCursor struct {
+	position int64
+	issuedAt int64
+	stream   uuid.UUID
+	anchor   [16]byte
+}
+
+func (codec channelEventCursorCodec) decode(cursor string) (channelEventCursor, error) {
+	if len(cursor) != 3+base64.RawURLEncoding.EncodedLen(48+codec.aead.Overhead()) || !strings.HasPrefix(cursor, "v2.") {
+		return channelEventCursor{}, ErrChannelEventCursor
 	}
 	payload, err := base64.RawURLEncoding.Strict().DecodeString(cursor[3:])
 	if err != nil {
-		return 0, 0, ErrChannelEventCursor
+		return channelEventCursor{}, ErrChannelEventCursor
 	}
 	data, err := codec.aead.Open(nil, nil, payload, codec.aad)
 	if err != nil {
-		return 0, 0, ErrChannelEventCursor
+		return channelEventCursor{}, ErrChannelEventCursor
 	}
-	return int64(binary.BigEndian.Uint64(data[:8])), int64(binary.BigEndian.Uint64(data[8:])), nil
+	return channelEventCursor{
+		position: int64(binary.BigEndian.Uint64(data[:8])),
+		issuedAt: int64(binary.BigEndian.Uint64(data[8:16])),
+		stream:   uuid.UUID(data[16:32]),
+		anchor:   [16]byte(data[32:48]),
+	}, nil
 }
 
 func GetChannelEventFeed(ctx context.Context, token, cursor string, requested model.ChannelEventFilter, limit int) (ChannelEventFeedPage, error) {
@@ -347,9 +365,9 @@ func GetChannelEventFeed(ctx context.Context, token, cursor string, requested mo
 	if err != nil {
 		return ChannelEventFeedPage{}, err
 	}
-	after, issuedAt := int64(0), int64(0)
+	var checkpoint channelEventCursor
 	if cursor != "" {
-		after, issuedAt, err = codec.decode(cursor)
+		checkpoint, err = codec.decode(cursor)
 		if err != nil {
 			return ChannelEventFeedPage{}, err
 		}
@@ -359,25 +377,37 @@ func GetChannelEventFeed(ctx context.Context, token, cursor string, requested mo
 		return ChannelEventFeedPage{}, errors.New("channel event log database unavailable")
 	}
 	cutoff := now.Add(-model.ChannelEventRetention).UnixMilli()
-	expired := cursor != "" && issuedAt <= cutoff
+	expired := cursor != "" && checkpoint.issuedAt <= cutoff
+	after := checkpoint.position
 	storePage, err := model.ReadChannelAttemptEvents(ctx, model.LOG_DB, filter, after, limit, cutoff, cursor == "" || expired)
 	if err != nil {
 		return ChannelEventFeedPage{}, err
 	}
+	stream, err := uuid.Parse(storePage.StreamID)
+	if err != nil || stream == uuid.Nil {
+		return ChannelEventFeedPage{}, errors.New("channel event log identity unavailable")
+	}
+	anchor := sha256.Sum256([]byte(storePage.AnchorID))
+	verifyAnchor := after > 0 && after >= storePage.Trimmed
 	page := ChannelEventFeedPage{
-		Version: 1, Events: make([]ChannelEventRecord, 0, len(storePage.Events)),
+		Version: 2, Events: make([]ChannelEventRecord, 0, len(storePage.Events)),
 		Coverage: ChannelEventCoverage{State: "unsealed", CaptureUnverified: true, HistoryTruncated: storePage.Trimmed > 0},
 	}
-	if expired || (cursor != "" && after < storePage.Trimmed) {
+	switch {
+	case cursor != "" && (checkpoint.stream != stream || after > storePage.Head ||
+		(verifyAnchor && checkpoint.anchor != [16]byte(anchor[:16]))):
+		page.Coverage.State = "stream_changed"
+		page.RecoveryCursor = codec.encode(storePage.Trimmed, now.UnixMilli(), stream, storePage.TrimAnchorID)
+	case expired || (cursor != "" && after < storePage.Trimmed):
 		page.Coverage.State = "expired"
-		page.RecoveryCursor = codec.encode(storePage.Trimmed, now.UnixMilli())
-	} else {
+		page.RecoveryCursor = codec.encode(storePage.Trimmed, now.UnixMilli(), stream, storePage.TrimAnchorID)
+	default:
 		page.HasMore = storePage.HasMore
 		if page.HasMore {
 			page.Coverage.State = "behind"
 		}
 		if storePage.Committed > 0 {
-			watermark := codec.watermark(storePage.Committed, now.UnixMilli())
+			watermark := codec.watermark(storePage.Committed, now.UnixMilli(), stream)
 			page.Coverage.CommittedThrough = &watermark
 		}
 		groupIDs := make([]int, 0, len(storePage.Events))
@@ -386,9 +416,13 @@ func GetChannelEventFeed(ctx context.Context, token, cursor string, requested mo
 				groupIDs = append(groupIDs, event.GroupID)
 			}
 		}
-		groups, err := model.GetGroupsByIds(canonicalChannelEventValues(groupIDs))
+		groups, err := model.GetGroupsByIDsWithContext(ctx, canonicalChannelEventValues(groupIDs))
 		if err != nil {
 			return ChannelEventFeedPage{}, err
+		}
+		anchorID := storePage.AnchorID
+		if after < storePage.Trimmed {
+			anchorID = storePage.TrimAnchorID
 		}
 		for _, event := range storePage.Events {
 			record := ChannelEventRecord{ChannelAttemptEvent: event}
@@ -407,8 +441,9 @@ func GetChannelEventFeed(ctx context.Context, token, cursor string, requested mo
 			}
 			page.Events = append(page.Events, record)
 			after = event.PositionID
+			anchorID = event.EventID
 		}
-		page.NextCursor = codec.encode(max(after, storePage.Trimmed), now.UnixMilli())
+		page.NextCursor = codec.encode(max(after, storePage.Trimmed), now.UnixMilli(), stream, anchorID)
 	}
 	// 跨日志库查询期间可能发生撤权或缩权，在交付前重新核验同一代授权。
 	current, err := authenticateChannelEventFeed(ctx, token)

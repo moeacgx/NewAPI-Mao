@@ -12,6 +12,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/controller"
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
@@ -52,6 +53,7 @@ func TestChannelEventFeedSyntheticAcceptance(t *testing.T) {
 	require.NoError(t, db.Create(&channels).Error)
 	_, rootToken := issueFeatureRouterSession(t, common.RoleRootUser, "feed-root")
 	engine := gin.New()
+	engine.GET(channelFeedTestPath+"/events", controller.GetChannelEventFeed)
 	registerChannelEventFeedRoutes(engine.Group("/api"))
 	createBody := fmt.Sprintf(`{"name":"consumer","instance_ids":["synthetic-node"],"channel_ids":[51,52],"group_ids":[%d],"results":["failure","success","not_sent"]}`, primary.Id)
 	created := sendChannelFeedRequest(engine, http.MethodPost, "/grants", rootToken, createBody)
@@ -93,7 +95,7 @@ func TestChannelEventFeedSyntheticAcceptance(t *testing.T) {
 		info.InitChannelMeta(request)
 		service.BeginChannelMetricAttempt(request, info, channel.Id, channel.Name, channel.Type)
 		if sent {
-			call := service.BeginChannelMetricUpstreamCall(request)
+			call := service.BeginChannelMetricTransport(request, info)
 			require.Positive(t, call)
 			service.CompleteChannelMetricUpstreamHeader(request, call, status, transport)
 		}
