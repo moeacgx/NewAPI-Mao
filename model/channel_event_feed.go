@@ -1,0 +1,209 @@
+package model
+
+import (
+	"context"
+	"database/sql"
+	"time"
+
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+)
+
+const ChannelEventRetention = 72 * time.Hour
+
+type ChannelEventScope struct {
+	InstanceID string `gorm:"size:63;not null;index:idx_attempt_feed_scope,priority:1" json:"instance_id"`
+	ChannelID  int    `gorm:"not null;index:idx_attempt_feed_scope,priority:2" json:"channel_id"`
+	GroupID    int    `gorm:"not null;index:idx_attempt_feed_scope,priority:3" json:"group_id"`
+	Source     string `gorm:"size:16;not null;index:idx_attempt_feed_scope,priority:4" json:"traffic_source"`
+	Result     string `gorm:"size:16;not null;index:idx_attempt_feed_scope,priority:5" json:"result"`
+}
+
+type ChannelAttemptEvent struct {
+	PositionID int64  `gorm:"primaryKey;autoIncrement:false;index:idx_attempt_feed_scope,priority:6" json:"-"`
+	EventID    string `gorm:"size:32;uniqueIndex;not null" json:"event_id"`
+	ChannelEventScope
+	AvailableAtMS   int64  `gorm:"not null;index" json:"available_at_ms"`
+	OccurredAtMS    int64  `gorm:"not null" json:"occurred_at_ms"`
+	GapReason       string `gorm:"size:24" json:"gap_reason,omitempty"`
+	TraceID         string `gorm:"size:32" json:"trace_id,omitempty"`
+	RequestedModel  string `gorm:"size:190" json:"requested_model,omitempty"`
+	UpstreamModel   string `gorm:"size:190" json:"upstream_model,omitempty"`
+	Outcome         string `gorm:"size:24" json:"outcome,omitempty"`
+	FailureOwner    string `gorm:"size:16" json:"failure_owner,omitempty"`
+	ErrorStage      string `gorm:"size:24" json:"error_stage,omitempty"`
+	FailureType     string `gorm:"size:24" json:"failure_type,omitempty"`
+	UpstreamStatus  int    `json:"upstream_status,omitempty"`
+	LatencyMS       *int64 `json:"latency_ms,omitempty"`
+	TTFTMS          *int64 `json:"ttft_ms,omitempty"`
+	UpstreamStarted bool   `json:"upstream_started"`
+	RetryPlanned    bool   `json:"retry_planned"`
+}
+
+type channelEventFeedHead struct {
+	ID             int   `gorm:"primaryKey;autoIncrement:false"`
+	LastPosition   int64 `gorm:"not null"`
+	LastReadTimeMS int64 `gorm:"not null"`
+}
+
+type channelEventFeedTrim struct {
+	InstanceID string `gorm:"size:63;primaryKey"`
+	ChannelID  int    `gorm:"primaryKey;autoIncrement:false"`
+	GroupID    int    `gorm:"primaryKey;autoIncrement:false"`
+	Source     string `gorm:"size:16;primaryKey"`
+	Result     string `gorm:"size:16;primaryKey"`
+	PositionID int64  `gorm:"not null"`
+}
+
+type ChannelEventGrant struct {
+	ID         string    `gorm:"size:32;primaryKey" json:"id"`
+	Name       string    `gorm:"size:100;not null" json:"name"`
+	ScopeJSON  string    `gorm:"type:text;not null" json:"-"`
+	SecretHash string    `gorm:"size:64;not null" json:"-"`
+	CursorKey  string    `gorm:"size:64;not null" json:"-"`
+	Generation int64     `gorm:"not null" json:"generation"`
+	Revoked    bool      `gorm:"not null" json:"revoked"`
+	CreatedAt  time.Time `json:"created_at"`
+}
+
+type ChannelEventFilter struct {
+	Instances      []string `json:"instance_ids"`
+	Channels       []int    `json:"channel_ids"`
+	Groups         []int    `json:"group_ids"`
+	Sources        []string `json:"traffic_sources"`
+	Results        []string `json:"results"`
+	IncludeUnknown bool     `json:"include_unknown"`
+}
+
+func (filter ChannelEventFilter) match(db *gorm.DB) *gorm.DB {
+	db = db.Where("instance_id IN ? AND source IN ? AND result IN ?", filter.Instances, filter.Sources, filter.Results)
+	if len(filter.Channels) != 0 {
+		db = db.Where("channel_id IN ?", filter.Channels)
+	}
+	if len(filter.Groups) != 0 {
+		db = db.Where("group_id IN ?", filter.Groups)
+	}
+	if !filter.IncludeUnknown || len(filter.Channels) != 0 || len(filter.Groups) != 0 {
+		db = db.Where("channel_id > 0 AND group_id > 0")
+	}
+	return db
+}
+
+func MigrateChannelEventFeed(db *gorm.DB) error {
+	if err := db.AutoMigrate(&ChannelAttemptEvent{}, &channelEventFeedHead{}, &channelEventFeedTrim{}); err != nil {
+		return err
+	}
+	return db.Clauses(clause.OnConflict{DoNothing: true}).Create(&channelEventFeedHead{ID: 1}).Error
+}
+
+func AppendChannelAttemptEvents(ctx context.Context, db *gorm.DB, events []ChannelAttemptEvent) error {
+	if len(events) == 0 {
+		return nil
+	}
+	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// 先取得写锁再分配序号，提交较晚的事务无法占到较早的位置。
+		if err := tx.Model(&channelEventFeedHead{}).Where("id = ?", 1).
+			UpdateColumn("last_position", gorm.Expr("last_position + ?", len(events))).Error; err != nil {
+			return err
+		}
+		var head channelEventFeedHead
+		if err := tx.First(&head, 1).Error; err != nil {
+			return err
+		}
+		availableAt := max(time.Now().UnixMilli(), head.LastReadTimeMS)
+		first := head.LastPosition - int64(len(events)) + 1
+		for index := range events {
+			events[index].PositionID = first + int64(index)
+			events[index].AvailableAtMS = availableAt
+		}
+		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).CreateInBatches(events, 32).Error; err != nil {
+			return err
+		}
+		return tx.Model(&head).UpdateColumn("last_read_time_ms", availableAt).Error
+	})
+}
+
+type ChannelEventPage struct {
+	Events    []ChannelAttemptEvent
+	Trimmed   int64
+	Committed int64
+	HasMore   bool
+}
+
+func ReadChannelAttemptEvents(ctx context.Context, db *gorm.DB, filter ChannelEventFilter, after int64,
+	limit int, cutoff int64, first bool,
+) (ChannelEventPage, error) {
+	page := ChannelEventPage{}
+	options := &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true}
+	if db.Dialector.Name() == "sqlite" {
+		options = nil
+	}
+	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := filter.match(tx.Model(&channelEventFeedTrim{})).
+			Select("COALESCE(MAX(position_id), 0)").Scan(&page.Trimmed).Error; err != nil {
+			return err
+		}
+		var pendingTrim int64
+		if err := filter.match(tx.Model(&ChannelAttemptEvent{})).Where("available_at_ms <= ?", cutoff).
+			Select("COALESCE(MAX(position_id), 0)").Scan(&pendingTrim).Error; err != nil {
+			return err
+		}
+		page.Trimmed = max(page.Trimmed, pendingTrim)
+		if !first && after < page.Trimmed {
+			return nil
+		}
+		visible := filter.match(tx.Model(&ChannelAttemptEvent{})).Where("available_at_ms > ?", cutoff)
+		if err := visible.Session(&gorm.Session{}).Select("COALESCE(MAX(position_id), 0)").Scan(&page.Committed).Error; err != nil {
+			return err
+		}
+		if err := visible.Where("position_id > ?", max(after, page.Trimmed)).
+			Order("position_id ASC").Limit(limit + 1).Find(&page.Events).Error; err != nil {
+			return err
+		}
+		page.HasMore = len(page.Events) > limit
+		if page.HasMore {
+			page.Events = page.Events[:limit]
+		}
+		return nil
+	}, options)
+	return page, err
+}
+
+func TrimChannelAttemptEvents(ctx context.Context, db *gorm.DB, cutoff int64) (int, error) {
+	const batchSize = 500
+	removed := 0
+	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(&channelEventFeedHead{}).Where("id = ?", 1).
+			UpdateColumn("last_position", gorm.Expr("last_position")).Error; err != nil {
+			return err
+		}
+		var events []ChannelAttemptEvent
+		if err := tx.Select("position_id", "instance_id", "channel_id", "group_id", "source", "result").
+			Where("available_at_ms <= ?", cutoff).Order("position_id ASC").Limit(batchSize).Find(&events).Error; err != nil {
+			return err
+		}
+		if len(events) == 0 {
+			return nil
+		}
+		trims := make(map[ChannelEventScope]channelEventFeedTrim)
+		positions := make([]int64, 0, len(events))
+		for _, event := range events {
+			trims[event.ChannelEventScope] = channelEventFeedTrim{
+				InstanceID: event.InstanceID, ChannelID: event.ChannelID, GroupID: event.GroupID,
+				Source: event.Source, Result: event.Result, PositionID: event.PositionID,
+			}
+			positions = append(positions, event.PositionID)
+		}
+		rows := make([]channelEventFeedTrim, 0, len(trims))
+		for _, trim := range trims {
+			rows = append(rows, trim)
+		}
+		if err := tx.Clauses(clause.OnConflict{DoUpdates: clause.AssignmentColumns([]string{"position_id"})}).
+			CreateInBatches(rows, 100).Error; err != nil {
+			return err
+		}
+		removed = len(positions)
+		return tx.Delete(&ChannelAttemptEvent{}, positions).Error
+	})
+	return removed, err
+}

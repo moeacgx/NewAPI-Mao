@@ -32,6 +32,7 @@ type channelMetricsRuntime struct {
 	fingerprintMu   sync.Mutex
 	fingerprintHour int64
 	fingerprints    map[string]struct{}
+	eventWriter     *channelEventWriter
 }
 
 const (
@@ -82,6 +83,10 @@ func InitChannelMetrics() error {
 	}
 	channelMetricsCurrent = runtime
 
+	if settingSnapshot.Enabled && common.NodeNameManuallyConfigured && channelEventInstancePattern.MatchString(common.NodeName) {
+		runtime.eventWriter = newChannelEventWriter(common.NodeName, model.LOG_DB)
+		go runtime.eventWriter.run(ctx)
+	}
 	go func() {
 		defer close(runtime.done)
 		if err := collector.Run(ctx); err != nil {
@@ -104,6 +109,13 @@ func ShutdownChannelMetrics() {
 	runtime.cancel()
 
 	timeout := channelMetricFinalFlushTimeout(runtime.setting)
+	if runtime.eventWriter != nil {
+		select {
+		case <-runtime.eventWriter.done:
+		case <-time.After(timeout):
+			common.SysError("channel event feed final flush timed out")
+		}
+	}
 	collectorStopped := false
 	select {
 	case <-runtime.done:

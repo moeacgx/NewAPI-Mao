@@ -1,0 +1,174 @@
+package service
+
+import (
+	"context"
+	"encoding/hex"
+	"net/http"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/model"
+	channelmetrics "github.com/QuantumNous/new-api/pkg/channel_metrics"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
+)
+
+var (
+	channelEventInstancePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,62}$`)
+	channelEventModelPattern    = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9.:_/-]{0,189}$`)
+)
+
+type channelEventWriter struct {
+	instance string
+	db       *gorm.DB
+	events   chan model.ChannelAttemptEvent
+	gaps     chan model.ChannelAttemptEvent
+	done     chan struct{}
+}
+
+func newChannelEventWriter(instance string, db *gorm.DB) *channelEventWriter {
+	return &channelEventWriter{
+		instance: instance, db: db.Session(&gorm.Session{Logger: logger.Default.LogMode(logger.Silent)}),
+		events: make(chan model.ChannelAttemptEvent, 2048),
+		gaps:   make(chan model.ChannelAttemptEvent, 256), done: make(chan struct{}),
+	}
+}
+
+func currentChannelEventWriter() *channelEventWriter {
+	channelMetricsRuntimeMu.RLock()
+	defer channelMetricsRuntimeMu.RUnlock()
+	if channelMetricsCurrent == nil {
+		return nil
+	}
+	return channelMetricsCurrent.eventWriter
+}
+
+func newChannelEventID() string {
+	value := uuid.New()
+	return hex.EncodeToString(value[:])
+}
+
+func (writer *channelEventWriter) record(c *gin.Context, info *relaycommon.RelayInfo, sample channelmetrics.Sample,
+	traceID string, failure channelMetricFailureDraft,
+) {
+	result := "failure"
+	switch {
+	case !sample.UpstreamStarted:
+		result = "not_sent"
+	case sample.Outcome == channelmetrics.OutcomeSuccess:
+		result = "success"
+	case sample.Outcome == channelmetrics.OutcomeClientCancelled:
+		result = "cancelled"
+	}
+	event := model.ChannelAttemptEvent{
+		EventID: newChannelEventID(), TraceID: traceID, OccurredAtMS: sample.OccurredAt.UnixMilli(),
+		ChannelEventScope: model.ChannelEventScope{
+			InstanceID: writer.instance, ChannelID: max(0, sample.ChannelID),
+			Source: string(sample.TrafficSource), Result: result,
+		},
+		Outcome: string(sample.Outcome), FailureOwner: string(sample.FailureOwner), ErrorStage: string(sample.ErrorStage),
+		FailureType: failure.issueType, UpstreamStarted: sample.UpstreamStarted, RetryPlanned: sample.RetryPlanned,
+	}
+	selected, ok := common.GetContextKeyType[*model.Channel](c, constant.ContextKeySelectedChannel)
+	if ok && selected != nil && selected.Id == event.ChannelID {
+		if common.GetContextKeyString(c, constant.ContextKeySelectedChannelGroup) == sample.Group {
+			event.GroupID = common.GetContextKeyInt(c, constant.ContextKeySelectedChannelGroupID)
+		}
+		if channelEventModelPattern.MatchString(sample.RequestedModel) {
+			for configured := range strings.SplitSeq(selected.Models, ",") {
+				if strings.TrimSpace(configured) == sample.RequestedModel {
+					event.RequestedModel = sample.RequestedModel
+					break
+				}
+			}
+		}
+		if channelEventModelPattern.MatchString(sample.UpstreamModel) &&
+			((info.ChannelMeta != nil && info.IsModelMapped) || event.RequestedModel == sample.UpstreamModel) {
+			event.UpstreamModel = sample.UpstreamModel
+		}
+	}
+	if failure.causalCall != nil && failure.causalCall.status.Present &&
+		failure.causalCall.status.Code >= 100 && failure.causalCall.status.Code < 600 {
+		event.UpstreamStatus = failure.causalCall.status.Code
+		if event.UpstreamStatus == http.StatusTooManyRequests && event.FailureType == "unknown" {
+			event.FailureType = "rate_limit"
+		}
+	}
+	if sample.LatencyPresent {
+		event.LatencyMS = &sample.LatencyMs
+	}
+	if sample.TTFTPresent {
+		event.TTFTMS = &sample.TTFTMs
+	}
+	select {
+	case writer.events <- event:
+	default:
+		select {
+		case writer.gaps <- model.ChannelAttemptEvent{
+			EventID: event.EventID, OccurredAtMS: event.OccurredAtMS,
+			ChannelEventScope: event.ChannelEventScope, GapReason: "queue_full",
+		}:
+		default:
+		}
+	}
+}
+
+func (writer *channelEventWriter) run(ctx context.Context) {
+	defer close(writer.done)
+	ticker := time.NewTicker(250 * time.Millisecond)
+	defer ticker.Stop()
+	nextCleanup := time.Now().Add(time.Minute)
+	batch := make([]model.ChannelAttemptEvent, 0, 128)
+	for {
+		select {
+		case <-ctx.Done():
+			finalCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			for writer.flush(finalCtx, &batch) == nil && (len(writer.events) != 0 || len(writer.gaps) != 0) {
+			}
+			cancel()
+			return
+		case now := <-ticker.C:
+			if err := writer.flush(ctx, &batch); err != nil {
+				continue
+			}
+			if !now.Before(nextCleanup) {
+				cleanupCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+				removed, err := model.TrimChannelAttemptEvents(cleanupCtx, writer.db, now.Add(-model.ChannelEventRetention).UnixMilli())
+				cancel()
+				nextCleanup = now.Add(time.Minute)
+				if err == nil && removed == 500 {
+					nextCleanup = now.Add(250 * time.Millisecond)
+				}
+			}
+		}
+	}
+}
+
+func (writer *channelEventWriter) flush(ctx context.Context, batch *[]model.ChannelAttemptEvent) error {
+	if len(*batch) == 0 {
+		// 保留独立配额，让已报告丢弃在持续高负载时也有机会刷入。
+		for len(*batch) < 32 && len(writer.gaps) > 0 {
+			*batch = append(*batch, <-writer.gaps)
+		}
+		for len(*batch) < cap(*batch) && len(writer.events) > 0 {
+			*batch = append(*batch, <-writer.events)
+		}
+	}
+	if len(*batch) == 0 {
+		return nil
+	}
+	writeCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	if err := model.AppendChannelAttemptEvents(writeCtx, writer.db, *batch); err != nil {
+		return err
+	}
+	clear(*batch)
+	*batch = (*batch)[:0]
+	return nil
+}

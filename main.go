@@ -386,6 +386,11 @@ func InitResources() error {
 				return fmt.Errorf("migrate channel analytics log database: %w", err)
 			}
 		}
+		if model.ChannelAnalyticsLogDBSupported(model.LOG_DB) {
+			if err = model.MigrateChannelEventFeed(model.LOG_DB); err != nil {
+				common.SysError("channel event feed migration failed")
+			}
+		}
 	}
 
 	// Initialize Redis

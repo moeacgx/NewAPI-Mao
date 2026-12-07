@@ -524,6 +524,7 @@
 
 - [扩展模块开发](extensions.md)：可信的一方页面默认使用 `native v1` 宿主原生 UI；内置 `channel-quality` 的原生入口由可读页面经 Bun 构建生成，不再手改压缩 JS。
 - [渠道可观测性后端](channel-observability.md)：采集、聚合、健康/错误统计与 HTTP 契约。
+- [渠道尝试事件流](channel-event-feed.md)：外部只读授权、受限增量游标、提交水位与采集缺口。
 - [渠道可观测性前端](channel-observability-frontend.md)：Default/Classic 双模板页面、统一窗口、三类比例、稀疏矩阵、覆盖状态与原生构建。
 - [对话归档扩展](extensions.md)：按分组和用户筛选保存清洗后的对话，并提供 Root 在线预览；Realtime 文本增量在连接结束时合并归档。
 - [通知中心与模块事件](notifications.md)

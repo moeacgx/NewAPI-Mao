@@ -136,6 +136,7 @@ type channelMetricRequestState struct {
 	mu sync.Mutex
 
 	requestID      string
+	eventTraceID   string
 	startedAt      time.Time
 	requestedModel string
 	group          string
@@ -401,6 +402,7 @@ func FinishChannelMetricAttempt(c *gin.Context, info *relaycommon.RelayInfo, rel
 	}
 	state.group = group
 	trafficSource := state.trafficSource
+	var publicFailure channelMetricFailureDraft
 
 	if outcome != channelmetrics.OutcomeSuccess {
 		draft := channelMetricFailureDraft{
@@ -428,7 +430,13 @@ func FinishChannelMetricAttempt(c *gin.Context, info *relaycommon.RelayInfo, rel
 		}
 		identifyChannelMetricFailure(&draft, relayErr, streamErr)
 		state.failures = append(state.failures, draft)
+		publicFailure = draft
 	}
+	eventWriter := currentChannelEventWriter()
+	if eventWriter != nil && state.eventTraceID == "" {
+		state.eventTraceID = newChannelEventID()
+	}
+	eventTraceID := state.eventTraceID
 	state.mu.Unlock()
 
 	attemptSample := channelmetrics.NewLiveSample(channelmetrics.ScopeChannelAttempt, outcome)
@@ -463,6 +471,9 @@ func FinishChannelMetricAttempt(c *gin.Context, info *relaycommon.RelayInfo, rel
 		}
 	}
 	recordChannelMetric(attemptSample)
+	if eventWriter != nil {
+		eventWriter.record(c, info, attemptSample, eventTraceID, publicFailure)
+	}
 	recordChannelMetricCalls(state.requestID, attempt, requestedModel, group, trafficSource, info.IsStream, finishedAt, outcome, owner, stage, partial, relayErr)
 }
 
