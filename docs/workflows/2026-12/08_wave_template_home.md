@@ -14,7 +14,7 @@
 ## 契约与兼容
 
 - 已保存 `default` / `classic` 的站点继续使用原模板，首页与导航行为不变；非法主题值仍被拒绝并回退 `default`。
-- 外部首页配置（`/api/home_page_content`、URL/HTML/Markdown/iframe 覆盖）由 Default/Classic 前端处理，Wave 未接入，因此不受影响。
+- 外部首页配置（`/api/home_page_content`、URL/HTML/Markdown/iframe 覆盖）在 Wave 中同样生效，清空后回滚内置首页。
 - 缺失 `web/wave/dist` 时，`ThemeAssets.WaveIndexPage` 为空，路由回退 Default 首页，不会 panic。
 
 ## 验证
@@ -38,3 +38,16 @@
 
 - Wave 未实现模型广场、详情、登录、控制台；`ThemeAwarePath` 仍沿用 Default 控制台路径。
 - 首页与参考站的文案、图片、模型数据均为本站内容或真实接口数据，未搬运参考站素材。
+
+## 视觉复刻（第三轮）
+
+按 `ms_capture` 参考站逐区重做展示层，功能逻辑（定价、主题切换、自定义首页内容）未改：
+
+- 公告条：金色渐变、可关闭并记住状态，关闭后头部贴顶。
+- Hero：全幅深色遮罩、`clamp(2.75rem, 4.4vw, 3.96rem)` 标题、金色与描边双按钮、右侧缩略图栏与暂停/播放。
+- 厂商栏、创作工作台分栏、四类模态卡片、模型卡片（角标/折扣/价格块）、Bento 中心产品区、横向画廊、单面板能力区、全幅 CTA。
+- 页脚改为五列（Learn more / Legal / Resources / Featured model APIs / Model categories），底部法律行与社交图标；法律文档改为页内弹层读取 `/api/user-agreement`、`/api/privacy-policy`，避免路由 404。
+- 修复 FAQ 选择器 `wave-faq-layout` 与样式失配、移动端头部操作区 45px 横向溢出。
+- 素材：`web/wave/src/assets/*.svg` 为自绘占位图，不含参考站图片。
+
+验证：`bun run typecheck:wave`、`bunx oxlint wave/src`、`bun run build:wave`；1440×1000 与 390×844 明暗四图重截，控制台无报错，移动端页面宽度 390px 无横向滚动。
