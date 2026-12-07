@@ -24,6 +24,16 @@
 - 本地启动后端后切换 `theme.frontend` 为 `wave`，检查首页、刷新保持、切回 Default/Classic。
 - 1440×1000 与 390×844 明暗截图，与 `ms_capture` 对照。
 
+## 审查阻断项修复（第二轮）
+
+1. 主题设置表单：Default `system-info-section.tsx` 的 zod 枚举、默认值归一化与下拉选项加入 `wave`；Classic `OtherSetting.jsx` 用 `Select` 取代单向“切换到新版前端”按钮，选项与后端 `NormalizeFrontendTheme` 一致；保存后刷新进入所选模板。
+2. 价格口径：Wave 复用 `formatPrice`、`formatRequestPriceDisplay`、`getDynamicPricingSummary`、`getBillingCompositeFactor`，并把 `/api/pricing` 的 `group_ratio` 附着到模型；覆盖标准/充值价、分组倍率、动态/阶梯/固定变体、缓存读写与特殊表达式；缺失价格显示空态。
+3. 占位 404：删除 Wave 中指向 `/sign-in`、`/console`、`/pricing` 与法律页的入口；导航仅保留锚点与 `/`；`ThemeAwarePath` 对 Wave 返回 `/`。
+4. HomePageContent：Wave 读取 `/api/home_page_content`，URL/HTML/Markdown 覆盖内置首页，清空后回滚；缓存键与 Default 隔离。
+5. 构建链路：`Makefile` 新增 `build-wave-web` 并纳入 `build-all-web`、`dev-wave`；新增“Wave 选中但产物缺失回退 Default”的 Go 测试，同时修复 `prepareSiteIndexPage(nil)` 生成空 meta 页导致未回退的问题。
+
+另：修复 `zh.json` 中 301 个误置在根对象的翻译键，Wave 中文与 fr 英文回退已验证无空白。
+
 ## 已知未完成
 
 - Wave 未实现模型广场、详情、登录、控制台；`ThemeAwarePath` 仍沿用 Default 控制台路径。

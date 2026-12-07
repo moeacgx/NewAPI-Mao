@@ -40,6 +40,11 @@ func SetTheme(theme string) {
 // Wave 模板第一阶段只提供首页，控制台路由尚未实现，因此沿用 Default 的回跳映射，
 // 避免回调落到不存在的路径。
 func ThemeAwarePath(suffix string) string {
+	// Wave 第一阶段只提供首页：控制台、充值和个人中心路由尚不存在，
+	// 支付与绑定回跳统一落到真实存在的首页，避免指向 404 占位页。
+	if GetTheme() == "wave" {
+		return "/"
+	}
 	var routePairs [][2]string
 	if GetTheme() == "classic" {
 		routePairs = [][2]string{

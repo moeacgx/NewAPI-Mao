@@ -1042,7 +1042,7 @@ body {
 
 .wave-model-price {
   display: flex;
-  align-items: baseline;
+  flex-direction: column;
   gap: 0.375rem;
   margin-top: auto;
   padding-top: 0.75rem;
@@ -1051,10 +1051,67 @@ body {
   color: var(--muted-foreground);
 }
 
+.wave-model-price-lines {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.875rem;
+  align-items: baseline;
+}
+
+.wave-model-price-line {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.25rem;
+  white-space: nowrap;
+}
+
 .wave-model-price strong {
   color: var(--foreground);
-  font-size: 1rem;
+  font-size: 0.9375rem;
   font-weight: 650;
+}
+
+.wave-model-price-recharge {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  align-items: baseline;
+  font-size: 0.75rem;
+}
+
+.wave-model-price-recharge strong {
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.wave-model-price-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.375rem;
+  font-size: 0.75rem;
+}
+
+.wave-model-price-special {
+  gap: 0.25rem;
+}
+
+.wave-model-price-special code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.6875rem;
+  color: var(--muted-foreground);
+  overflow-wrap: anywhere;
+}
+
+.wave-model-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.wave-model-actions .wave-button {
+  height: 2rem;
+  padding-inline: 0.75rem;
+  font-size: 0.75rem;
 }
 
 .wave-model-controls {
@@ -1433,6 +1490,86 @@ body {
 
 .wave-footer-bottom a:hover {
   color: var(--foreground);
+}
+
+.wave-custom-frame {
+  display: block;
+  width: 100%;
+  min-height: calc(100vh - var(--wave-header-height));
+  border: 0;
+}
+
+.wave-custom-content {
+  padding-block: clamp(2rem, 5vw, 4rem);
+}
+
+.wave-custom-content :where(h1, h2, h3, h4) {
+  margin: 1.5em 0 0.5em;
+  line-height: 1.25;
+  font-weight: 650;
+  letter-spacing: -0.015em;
+}
+
+.wave-custom-content :where(h1) {
+  font-size: clamp(1.75rem, 3vw, 2.25rem);
+}
+
+.wave-custom-content :where(h2) {
+  font-size: 1.5rem;
+}
+
+.wave-custom-content :where(h3) {
+  font-size: 1.25rem;
+}
+
+.wave-custom-content :where(p, ul, ol, blockquote, pre, table) {
+  margin: 0 0 1rem;
+  line-height: 1.65;
+}
+
+.wave-custom-content :where(ul, ol) {
+  padding-inline-start: 1.5rem;
+}
+
+.wave-custom-content :where(a) {
+  color: var(--primary);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+.wave-custom-content :where(img, video, iframe) {
+  max-width: 100%;
+  border-radius: var(--wave-radius-lg);
+}
+
+.wave-custom-content :where(code, pre) {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.875em;
+}
+
+.wave-custom-content :where(pre) {
+  padding: 1rem;
+  overflow: auto;
+  border-radius: var(--wave-radius-lg);
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.wave-custom-content :where(blockquote) {
+  padding-inline-start: 1rem;
+  border-inline-start: 2px solid var(--primary);
+  color: var(--muted-foreground);
+}
+
+.wave-custom-content :where(table) {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.wave-custom-content :where(th, td) {
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--border);
+  text-align: start;
 }
 
 /* ------------------------------------------------------------------ */

@@ -35,8 +35,8 @@ export function CtaSection() {
             )}
           </p>
           <div className="wave-button-row">
-            <a className="wave-button wave-button-accent" href="/sign-in">
-              {t('Create an account')}
+            <a className="wave-button wave-button-accent" href="#featured-models">
+              {t('Compare models')}
               <ArrowUpRight size={18} aria-hidden="true" />
             </a>
             <a className="wave-button wave-button-glass" href="#featured-models">

@@ -491,3 +491,32 @@ func TestSetMultiThemeWebRouterServesWaveIndexAndAssetFallback(t *testing.T) {
 	require.Equal(t, http.StatusOK, cachedStaticWaveAsset.Code)
 	require.Equal(t, "default-js", cachedStaticWaveAsset.Body.String())
 }
+
+func TestWaveSelectionFallsBackToDefaultWhenBuildIsMissing(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	previousTheme := common.GetTheme()
+	t.Cleanup(func() { common.SetTheme(previousTheme) })
+
+	defaultPage := []byte(`<html><head></head><body><div id="theme-marker">default-index</div><script src="/assets/index-default.js"></script></body></html>`)
+	classicPage := []byte(`<html><head></head><body><div id="theme-marker">classic-index</div><script src="/assets/index-classic.js"></script></body></html>`)
+	common.SetTheme("wave")
+	assert.Equal(t, defaultPage, selectThemeIndexPage(defaultPage, classicPage, nil))
+	assert.Equal(t, defaultPage, selectThemeIndexPage(defaultPage, classicPage, []byte{}))
+
+	root := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "assets"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "assets", "index-default.js"), []byte("default-js"), 0o600))
+
+	engine := gin.New()
+	setThemeWebRouter(
+		engine,
+		static.LocalFile(root, false),
+		defaultPage,
+		static.LocalFile(root, false),
+		classicPage,
+	)
+	recorder := httptest.NewRecorder()
+	engine.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/", nil))
+	require.Equal(t, http.StatusOK, recorder.Code)
+	require.Contains(t, recorder.Body.String(), "default-index")
+}

@@ -110,8 +110,8 @@ export function WorkspaceSection() {
                     {t('Usage and quota in one place')}
                   </li>
                 </ul>
-                <a className="wave-button wave-button-outline" href="/sign-in">
-                  {t('Open the workspace')}
+                <a className="wave-button wave-button-outline" href="#featured-models">
+                  {t('Compare models')}
                 </a>
               </div>
               <div className="wave-workspace-panel">
@@ -152,8 +152,8 @@ export function WorkspaceSection() {
                     {t('Observability')}
                   </li>
                 </ul>
-                <a className="wave-button wave-button-outline" href="/sign-in">
-                  {t('Sign in')}
+                <a className="wave-button wave-button-outline" href="#featured-models">
+                  {t('Compare models')}
                 </a>
               </div>
               <div className="wave-workspace-panel">

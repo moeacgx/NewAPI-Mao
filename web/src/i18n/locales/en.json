@@ -7934,8 +7934,8 @@
     "Quota cannot exceed {{max}}": "Quota cannot exceed {{max}}",
     "Period quota must be greater than 0": "Period quota must be greater than 0",
     "Conversation": "Conversation",
-  "Conversation with {{site}}": "Conversation with {{site}}",
-  "{{count}} unread": "{{count}} unread",
+    "Conversation with {{site}}": "Conversation with {{site}}",
+    "{{count}} unread": "{{count}} unread",
     "Plain message": "Plain message",
     "Negotiation": "Negotiation",
     "Offer": "Offer",
@@ -8041,6 +8041,15 @@
     "All rights reserved.": "All rights reserved.",
     "Pause slideshow": "Pause slideshow",
     "Play slideshow": "Play slideshow",
-    "AI model APIs, pricing and access.": "AI model APIs, pricing and access."
+    "AI model APIs, pricing and access.": "AI model APIs, pricing and access.",
+    "Wave (Marketing Frontend)": "Wave (Marketing Frontend)",
+    "Choose the frontend template. Changes take effect after page reload.": "Choose the frontend template. Changes take effect after page reload.",
+    "切换前端模板": "Switch frontend template",
+    "切换后页面会自动刷新，是否继续？": "The page will reload after switching. Continue?",
+    "确认切换": "Switch",
+    "已切换前端模板，正在刷新页面": "Frontend template switched. Reloading…",
+    "新版前端": "Default frontend",
+    "经典前端": "Classic frontend",
+    "Wave 前端": "Wave frontend"
   }
 }

@@ -17,38 +17,13 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 
-import { useEffect } from 'react'
-
-import { mapStatusDataToConfig } from '@/hooks/use-system-config'
-import { useSystemConfigStore } from '@/stores/system-config-store'
-
 import { NotFoundPage } from './pages/not-found'
 import { HomePage } from './pages/home'
 import { usePricing } from './hooks/use-pricing'
-
-function useSystemConfigBootstrap() {
-  useEffect(() => {
-    const controller = new AbortController()
-    fetch('/api/status', { signal: controller.signal })
-      .then((response) => {
-        if (!response.ok) throw new Error('Failed to load status')
-        return response.json()
-      })
-      .then((payload: { success?: boolean; data?: Record<string, unknown> }) => {
-        if (!payload.success) return
-        useSystemConfigStore
-          .getState()
-          .setConfig(mapStatusDataToConfig(payload.data as never))
-      })
-      .catch(() => {
-        // The page still renders with the bundled defaults.
-      })
-    return () => controller.abort()
-  }, [])
-}
+import { useWaveStatus } from './hooks/use-wave-status'
 
 export default function App() {
-  useSystemConfigBootstrap()
+  const status = useWaveStatus()
   const { state, reload } = usePricing()
 
   const path = window.location.pathname
@@ -62,5 +37,12 @@ export default function App() {
     )
   }
 
-  return <HomePage state={state} reload={reload} />
+  return (
+    <HomePage
+      state={state}
+      reload={reload}
+      priceRate={status.priceRate}
+      usdExchangeRate={status.usdExchangeRate}
+    />
+  )
 }

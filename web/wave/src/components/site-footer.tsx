@@ -21,6 +21,9 @@ import { useTranslation } from 'react-i18next'
 
 import { Brand } from './brand'
 
+// Only routes and anchors that exist in the Wave template are listed here.
+// Account, console and legal pages are served by Default/Classic and are
+// intentionally hidden while Wave ships the home page only.
 const COLUMNS = [
   {
     title: 'Product',
@@ -44,16 +47,8 @@ const COLUMNS = [
     title: 'Resources',
     links: [
       { label: 'API reference', href: '#wave-workspace' },
-      { label: 'Pricing', href: '/pricing' },
+      { label: 'Inspiration', href: '#wave-gallery' },
       { label: 'FAQ', href: '#wave-faq' },
-    ],
-  },
-  {
-    title: 'Account',
-    links: [
-      { label: 'Sign in', href: '/sign-in' },
-      { label: 'Console', href: '/console' },
-      { label: 'Status', href: '/pricing' },
     ],
   },
 ] as const
@@ -68,8 +63,8 @@ export function SiteFooter() {
           <div className="wave-footer-intro">
             <Brand />
             <p>{t('Unified access to leading AI models through one API.')}</p>
-            <a className="wave-button wave-button-outline" href="/sign-in">
-              {t('Get started')}
+            <a className="wave-button wave-button-outline" href="#featured-models">
+              {t('Compare models')}
             </a>
           </div>
           {COLUMNS.map((column) => (
@@ -89,10 +84,6 @@ export function SiteFooter() {
           <span>
             © {new Date().getFullYear()} NewAPI-Mao. {t('All rights reserved.')}
           </span>
-          <nav aria-label={t('Resources')}>
-            <a href="/privacy-policy">{t('Privacy Policy')}</a>
-            <a href="/user-agreement">{t('User Agreement')}</a>
-          </nav>
         </div>
       </div>
     </footer>

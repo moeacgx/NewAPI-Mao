@@ -173,9 +173,6 @@ export function SiteHeader(props: SiteHeaderProps) {
               )}
             </button>
             <LanguageSwitcher />
-            <a className="wave-button wave-button-accent" href="/sign-in">
-              {t('Sign in')}
-            </a>
             <button
               type="button"
               className="wave-icon-button wave-mobile-menu"

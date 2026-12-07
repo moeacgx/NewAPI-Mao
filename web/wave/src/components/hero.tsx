@@ -42,7 +42,7 @@ const SLIDES: HeroSlide[] = [
       'Discover, compare and call text, image, video and audio models through a single endpoint.',
     primaryKey: 'Start building',
     secondaryKey: 'Read the API guide',
-    primaryHref: '/sign-in',
+    primaryHref: '#featured-models',
     secondaryHref: '#wave-workspace',
     scene: 'wave-scene-1',
   },
@@ -79,7 +79,7 @@ const SLIDES: HeroSlide[] = [
     primaryKey: 'Compare models',
     secondaryKey: 'Sign in',
     primaryHref: '#featured-models',
-    secondaryHref: '/sign-in',
+    secondaryHref: '#wave-workspace',
     scene: 'wave-scene-4',
   },
 ]

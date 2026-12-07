@@ -30,9 +30,21 @@ CI、Dockerfile、`release.yml`、`electron-build.yml` 均需为 Wave 产出构�
 
 ## 首页数据
 
-- 模型卡片读取 `GET /api/pricing`，价格使用 Default 同一套 `formatPrice` / `formatRequestPriceDisplay`；币种与 `quota_per_unit` 通过 `GET /api/status` 注入 `useSystemConfigStore`。
-- `PricingModel.context_length`、`vendor_name` 等可选字段仅在接口返回时展示；接口不提供的字段留空，不编造。
+- 模型卡片读取 `GET /api/pricing`，并把站点级 `group_ratio` 附着到每个模型，与 Default 的 `usePricingData` 一致；价格使用 Default 同一套 `formatPrice` / `formatRequestPriceDisplay` / `getDynamicPricingSummary` / `getBillingCompositeFactor`。
+- 价格覆盖：标准价与充值价（`price` / `usd_exchange_rate` 不同时并列展示）、分组倍率（`getDisplayGroupRatio`）、动态/阶梯表达式（`billing_mode=tiered_expr`，含特殊表达式原样展示）、固定价与分辨率/质量变体区间、缓存读（`cache_ratio`）与缓存写（`create_cache_ratio`）。`quota_type` 缺失或无可用价格时不渲染价格，不编造。
+- `PricingModel.context_length`、`vendor_name` 等可选字段仅在接口返回时展示；接口不提供的字段留空。
 - 请求失败显示错误态与重试按钮；无数据展示空态。
+
+## 外部首页内容
+
+- `GET /api/home_page_content` 返回的非空配置优先于 Wave 内置首页：URL 使用 sandbox iframe，HTML 通过 `RichContent` 的隔离渲染，Markdown 通过 `RichContent` 渲染；清空该配置后恢复 Wave 内置首页，可回滚。
+- 内容缓存键为 `wave_home_page_content`，与 Default 的 `home_page_content` 隔离，避免两套模板互相覆盖。
+- iframe 继承主题与语言（`postMessage`），sandbox 与 Default 保持一致。
+
+## 导航能力边界
+
+- Wave 第一阶段没有登录、控制台、价格页与法律页，因此 Header/Footer/CTA 只保留首页锚点与 `/`；不渲染会 404 的入口。
+- `ThemeAwarePath` 对 `wave` 直接返回 `/`，支付与绑定回跳落到真实存在的首页，不指向未实现路由。
 
 ## 视觉与可访问性
 

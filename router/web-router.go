@@ -80,7 +80,12 @@ func setMultiThemeWebRouter(router *gin.Engine, defaultFS static.ServeFileSystem
 	frontendFS := common.NewThemeAwareFS(defaultFS, classicFS, waveFS)
 	defaultIndexPage = prepareSiteIndexPage(defaultIndexPage)
 	classicIndexPage = prepareSiteIndexPage(classicIndexPage)
-	waveIndexPage = prepareSiteIndexPage(waveIndexPage)
+	// prepareSiteIndexPage(nil) still yields a metadata-only document, so only
+	// prepare a Wave page that actually exists; otherwise keep it empty and let
+	// selectThemeIndexPage fall back to Default.
+	if len(waveIndexPage) > 0 {
+		waveIndexPage = prepareSiteIndexPage(waveIndexPage)
+	}
 	currentAssets := currentWebAssetPaths{
 		"default": {
 			js:  findIndexAssetPath(defaultIndexPage, indexJSAssetPattern),

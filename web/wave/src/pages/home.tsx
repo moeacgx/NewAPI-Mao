@@ -17,7 +17,11 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 
+import { useEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
+
+import { RichContent } from '@/components/rich-content'
+import { isLikelyHtml } from '@/lib/content-format'
 
 import { BenefitsSection } from '../components/benefits-section'
 import { CtaSection } from '../components/cta-section'
@@ -29,21 +33,93 @@ import { SelectionSection } from '../components/selection-section'
 import { SiteFooter } from '../components/site-footer'
 import { SiteHeader } from '../components/site-header'
 import { WorkspaceSection } from '../components/workspace-section'
+import { useHomePageContent } from '../hooks/use-home-page-content'
 import type { PricingState } from '../hooks/use-pricing'
 import type { PricingModel, PricingVendor } from '../lib/pricing'
+import { useWaveTheme } from '../lib/theme'
 
 type HomePageProps = {
   state: PricingState
   reload: () => void
+  priceRate: number
+  usdExchangeRate: number
 }
 
 export function HomePage(props: HomePageProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const { theme } = useWaveTheme()
+  const homeContent = useHomePageContent()
+  const iframeRef = useRef<HTMLIFrameElement>(null)
+
+  useEffect(() => {
+    if (!homeContent.isUrl) return
+    try {
+      iframeRef.current?.contentWindow?.postMessage({ themeMode: theme }, '*')
+      iframeRef.current?.contentWindow?.postMessage({ lang: i18n.language }, '*')
+    } catch {
+      // Cross-origin frames may reject access while navigating.
+    }
+  }, [homeContent.isUrl, theme, i18n.language])
+
   let models: PricingModel[] = []
   let vendors: PricingVendor[] = []
   if (props.state.status === 'ready') {
     models = props.state.data.data
     vendors = props.state.data.vendors ?? []
+  }
+
+  const showCustomContent = homeContent.isLoaded && homeContent.content !== ''
+
+  let main
+  if (showCustomContent) {
+    if (homeContent.isUrl) {
+      main = (
+        <iframe
+          ref={iframeRef}
+          src={homeContent.content}
+          className="wave-custom-frame"
+          title={t('Custom Home Page')}
+          sandbox="allow-forms allow-popups allow-popups-to-escape-sandbox allow-scripts allow-top-navigation-by-user-activation"
+          onLoad={() => {
+            try {
+              iframeRef.current?.contentWindow?.postMessage({ themeMode: theme }, '*')
+              iframeRef.current?.contentWindow?.postMessage({ lang: i18n.language }, '*')
+            } catch {
+              // Ignore cross-origin rejections.
+            }
+          }}
+        />
+      )
+    } else {
+      main = (
+        <div className="wave-container wave-custom-content">
+          <RichContent
+            mode={isLikelyHtml(homeContent.content) ? 'html' : 'markdown'}
+            htmlVariant="isolated"
+            content={homeContent.content}
+            className="custom-home-content"
+          />
+        </div>
+      )
+    }
+  } else {
+    main = (
+      <>
+        <Hero />
+        <WorkspaceSection />
+        <FeaturedModels
+          state={props.state}
+          reload={props.reload}
+          priceRate={props.priceRate}
+          usdExchangeRate={props.usdExchangeRate}
+        />
+        <BenefitsSection />
+        <GallerySection />
+        <SelectionSection />
+        <FaqSection />
+        <CtaSection />
+      </>
+    )
   }
 
   return (
@@ -52,16 +128,7 @@ export function HomePage(props: HomePageProps) {
         {t('Skip to content')}
       </a>
       <SiteHeader models={models} vendors={vendors} />
-      <main id="home-content">
-        <Hero />
-        <WorkspaceSection />
-        <FeaturedModels state={props.state} reload={props.reload} />
-        <BenefitsSection />
-        <GallerySection />
-        <SelectionSection />
-        <FaqSection />
-        <CtaSection />
-      </main>
+      <main id="home-content">{main}</main>
       <SiteFooter />
     </div>
   )

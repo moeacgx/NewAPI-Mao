@@ -26,6 +26,7 @@ import {
   getModelModalities,
   getModelPriceSummary,
   getVendorName,
+  type ModelPriceSummary,
   type PricingModel,
   type PricingVendor,
 } from '../lib/pricing'
@@ -33,6 +34,8 @@ import {
 type FeaturedModelsProps = {
   state: PricingState
   reload: () => void
+  priceRate: number
+  usdExchangeRate: number
 }
 
 const SCENES = [
@@ -50,10 +53,70 @@ function sceneFor(name: string): string {
   return SCENES[hash]
 }
 
-function ModelCard(props: { model: PricingModel; vendors: PricingVendor[] }) {
+function PriceBlock(props: { summary: ModelPriceSummary | null }) {
+  const { t } = useTranslation()
+  const summary = props.summary
+  if (!summary) return null
+
+  if (summary.isSpecial) {
+    return (
+      <div className="wave-model-price wave-model-price-special">
+        <strong>{t('Special billing expression')}</strong>
+        <code>{summary.rawExpression}</code>
+      </div>
+    )
+  }
+
+  return (
+    <div className="wave-model-price">
+      <div className="wave-model-price-lines">
+        {summary.lines.map((line) => (
+          <span key={line.key} className="wave-model-price-line">
+            {line.label ? `${t(line.label)} ` : null}
+            <strong>{line.value}</strong>
+          </span>
+        ))}
+        {summary.rechargeLines.length > 0 ? (
+          <span className="wave-model-price-recharge">
+            {t('Recharge')}{' '}
+            {summary.rechargeLines.map((line) => (
+              <strong key={line.key}>{line.value}</strong>
+            ))}
+          </span>
+        ) : null}
+      </div>
+      <div className="wave-model-price-meta">
+        {summary.unitLabel ? (
+          <span>
+            / {summary.unitLabel === 'request' || summary.unitLabel === 'second'
+              ? t(summary.unitLabel)
+              : summary.unitLabel}
+          </span>
+        ) : null}
+        {summary.hasVariants ? <span>{t('from')}</span> : null}
+        {summary.tierCount > 1 ? (
+          <span>{t('{{count}} tiers', { count: summary.tierCount })}</span>
+        ) : null}
+        {Math.abs(summary.factor - 1) > 0.0005 ? (
+          <span className="wave-chip">×{summary.factorLabel}</span>
+        ) : null}
+      </div>
+    </div>
+  )
+}
+
+function ModelCard(props: {
+  model: PricingModel
+  vendors: PricingVendor[]
+  priceRate: number
+  usdExchangeRate: number
+}) {
   const { t } = useTranslation()
   const [copied, setCopied] = useState(false)
-  const price = getModelPriceSummary(props.model, t('request'), t('second'))
+  const summary = getModelPriceSummary(props.model, {
+    priceRate: props.priceRate,
+    usdExchangeRate: props.usdExchangeRate,
+  })
   const modalities = getModelModalities(props.model)
   const vendor = getVendorName(props.model, props.vendors)
 
@@ -96,17 +159,16 @@ function ModelCard(props: { model: PricingModel; vendors: PricingVendor[] }) {
           ) : null}
         </div>
       ) : null}
-      <div className="wave-model-price">
-        <strong>{price.primary}</strong>
-        <span>/ {price.unit}</span>
+      <PriceBlock summary={summary} />
+      <div className="wave-model-actions">
         <button
           type="button"
-          className="wave-icon-button"
-          style={{ marginInlineStart: 'auto', width: '2rem', height: '2rem' }}
+          className="wave-button wave-button-outline"
           aria-label={`${t('Copy')} ${props.model.model_name}`}
           onClick={copyName}
         >
           {copied ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
+          {copied ? t('Copied') : t('Copy')}
         </button>
       </div>
     </article>
@@ -170,6 +232,8 @@ export function FeaturedModels(props: FeaturedModelsProps) {
               key={model.model_name}
               model={model}
               vendors={vendors}
+              priceRate={props.priceRate}
+              usdExchangeRate={props.usdExchangeRate}
             />
           ))}
         </div>
