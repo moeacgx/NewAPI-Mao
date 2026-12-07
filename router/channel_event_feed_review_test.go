@@ -22,8 +22,10 @@ import (
 	awsadapter "github.com/QuantumNous/new-api/relay/channel/aws"
 	"github.com/QuantumNous/new-api/relay/channel/deepseek"
 	"github.com/QuantumNous/new-api/relay/channel/gemini"
+	openaiadapter "github.com/QuantumNous/new-api/relay/channel/openai"
 	pluginadapter "github.com/QuantumNous/new-api/relay/channel/task/jsplugin"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relay/helper"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
@@ -34,6 +36,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/bedrockruntime"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
+	"github.com/gorilla/websocket"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
@@ -203,6 +206,230 @@ func TestChannelEventReviewRejectsForeignAndRestoredLogStreams(t *testing.T) {
 	replayed, _ := readChannelFeedPage(t, engine, token, "?cursor="+diverged.RecoveryCursor, http.StatusOK)
 	require.Len(t, replayed.Events, 2)
 	assert.Equal(t, "reused-position", replayed.Events[1].EventID)
+}
+
+func TestChannelEventReviewMissingLogHeadIsUnavailable(t *testing.T) {
+	engine, db, _ := setupChannelEventReview(t)
+	_, root := issueFeatureRouterSession(t, common.RoleRootUser, "feed-missing")
+	_, token, err := service.CreateChannelEventGrant(t.Context(), service.ChannelEventGrantInput{
+		Name: "reader", ChannelEventFilter: model.ChannelEventFilter{Instances: []string{"review-node"}},
+	})
+	require.NoError(t, err)
+	require.NoError(t, db.Exec("DELETE FROM channel_event_feed_heads").Error)
+	response := sendChannelFeedRequest(engine, http.MethodGet, "/events", token, "")
+	require.Equal(t, http.StatusServiceUnavailable, response.Code)
+	assert.JSONEq(t, `{"error":"feed_unavailable"}`, response.Body.String())
+	response = sendChannelFeedRequest(engine, http.MethodGet, "/events", "cef.invalid", "")
+	assert.Equal(t, http.StatusUnauthorized, response.Code)
+	missing := sendChannelFeedRequest(engine, http.MethodPost, "/grants/"+strings.Repeat("f", 32)+"/revoke", root, "")
+	require.Equal(t, http.StatusNotFound, missing.Code)
+	assert.JSONEq(t, `{"error":"feed_grant_not_found"}`, missing.Body.String())
+	require.EventuallyWithT(t, func(collector *assert.CollectT) {
+		var audits int64
+		assert.NoError(collector, db.Model(&model.Log{}).Where("type = ?", model.LogTypeManage).Count(&audits).Error)
+		assert.EqualValues(collector, 1, audits)
+	}, 2*time.Second, 10*time.Millisecond)
+}
+
+func TestChannelEventReviewCaptureRevisionRequiresRecovery(t *testing.T) {
+	engine, db, group := setupChannelEventReview(t)
+	scope := model.ChannelEventScope{InstanceID: "review-node", GroupID: group.Id, ChannelID: 4, Source: "task", Result: "failure"}
+	require.NoError(t, model.AppendChannelAttemptEvents(t.Context(), db, []model.ChannelAttemptEvent{
+		{EventID: "old-attempt", RequestedModel: "fixture-old-model", ChannelEventScope: scope},
+	}))
+	_, token, err := service.CreateChannelEventGrant(t.Context(), service.ChannelEventGrantInput{
+		Name: "revision-reader", ChannelEventFilter: model.ChannelEventFilter{
+			Instances: []string{"review-node"}, Groups: []int{group.Id}, Sources: []string{"task"},
+		},
+	})
+	require.NoError(t, err)
+	old, _ := readChannelFeedPage(t, engine, token, "", http.StatusOK)
+	require.Len(t, old.Events, 1)
+	require.True(t, strings.HasPrefix(old.NextCursor, "v2."))
+	require.NoError(t, db.Exec("ALTER TABLE channel_event_feed_heads DROP COLUMN capture_revision").Error)
+	assert.Equal(t, http.StatusServiceUnavailable, sendChannelFeedRequest(engine, http.MethodGet, "/events", token, "").Code)
+	require.Error(t, model.AppendChannelAttemptEvents(t.Context(), db, []model.ChannelAttemptEvent{
+		{EventID: "unmigrated-write", ChannelEventScope: scope},
+	}))
+	require.NoError(t, model.MigrateChannelEventFeed(db))
+	conflict, response := readChannelFeedPage(t, engine, token, "?cursor="+old.NextCursor, http.StatusConflict)
+	assert.Equal(t, "stream_changed", conflict.Coverage.State)
+	assert.Empty(t, conflict.Events)
+	assert.Empty(t, conflict.NextCursor)
+	assert.Nil(t, conflict.Coverage.CommittedThrough)
+	assert.NotContains(t, response, "fixture-old-model")
+	require.True(t, strings.HasPrefix(conflict.RecoveryCursor, "v2."))
+	require.NoError(t, model.AppendChannelAttemptEvents(t.Context(), db, []model.ChannelAttemptEvent{
+		{EventID: "current-attempt", ChannelEventScope: scope},
+	}))
+	require.NoError(t, model.MigrateChannelEventFeed(db))
+	recovered, response := readChannelFeedPage(t, engine, token, "?cursor="+conflict.RecoveryCursor, http.StatusOK)
+	require.Len(t, recovered.Events, 1)
+	assert.Equal(t, "current-attempt", recovered.Events[0].EventID)
+	assert.Equal(t, "unsealed", recovered.Coverage.State)
+	assert.True(t, recovered.Coverage.CaptureUnverified)
+	assert.NotContains(t, response, "old-attempt")
+	assert.NotContains(t, response, "unmigrated-write")
+}
+
+func TestChannelEventReviewDoubaoUsesAuthorizedModel(t *testing.T) {
+	engine, db, group := setupChannelEventReview(t)
+	require.NoError(t, db.AutoMigrate(&model.Token{}, &model.ChannelGroupBinding{}, &model.Ability{}, &model.Task{},
+		&model.Model{}, &model.Vendor{}, &model.PromptAuditConfig{}, &model.PromptAuditEndpoint{}, &model.RequestArchiveConfig{},
+		&model.RequestArchiveTarget{}, &model.PromptAuditQueueState{}, &model.RequestArchiveQueueState{}))
+	previousMemory := common.MemoryCacheEnabled
+	common.MemoryCacheEnabled = false
+	previousPrices := ratio_setting.ModelPrice2JSONString()
+	const directModel = "fixture-doubao-model"
+	const alias = "fixture-model-alias"
+	const mapped = "fixture-doubao-deployment"
+	require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(`{"fixture-doubao-model":0.001,"fixture-model-alias":0.001}`))
+	t.Cleanup(func() {
+		common.MemoryCacheEnabled = previousMemory
+		require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(previousPrices))
+		model.InvalidatePricingCache()
+	})
+	user := model.User{Id: 700, Username: "fixture-doubao", Group: group.Code, Quota: 1000000,
+		Status: common.UserStatusEnabled, Setting: `{"billing_preference":"wallet_only"}`}
+	require.NoError(t, db.Create(&user).Error)
+	token := model.Token{Id: 700, UserId: user.Id, Name: "fixture-token", Key: "fixturevideostoken",
+		Status: common.TokenStatusEnabled, ExpiredTime: -1, RemainQuota: 1000000}
+	require.NoError(t, db.Create(&token).Error)
+	baseURL := "https://doubao-adapter-fixture.invalid"
+	target := model.Channel{Id: 18, Name: "fixture-channel", Type: constant.ChannelTypeDoubaoVideo, Key: "fixture-doubao-key", BaseURL: &baseURL,
+		Models: directModel + "," + alias, Group: group.Code, Status: common.ChannelStatusEnabled,
+		ModelMapping: common.GetPointer(`{"fixture-model-alias":"fixture-doubao-deployment"}`)}
+	require.NoError(t, db.Create(&target).Error)
+	require.NoError(t, db.Create(&model.ChannelGroupBinding{ChannelId: target.Id, GroupId: group.Id}).Error)
+	for _, name := range []string{directModel, alias} {
+		require.NoError(t, (&model.Model{ModelName: name, Status: 1}).Insert())
+		require.NoError(t, db.Create(&model.Ability{ChannelId: target.Id, Group: group.Code, GroupId: group.Id, Model: name, Enabled: true}).Error)
+	}
+	var wireModels []string
+	installChannelEventReviewTransport(t, func(req *http.Request) (*http.Response, error) {
+		assert.Equal(t, "/api/v3/contents/generations/tasks", req.URL.Path)
+		var payload struct {
+			Model      string `json:"model"`
+			Duration   int    `json:"duration"`
+			Resolution string `json:"resolution"`
+		}
+		require.NoError(t, common.DecodeJson(req.Body, &payload))
+		assert.Equal(t, 5, payload.Duration)
+		assert.Equal(t, "720p", payload.Resolution)
+		wireModels = append(wireModels, payload.Model)
+		return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"id":"fixture-upstream-task"}`))}, nil
+	})
+	startChannelEventReviewWriter(t, db)
+	SetVideoRouter(engine)
+	for _, name := range []string{directModel, alias} {
+		body := fmt.Sprintf(`{"model":%q,"prompt":"fixture prompt","seconds":"5","metadata":{"model":"fixture-exact-marker","MODEL":"fixture-upper-marker","Model":"fixture-mixed-marker","resolution":"720p"}}`, name)
+		req := httptest.NewRequest(http.MethodPost, "/v1/videos", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+token.Key)
+		recorder := httptest.NewRecorder()
+		engine.ServeHTTP(recorder, req)
+		require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
+	}
+	assert.Equal(t, []string{directModel, mapped}, wireModels)
+	service.ShutdownChannelMetrics()
+	_, feedToken, err := service.CreateChannelEventGrant(t.Context(), service.ChannelEventGrantInput{
+		Name: "reader", ChannelEventFilter: model.ChannelEventFilter{Instances: []string{"review-node"},
+			Sources: []string{"task"}, Results: []string{"success"}, Groups: []int{group.Id}},
+	})
+	require.NoError(t, err)
+	page, response := readChannelFeedPage(t, engine, feedToken, "", http.StatusOK)
+	require.Len(t, page.Events, 2)
+	assert.Equal(t, directModel, page.Events[0].RequestedModel)
+	assert.Equal(t, alias, page.Events[1].RequestedModel)
+	for index, event := range page.Events {
+		assert.Equal(t, wireModels[index], event.UpstreamModel)
+	}
+	assert.NotContains(t, response, "-marker")
+}
+
+func TestChannelEventReviewAzureUsesActualDeployment(t *testing.T) {
+	engine, db, group := setupChannelEventReview(t)
+	startChannelEventReviewWriter(t, db)
+	const logicalModel = "fixture.azure-model"
+	const overrideModel = "fixture-body-model"
+	target := &model.Channel{Id: 702, Type: constant.ChannelTypeAzure, Models: logicalModel}
+	type observedAzureRequest struct {
+		path, apiVersion, deployment, bodyModel string
+	}
+	observed := make(chan observedAzureRequest, 4)
+	installChannelEventReviewTransport(t, func(req *http.Request) (*http.Response, error) {
+		var payload struct {
+			Model string `json:"model"`
+		}
+		require.NoError(t, common.DecodeJson(req.Body, &payload))
+		observed <- observedAzureRequest{req.URL.Path, req.URL.Query().Get("api-version"), req.URL.Query().Get("deployment"), payload.Model}
+		return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{}`))}, nil
+	})
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		observed <- observedAzureRequest{path: request.URL.Path, apiVersion: request.URL.Query().Get("api-version"),
+			deployment: request.URL.Query().Get("deployment")}
+		upgrader := websocket.Upgrader{}
+		conn, err := upgrader.Upgrade(writer, request, nil)
+		if err == nil {
+			_ = conn.Close()
+		}
+	}))
+	t.Cleanup(server.Close)
+	scenarios := []struct {
+		mode       int
+		stream     bool
+		created    int64
+		deployment string
+		path       string
+	}{
+		{relayconstant.RelayModeChatCompletions, false, constant.AzureNoRemoveDotTime - 1, "fixtureazure-model", "/openai/deployments/fixtureazure-model/chat/completions"},
+		{relayconstant.RelayModeChatCompletions, true, constant.AzureNoRemoveDotTime, logicalModel, "/openai/deployments/" + logicalModel + "/chat/completions"},
+		{relayconstant.RelayModeRealtime, false, constant.AzureNoRemoveDotTime - 1, "fixtureazure-model", "/openai/realtime"},
+	}
+	for _, scenario := range scenarios {
+		request, _ := gin.CreateTestContext(httptest.NewRecorder())
+		request.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+		common.SetContextKey(request, constant.ContextKeySelectedChannel, target)
+		common.SetContextKey(request, constant.ContextKeySelectedChannelGroup, group.Code)
+		common.SetContextKey(request, constant.ContextKeySelectedChannelGroupID, group.Id)
+		service.BeginChannelMetricRequest(request)
+		info := &relaycommon.RelayInfo{OriginModelName: logicalModel, UsingGroup: group.Code, RelayFormat: types.RelayFormatOpenAI,
+			RelayMode: scenario.mode, IsStream: scenario.stream, DisablePing: true, RequestURLPath: "/v1/chat/completions?ignored=value",
+			ChannelMeta: &relaycommon.ChannelMeta{ChannelType: target.Type, ChannelCreateTime: scenario.created, ChannelBaseUrl: server.URL,
+				ApiVersion: "fixture-version", ApiKey: "fixture-key", UpstreamModelName: logicalModel,
+				ParamOverride: map[string]any{"model": overrideModel}}}
+		service.BindChannelMetricRelayInfo(request, info)
+		service.BeginChannelMetricAttempt(request, info, target.Id, "", target.Type)
+		body, err := relaycommon.ApplyParamOverrideWithRelayInfo([]byte(`{"model":"fixture.azure-model"}`), info)
+		require.NoError(t, err)
+		response, err := (&openaiadapter.Adaptor{}).DoRequest(request, info, bytes.NewReader(body))
+		require.NoError(t, err)
+		if scenario.mode == relayconstant.RelayModeRealtime {
+			require.NoError(t, response.(*websocket.Conn).Close())
+		} else {
+			require.NoError(t, response.(*http.Response).Body.Close())
+		}
+		service.FinishChannelMetricAttempt(request, info, nil, false, "")
+		wire := <-observed
+		assert.Equal(t, scenario.path, wire.path)
+		assert.Equal(t, "fixture-version", wire.apiVersion)
+		if scenario.mode == relayconstant.RelayModeRealtime {
+			assert.Equal(t, scenario.deployment, wire.deployment)
+		} else {
+			assert.Equal(t, overrideModel, wire.bodyModel)
+		}
+	}
+	service.ShutdownChannelMetrics()
+	_, token, err := service.CreateChannelEventGrant(t.Context(), service.ChannelEventGrantInput{
+		Name: "reader", ChannelEventFilter: model.ChannelEventFilter{Instances: []string{"review-node"}, Results: []string{"success"}},
+	})
+	require.NoError(t, err)
+	page, _ := readChannelFeedPage(t, engine, token, "", http.StatusOK)
+	require.Len(t, page.Events, len(scenarios))
+	for index, event := range page.Events {
+		assert.Equal(t, logicalModel, event.RequestedModel)
+		assert.Equal(t, scenarios[index].deployment, event.UpstreamModel)
+	}
 }
 
 type channelEventReviewTransport func(*http.Request) (*http.Response, error)

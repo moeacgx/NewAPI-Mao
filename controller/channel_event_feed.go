@@ -14,7 +14,6 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
-	"gorm.io/gorm"
 )
 
 func channelEventFeedError(c *gin.Context, err error) {
@@ -29,7 +28,7 @@ func channelEventFeedError(c *gin.Context, err error) {
 		status, code = http.StatusBadRequest, "invalid_feed_cursor"
 	case errors.Is(err, service.ErrChannelEventGrantChanged):
 		status, code = http.StatusConflict, "feed_grant_changed"
-	case errors.Is(err, gorm.ErrRecordNotFound):
+	case errors.Is(err, service.ErrChannelEventGrantNotFound):
 		status, code = http.StatusNotFound, "feed_grant_not_found"
 	}
 	c.JSON(status, gin.H{"error": code})

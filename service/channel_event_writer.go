@@ -61,16 +61,19 @@ func newChannelEventID() string {
 }
 
 func (writer *channelEventWriter) record(c *gin.Context, sample channelmetrics.Sample,
-	traceID string, failure channelMetricFailureDraft, calls []channelMetricCallState, streamErr error,
+	traceID string, failure channelMetricFailureDraft, attempt *channelMetricAttemptState, localTaskFailure bool,
 ) {
+	calls, streamErr := attempt.calls, attempt.upstreamStreamErr
+	businessFailed := sample.UpstreamStarted && attempt.taskBusinessFailed
 	result := "failure"
 	switch {
 	case !sample.UpstreamStarted:
 		result = "not_sent"
-	case sample.Outcome == channelmetrics.OutcomeSuccess && streamErr == nil:
-		result = "success"
-	case sample.Outcome == channelmetrics.OutcomeClientCancelled:
+	case businessFailed:
+	case sample.Outcome == channelmetrics.OutcomeClientCancelled || errors.Is(streamErr, context.Canceled):
 		result = "cancelled"
+	case sample.Outcome == channelmetrics.OutcomeSuccess && streamErr == nil && !localTaskFailure:
+		result = "success"
 	}
 	event := model.ChannelAttemptEvent{
 		EventID: newChannelEventID(), TraceID: traceID, OccurredAtMS: sample.OccurredAt.UnixMilli(),
@@ -80,6 +83,12 @@ func (writer *channelEventWriter) record(c *gin.Context, sample channelmetrics.S
 		},
 		Outcome: string(sample.Outcome), FailureOwner: string(sample.FailureOwner), ErrorStage: string(sample.ErrorStage),
 		FailureType: failure.issueType, UpstreamStarted: sample.UpstreamStarted, RetryPlanned: sample.RetryPlanned,
+	}
+	if result == "cancelled" {
+		event.Outcome, event.FailureOwner, event.FailureType = string(channelmetrics.OutcomeClientCancelled), string(channelmetrics.FailureOwnerClient), "client_cancelled"
+		if errors.Is(streamErr, context.Canceled) {
+			event.ErrorStage = string(channelmetrics.ErrorStageStream)
+		}
 	}
 	selected, ok := common.GetContextKeyType[*model.Channel](c, constant.ContextKeySelectedChannel)
 	if ok && selected != nil && selected.Id == event.ChannelID {
@@ -123,6 +132,12 @@ func (writer *channelEventWriter) record(c *gin.Context, sample channelmetrics.S
 		}
 		if result == "failure" {
 			switch {
+			case businessFailed:
+				event.Outcome, event.FailureOwner = "task_failure", string(channelmetrics.FailureOwnerChannel)
+				event.FailureType, event.ErrorStage = "task_failed", string(channelmetrics.ErrorStageUpstream)
+			case localTaskFailure:
+				event.Outcome, event.FailureOwner = string(channelmetrics.OutcomeLocalError), string(channelmetrics.FailureOwnerGateway)
+				event.FailureType, event.ErrorStage = "gateway_error", string(channelmetrics.ErrorStageSettlement)
 			case event.UpstreamStatus == http.StatusTooManyRequests:
 				event.Outcome, event.FailureOwner = string(channelmetrics.OutcomeHTTPError), string(channelmetrics.FailureOwnerChannel)
 				event.FailureType, event.ErrorStage = "rate_limit", string(channelmetrics.ErrorStageUpstream)

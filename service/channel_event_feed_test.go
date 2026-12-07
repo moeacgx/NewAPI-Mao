@@ -26,8 +26,8 @@ func TestChannelEventWriterRetainsFailedBatchAndPublishesScopedLoss(t *testing.T
 	sample.UpstreamStarted = true
 	sample.TrafficSource = channelmetrics.TrafficSourceRelay
 	request := newChannelMetricTestContext(t, "合成请求")
-	writer.record(request, sample, newChannelEventID(), channelMetricFailureDraft{}, nil, nil)
-	writer.record(request, sample, newChannelEventID(), channelMetricFailureDraft{}, nil, nil)
+	writer.record(request, sample, newChannelEventID(), channelMetricFailureDraft{}, &channelMetricAttemptState{}, false)
+	writer.record(request, sample, newChannelEventID(), channelMetricFailureDraft{}, &channelMetricAttemptState{}, false)
 
 	blocked := true
 	writeFailure := errors.New("合成写入故障")

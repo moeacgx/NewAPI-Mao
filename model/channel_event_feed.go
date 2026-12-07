@@ -3,6 +3,7 @@ package model
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"time"
 
 	"github.com/google/uuid"
@@ -11,6 +12,9 @@ import (
 )
 
 const ChannelEventRetention = 72 * time.Hour
+const channelEventCaptureRevision = 2
+
+var errChannelEventCaptureRevision = errors.New("channel event feed capture revision unavailable")
 
 type ChannelEventScope struct {
 	InstanceID string `gorm:"size:63;not null;index:idx_attempt_feed_scope,priority:1" json:"instance_id"`
@@ -44,6 +48,7 @@ type ChannelAttemptEvent struct {
 type channelEventFeedHead struct {
 	ID              int    `gorm:"primaryKey;autoIncrement:false"`
 	StreamID        string `gorm:"size:36"`
+	CaptureRevision int
 	InitialPosition int64
 	LastPosition    int64 `gorm:"not null"`
 	LastReadTimeMS  int64 `gorm:"not null"`
@@ -99,11 +104,16 @@ func MigrateChannelEventFeed(db *gorm.DB) error {
 	}
 	return db.Transaction(func(tx *gorm.DB) error {
 		streamID := uuid.NewString()
-		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&channelEventFeedHead{ID: 1, StreamID: streamID}).Error; err != nil {
+		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&channelEventFeedHead{
+			ID: 1, StreamID: streamID, CaptureRevision: channelEventCaptureRevision,
+		}).Error; err != nil {
 			return err
 		}
-		return tx.Model(&channelEventFeedHead{}).Where("id = ? AND (stream_id IS NULL OR stream_id = '')", 1).
-			UpdateColumns(map[string]any{"stream_id": streamID, "initial_position": gorm.Expr("last_position")}).Error
+		return tx.Model(&channelEventFeedHead{}).
+			Where("id = ? AND (stream_id IS NULL OR stream_id = '' OR capture_revision IS NULL OR capture_revision < ?)", 1, channelEventCaptureRevision).
+			UpdateColumns(map[string]any{
+				"stream_id": streamID, "initial_position": gorm.Expr("last_position"), "capture_revision": channelEventCaptureRevision,
+			}).Error
 	})
 }
 
@@ -120,6 +130,9 @@ func AppendChannelAttemptEvents(ctx context.Context, db *gorm.DB, events []Chann
 		var head channelEventFeedHead
 		if err := tx.First(&head, 1).Error; err != nil {
 			return err
+		}
+		if head.StreamID == "" || head.CaptureRevision != channelEventCaptureRevision {
+			return errChannelEventCaptureRevision
 		}
 		availableAt := max(time.Now().UnixMilli(), head.LastReadTimeMS)
 		first := head.LastPosition - int64(len(events)) + 1
@@ -157,6 +170,9 @@ func ReadChannelAttemptEvents(ctx context.Context, db *gorm.DB, filter ChannelEv
 		var head channelEventFeedHead
 		if err := tx.First(&head, 1).Error; err != nil {
 			return err
+		}
+		if head.StreamID == "" || head.CaptureRevision != channelEventCaptureRevision {
+			return errChannelEventCaptureRevision
 		}
 		page.StreamID, page.Head = head.StreamID, head.LastPosition
 		if err := filter.match(tx.Model(&channelEventFeedTrim{})).Where("position_id > ?", head.InitialPosition).

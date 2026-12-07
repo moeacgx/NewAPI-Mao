@@ -24,10 +24,11 @@ import (
 )
 
 var (
-	ErrChannelEventUnauthorized = errors.New("invalid_feed_credential")
-	ErrChannelEventFilter       = errors.New("invalid_feed_filter")
-	ErrChannelEventCursor       = errors.New("invalid_feed_cursor")
-	ErrChannelEventGrantChanged = errors.New("feed_grant_changed")
+	ErrChannelEventUnauthorized  = errors.New("invalid_feed_credential")
+	ErrChannelEventFilter        = errors.New("invalid_feed_filter")
+	ErrChannelEventCursor        = errors.New("invalid_feed_cursor")
+	ErrChannelEventGrantChanged  = errors.New("feed_grant_changed")
+	ErrChannelEventGrantNotFound = errors.New("feed_grant_not_found")
 )
 
 const ChannelEventCredentialPrefix = "cef."
@@ -221,7 +222,7 @@ func ListChannelEventGrants(ctx context.Context, after string) ([]ChannelEventGr
 
 func MutateChannelEventGrant(ctx context.Context, grantID string, input *ChannelEventGrantInput, action string) (ChannelEventGrantView, string, error) {
 	if !validChannelEventHex(grantID, 16) {
-		return ChannelEventGrantView{}, "", gorm.ErrRecordNotFound
+		return ChannelEventGrantView{}, "", ErrChannelEventGrantNotFound
 	}
 	fields := map[string]any{"generation": gorm.Expr("generation + 1")}
 	token := ""
@@ -248,7 +249,7 @@ func MutateChannelEventGrant(ctx context.Context, grantID string, input *Channel
 			return update.Error
 		}
 		if update.RowsAffected == 0 {
-			return gorm.ErrRecordNotFound
+			return ErrChannelEventGrantNotFound
 		}
 		return tx.Take(&grant, "id = ?", grantID).Error
 	})
