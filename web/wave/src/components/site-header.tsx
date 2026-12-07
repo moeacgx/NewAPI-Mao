@@ -81,121 +81,118 @@ export function SiteHeader(props: SiteHeaderProps) {
     : []
 
   return (
-    <>
-      <div className="wave-announcement">
-        <span>{t('Unified access to leading AI models through one API.')}</span>
-        <a href="#featured-models">{t('Compare models')}</a>
-      </div>
-      <header className="wave-site-header" data-scrolled={scrolled}>
-        <div className="wave-container wave-header-inner">
-          <Brand />
-          <nav className="wave-nav" aria-label={t('Features')}>
-            <div className="wave-nav-menu" ref={modelsRef}>
-              <button
-                type="button"
-                className="wave-nav-link"
-                aria-expanded={modelsOpen}
-                aria-controls="wave-models-menu"
-                onClick={() => setModelsOpen((open) => !open)}
-              >
-                {t('Models')}
-                <ChevronDown size={16} aria-hidden="true" />
-              </button>
-              {modelsOpen && (
-                <div className="wave-nav-panel" id="wave-models-menu">
-                  <a href="#featured-models" onClick={() => setModelsOpen(false)}>
-                    <strong>{t('Featured models')}</strong>
-                    <span>{t('Compare models')}</span>
-                  </a>
-                  <a href="#wave-selection" onClick={() => setModelsOpen(false)}>
-                    <strong>{t('Model capabilities')}</strong>
-                    <span>{t('Compare models by capability and pick the right endpoint for the job.')}</span>
-                  </a>
-                </div>
-              )}
-            </div>
-            {NAV_LINKS.filter((link) => link.key !== 'Models').map((link) => (
-              <a key={link.href} className="wave-nav-link" href={link.href}>
-                {t(link.key)}
-              </a>
-            ))}
-          </nav>
-          <div className="wave-header-actions">
-            <div className="wave-search" ref={searchRef}>
-              <button
-                type="button"
-                className="wave-icon-button"
-                aria-label={t('Search models')}
-                aria-expanded={searchOpen}
-                onClick={() => setSearchOpen((open) => !open)}
-              >
-                <Search size={18} aria-hidden="true" />
-              </button>
-              {searchOpen && (
-                <div className="wave-search-panel">
-                  <input
-                    ref={searchInputRef}
-                    className="wave-search-input"
-                    type="search"
-                    value={query}
-                    placeholder={t('Search models')}
-                    aria-label={t('Search models')}
-                    onChange={(event) => setQuery(event.target.value)}
-                  />
-                  {normalizedQuery &&
-                    (results.length > 0 ? (
-                      <ul className="wave-search-results">
-                        {results.map((model) => (
-                          <li key={model.model_name}>
-                            <a href="#featured-models" onClick={() => setSearchOpen(false)}>
-                              <span>{model.model_name}</span>
-                              <span>{getVendorName(model, props.vendors)}</span>
-                            </a>
-                          </li>
-                        ))}
-                      </ul>
-                    ) : (
-                      <p className="wave-search-empty">{t('No models available yet.')}</p>
-                    ))}
-                </div>
-              )}
-            </div>
+    <header className="wave-site-header" data-scrolled={scrolled}>
+      <div className="wave-container wave-header-inner">
+        <Brand />
+        <nav className="wave-nav" aria-label={t('Features')}>
+          <div className="wave-nav-menu" ref={modelsRef}>
+            <button
+              type="button"
+              className="wave-nav-link"
+              aria-expanded={modelsOpen}
+              aria-controls="wave-models-menu"
+              onClick={() => setModelsOpen((open) => !open)}
+            >
+              {t('Models')}
+              <ChevronDown size={16} aria-hidden="true" />
+            </button>
+            {modelsOpen && (
+              <div className="wave-nav-panel" id="wave-models-menu">
+                <a href="#featured-models" onClick={() => setModelsOpen(false)}>
+                  <strong>{t('Featured models')}</strong>
+                  <span>{t('Compare models')}</span>
+                </a>
+                <a href="#wave-selection" onClick={() => setModelsOpen(false)}>
+                  <strong>{t('Model capabilities')}</strong>
+                  <span>{t('Compare models by capability and pick the right endpoint for the job.')}</span>
+                </a>
+              </div>
+            )}
+          </div>
+          {NAV_LINKS.filter((link) => link.key !== 'Models').map((link) => (
+            <a key={link.href} className="wave-nav-link" href={link.href}>
+              {t(link.key)}
+            </a>
+          ))}
+        </nav>
+        <div className="wave-header-actions">
+          <div className="wave-search" ref={searchRef}>
             <button
               type="button"
               className="wave-icon-button"
-              aria-label={t('Toggle theme')}
-              onClick={toggle}
+              aria-label={t('Search models')}
+              aria-expanded={searchOpen}
+              onClick={() => setSearchOpen((open) => !open)}
             >
-              {theme === 'dark' ? (
-                <Sun size={18} aria-hidden="true" />
-              ) : (
-                <Moon size={18} aria-hidden="true" />
-              )}
+              <Search size={18} aria-hidden="true" />
             </button>
-            <LanguageSwitcher />
-            <button
-              type="button"
-              className="wave-icon-button wave-mobile-menu"
-              aria-label={mobileOpen ? t('Close menu') : t('Open menu')}
-              aria-expanded={mobileOpen}
-              onClick={() => setMobileOpen((open) => !open)}
-            >
-              {mobileOpen ? <X size={18} aria-hidden="true" /> : <Menu size={18} aria-hidden="true" />}
-            </button>
+            {searchOpen && (
+              <div className="wave-search-panel">
+                <input
+                  ref={searchInputRef}
+                  className="wave-search-input"
+                  type="search"
+                  value={query}
+                  placeholder={t('Search models')}
+                  aria-label={t('Search models')}
+                  onChange={(event) => setQuery(event.target.value)}
+                />
+                {normalizedQuery &&
+                  (results.length > 0 ? (
+                    <ul className="wave-search-results">
+                      {results.map((model) => (
+                        <li key={model.model_name}>
+                          <a href="#featured-models" onClick={() => setSearchOpen(false)}>
+                            <span>{model.model_name}</span>
+                            <span>{getVendorName(model, props.vendors)}</span>
+                          </a>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="wave-search-empty">{t('No models available yet.')}</p>
+                  ))}
+              </div>
+            )}
           </div>
+          <button
+            type="button"
+            className="wave-icon-button"
+            aria-label={t('Toggle theme')}
+            onClick={toggle}
+          >
+            {theme === 'dark' ? (
+              <Sun size={18} aria-hidden="true" />
+            ) : (
+              <Moon size={18} aria-hidden="true" />
+            )}
+          </button>
+          <LanguageSwitcher />
+          <a className="wave-button wave-button-gold" href="#featured-models">
+            {t('Explore models')}
+          </a>
+          <button
+            type="button"
+            className="wave-icon-button wave-mobile-menu"
+            aria-label={mobileOpen ? t('Close menu') : t('Open menu')}
+            aria-expanded={mobileOpen}
+            onClick={() => setMobileOpen((open) => !open)}
+          >
+            {mobileOpen ? <X size={18} aria-hidden="true" /> : <Menu size={18} aria-hidden="true" />}
+          </button>
         </div>
-        {mobileOpen && (
-          <nav className="wave-container" aria-label={t('Open menu')}>
-            <div className="wave-nav-panel" style={{ position: 'static', marginBottom: '1rem' }}>
-              {NAV_LINKS.map((link) => (
-                <a key={link.href} href={link.href} onClick={() => setMobileOpen(false)}>
-                  <strong>{t(link.key)}</strong>
-                </a>
-              ))}
-            </div>
-          </nav>
-        )}
-      </header>
-    </>
+      </div>
+      {mobileOpen && (
+        <nav className="wave-container" aria-label={t('Open menu')}>
+          <div className="wave-nav-panel" style={{ position: 'static', marginBottom: '1rem' }}>
+            {NAV_LINKS.map((link) => (
+              <a key={link.href} href={link.href} onClick={() => setMobileOpen(false)}>
+                <strong>{t(link.key)}</strong>
+              </a>
+            ))}
+          </div>
+        </nav>
+      )}
+    </header>
   )
 }

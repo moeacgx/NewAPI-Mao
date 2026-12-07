@@ -20,29 +20,29 @@ For commercial licensing, please contact support@quantumnous.com
 import { ArrowUpRight } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
+import ctaBackground from '../assets/cta-bg.svg'
+
 export function CtaSection() {
   const { t } = useTranslation()
 
   return (
-    <section className="wave-section" id="wave-cta">
+    <section className="wave-cta" id="wave-cta">
+      <img src={ctaBackground} alt="" />
       <div className="wave-container">
-        <div className="wave-cta">
-          <span className="wave-cta-image wave-scene-4" aria-hidden="true" />
-          <h2>{t('Start with one API key.')}</h2>
-          <p>
-            {t(
-              'Create an account, generate a key and make your first request in minutes.'
-            )}
-          </p>
-          <div className="wave-button-row">
-            <a className="wave-button wave-button-accent" href="#featured-models">
-              {t('Compare models')}
-              <ArrowUpRight size={18} aria-hidden="true" />
-            </a>
-            <a className="wave-button wave-button-glass" href="#featured-models">
-              {t('Compare models')}
-            </a>
-          </div>
+        <h2>{t('Your next idea starts here.')}</h2>
+        <p>
+          {t(
+            'Create with the models you need, connected through one gateway.'
+          )}
+        </p>
+        <div className="wave-button-row">
+          <a className="wave-button wave-button-gold" href="#featured-models">
+            {t('Compare models')}
+            <ArrowUpRight aria-hidden="true" />
+          </a>
+          <a className="wave-button wave-button-outline" href="#wave-workspace">
+            {t('Read the API guide')}
+          </a>
         </div>
       </div>
     </section>

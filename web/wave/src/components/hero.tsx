@@ -21,6 +21,11 @@ import { ArrowUpRight, Pause, Play } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import hero1 from '../assets/hero-1.svg'
+import hero2 from '../assets/hero-2.svg'
+import hero3 from '../assets/hero-3.svg'
+import hero4 from '../assets/hero-4.svg'
+
 type HeroSlide = {
   index: string
   announcementKey: string
@@ -30,7 +35,7 @@ type HeroSlide = {
   secondaryKey: string
   primaryHref: string
   secondaryHref: string
-  scene: string
+  image: string
 }
 
 const SLIDES: HeroSlide[] = [
@@ -44,7 +49,7 @@ const SLIDES: HeroSlide[] = [
     secondaryKey: 'Read the API guide',
     primaryHref: '#featured-models',
     secondaryHref: '#wave-workspace',
-    scene: 'wave-scene-1',
+    image: hero1,
   },
   {
     index: '02',
@@ -56,7 +61,7 @@ const SLIDES: HeroSlide[] = [
     secondaryKey: 'Model capabilities',
     primaryHref: '#featured-models',
     secondaryHref: '#wave-selection',
-    scene: 'wave-scene-2',
+    image: hero2,
   },
   {
     index: '03',
@@ -68,7 +73,7 @@ const SLIDES: HeroSlide[] = [
     secondaryKey: 'Read the API guide',
     primaryHref: '#wave-workspace',
     secondaryHref: '#wave-workspace',
-    scene: 'wave-scene-3',
+    image: hero3,
   },
   {
     index: '04',
@@ -77,10 +82,10 @@ const SLIDES: HeroSlide[] = [
     descriptionKey:
       'Each request is charged from the model ratio and group ratio configured for your account.',
     primaryKey: 'Compare models',
-    secondaryKey: 'Sign in',
+    secondaryKey: 'Model capabilities',
     primaryHref: '#featured-models',
-    secondaryHref: '#wave-workspace',
-    scene: 'wave-scene-4',
+    secondaryHref: '#wave-selection',
+    image: hero4,
   },
 ]
 
@@ -110,11 +115,11 @@ export function Hero() {
       <div className="wave-hero-images" aria-hidden="true">
         {SLIDES.map((item, index) => (
           <div
-            key={item.scene}
+            key={item.index}
             className="wave-hero-media"
             data-active={index === active}
           >
-            <span className={item.scene} />
+            <img src={item.image} alt="" />
           </div>
         ))}
       </div>
@@ -139,41 +144,42 @@ export function Hero() {
                 <h2 className="wave-hero-title">{t(item.titleKey)}</h2>
                 <p>{t(item.descriptionKey)}</p>
                 <div className="wave-button-row">
-                  <a className="wave-button wave-button-accent" href={item.primaryHref}>
+                  <a className="wave-button wave-button-gold" href={item.primaryHref}>
                     {t(item.primaryKey)}
-                    <ArrowUpRight size={18} aria-hidden="true" />
+                    <ArrowUpRight aria-hidden="true" />
                   </a>
-                  <a className="wave-button wave-button-glass" href={item.secondaryHref}>
+                  <a className="wave-button wave-button-outline" href={item.secondaryHref}>
                     {t(item.secondaryKey)}
-                    <ArrowUpRight size={18} aria-hidden="true" />
+                    <ArrowUpRight aria-hidden="true" />
                   </a>
                 </div>
               </div>
             ))}
           </div>
         </div>
-        <div className="wave-hero-thumbs">
-          {SLIDES.map((item, index) => (
-            <button
-              key={item.index}
-              type="button"
-              className="wave-hero-thumb"
-              data-active={index === active}
-              aria-label={t(item.titleKey)}
-              aria-pressed={index === active}
-              onClick={() => setActive(index)}
-            >
-              <span className={item.scene} aria-hidden="true" />
-            </button>
-          ))}
+        <div className="wave-hero-side">
+          <div className="wave-hero-thumbs">
+            {SLIDES.map((item, index) => (
+              <button
+                key={item.index}
+                type="button"
+                className="wave-hero-thumb"
+                data-active={index === active}
+                aria-label={t(item.titleKey)}
+                aria-pressed={index === active}
+                onClick={() => setActive(index)}
+              >
+                <img src={item.image} alt="" />
+              </button>
+            ))}
+          </div>
           <button
             type="button"
             className="wave-hero-autoplay"
-            aria-label={playing ? 'Pause slideshow' : 'Play slideshow'}
+            aria-label={playing ? t('Pause slideshow') : t('Play slideshow')}
             onClick={() => setPlaying((value) => !value)}
           >
             {playing ? <Pause size={14} aria-hidden="true" /> : <Play size={14} aria-hidden="true" />}
-            {playing ? t('Pause slideshow') : t('Play slideshow')}
           </button>
         </div>
       </div>

@@ -49,9 +49,16 @@ export function FaqSection() {
     <section className="wave-section" id="wave-faq">
       <div className="wave-container">
         <div className="wave-faq-layout">
-          <div className="wave-section-heading">
+          <div className="wave-faq-intro">
             <p className="wave-eyebrow">{t('FAQ')}</p>
-            <h2 className="wave-section-title">{t('Common questions')}</h2>
+            <h2 className="wave-section-title">
+              {t('A little clarity, before you begin.')}
+            </h2>
+            <p>
+              {t(
+                'Everything you need to start building, from keys and models to billing and support.'
+              )}
+            </p>
           </div>
           <div className="wave-faq-list">
             {FAQ_ITEMS.map((item) => (

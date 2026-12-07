@@ -17,10 +17,11 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 
-import { Check, ChevronLeft, ChevronRight, Copy } from 'lucide-react'
-import { useRef, useState } from 'react'
+import { Check, Copy } from 'lucide-react'
+import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import modelPlaceholder from '../assets/model-placeholder.svg'
 import type { PricingState } from '../hooks/use-pricing'
 import {
   getModelModalities,
@@ -38,22 +39,17 @@ type FeaturedModelsProps = {
   usdExchangeRate: number
 }
 
-const SCENES = [
-  'wave-scene-1',
-  'wave-scene-2',
-  'wave-scene-3',
-  'wave-scene-4',
-]
+const FILTERS = [
+  { key: 'all', label: 'All' },
+  { key: 'text', label: 'Text' },
+  { key: 'image', label: 'Image' },
+  { key: 'video', label: 'Video' },
+  { key: 'audio', label: 'Audio' },
+] as const
 
-function sceneFor(name: string): string {
-  let hash = 0
-  for (let index = 0; index < name.length; index += 1) {
-    hash = (hash + name.charCodeAt(index)) % SCENES.length
-  }
-  return SCENES[hash]
-}
+type FilterKey = (typeof FILTERS)[number]['key']
 
-function PriceBlock(props: { summary: ModelPriceSummary | null }) {
+function PriceBlock(props: { summary: ModelPriceSummary | null; discount: string }) {
   const { t } = useTranslation()
   const summary = props.summary
   if (!summary) return null
@@ -97,9 +93,7 @@ function PriceBlock(props: { summary: ModelPriceSummary | null }) {
         {summary.tierCount > 1 ? (
           <span>{t('{{count}} tiers', { count: summary.tierCount })}</span>
         ) : null}
-        {Math.abs(summary.factor - 1) > 0.0005 ? (
-          <span className="wave-chip">×{summary.factorLabel}</span>
-        ) : null}
+        {props.discount ? <span className="wave-chip">{props.discount}</span> : null}
       </div>
     </div>
   )
@@ -119,6 +113,9 @@ function ModelCard(props: {
   })
   const modalities = getModelModalities(props.model)
   const vendor = getVendorName(props.model, props.vendors)
+  const factor = summary?.factor ?? 1
+  const discount = factor < 0.9995 ? `-${Math.round((1 - factor) * 100)}%` : ''
+  const mark = (vendor || props.model.model_name).slice(0, 2)
 
   const copyName = async () => {
     try {
@@ -133,10 +130,11 @@ function ModelCard(props: {
   return (
     <article className="wave-model-card">
       <div className="wave-model-art">
-        <span className={sceneFor(props.model.model_name)} aria-hidden="true" />
+        <img src={modelPlaceholder} alt="" />
         <span className="wave-model-mark" aria-hidden="true">
-          {props.model.model_name.slice(0, 2)}
+          {mark}
         </span>
+        {discount ? <span className="wave-model-discount">{discount}</span> : null}
       </div>
       <div className="wave-model-info">
         <h3>{props.model.model_name}</h3>
@@ -159,15 +157,15 @@ function ModelCard(props: {
           ) : null}
         </div>
       ) : null}
-      <PriceBlock summary={summary} />
+      <PriceBlock summary={summary} discount="" />
       <div className="wave-model-actions">
         <button
           type="button"
-          className="wave-button wave-button-outline"
+          className="wave-button wave-button-outline-light"
           aria-label={`${t('Copy')} ${props.model.model_name}`}
           onClick={copyName}
         >
-          {copied ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
+          {copied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
           {copied ? t('Copied') : t('Copy')}
         </button>
       </div>
@@ -199,15 +197,16 @@ function formatContext(value: number): string {
 
 export function FeaturedModels(props: FeaturedModelsProps) {
   const { t } = useTranslation()
-  const trackRef = useRef<HTMLDivElement>(null)
-
-  const scrollBy = (direction: 1 | -1) => {
-    const track = trackRef.current
-    if (!track) return
-    track.scrollBy({ left: direction * track.clientWidth * 0.8, behavior: 'smooth' })
-  }
+  const [filter, setFilter] = useState<FilterKey>('all')
 
   const ready = props.state.status === 'ready' ? props.state.data : null
+  const vendors = ready?.vendors ?? []
+  const models = useMemo(() => {
+    const list = ready?.data ?? []
+    if (filter === 'all') return list
+    return list.filter((model) => getModelModalities(model).includes(filter))
+  }, [ready, filter])
+
   let body
   if (props.state.status === 'loading') {
     body = <div className="wave-state">{t('Loading models…')}</div>
@@ -215,64 +214,58 @@ export function FeaturedModels(props: FeaturedModelsProps) {
     body = (
       <div className="wave-state">
         <p>{t('Model data is unavailable right now.')}</p>
-        <button type="button" className="wave-button wave-button-outline" onClick={props.reload}>
+        <button type="button" className="wave-button wave-button-outline-light" onClick={props.reload}>
           {t('Try again')}
         </button>
       </div>
     )
-  } else if (ready.data.length === 0) {
+  } else if (models.length === 0) {
     body = <div className="wave-state">{t('No models available yet.')}</div>
   } else {
-    const vendors = ready.vendors ?? []
     body = (
-      <div className="wave-model-carousel">
-        <div className="wave-model-track" ref={trackRef}>
-          {ready.data.slice(0, 12).map((model) => (
-            <ModelCard
-              key={model.model_name}
-              model={model}
-              vendors={vendors}
-              priceRate={props.priceRate}
-              usdExchangeRate={props.usdExchangeRate}
-            />
-          ))}
-        </div>
-        <div className="wave-model-controls">
-          <button
-            type="button"
-            className="wave-icon-button"
-            aria-label={t('Previous')}
-            onClick={() => scrollBy(-1)}
-          >
-            <ChevronLeft size={18} aria-hidden="true" />
-          </button>
-          <button
-            type="button"
-            className="wave-icon-button"
-            aria-label={t('Next')}
-            onClick={() => scrollBy(1)}
-          >
-            <ChevronRight size={18} aria-hidden="true" />
-          </button>
-        </div>
+      <div className="wave-model-grid">
+        {models.slice(0, 12).map((model) => (
+          <ModelCard
+            key={model.model_name}
+            model={model}
+            vendors={vendors}
+            priceRate={props.priceRate}
+            usdExchangeRate={props.usdExchangeRate}
+          />
+        ))}
       </div>
     )
   }
 
   return (
-    <section className="wave-section" id="featured-models">
+    <section className="wave-section wave-models-section" id="featured-models">
       <div className="wave-container">
-        <div className="wave-section-intro">
-          <div className="wave-section-heading">
-            <p className="wave-eyebrow">{t('Models')}</p>
-            <h2 className="wave-section-title">{t('Featured models')}</h2>
-            <p className="wave-section-description">
+        <div className="wave-section-heading">
+          <div>
+            <p className="wave-eyebrow">{t('Model catalog')}</p>
+            <h2>{t('Find the right model for your next idea')}</h2>
+            <p className="wave-section-description" style={{ marginInline: 0, textAlign: 'start' }}>
               {t(
-                'A live snapshot of models exposed by this site. Availability depends on the groups your account can use.'
+                'Browse available models and API access, all in one place. Availability depends on the groups your account can use.'
               )}
             </p>
           </div>
         </div>
+        {props.state.status === 'ready' && ready ? (
+          <div className="wave-filter-tabs" role="group" aria-label={t('Modality')}>
+            {FILTERS.map((item) => (
+              <button
+                key={item.key}
+                type="button"
+                className="wave-filter-tab"
+                aria-pressed={filter === item.key}
+                onClick={() => setFilter(item.key)}
+              >
+                {t(item.label)}
+              </button>
+            ))}
+          </div>
+        ) : null}
         {body}
       </div>
     </section>

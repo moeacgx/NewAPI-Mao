@@ -17,63 +17,30 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 
-import { AudioLines, Image, MessageSquare, Video } from 'lucide-react'
+import { ChevronRight, Compass } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-
-const CATEGORIES = [
-  {
-    key: 'Text generation',
-    description: 'Chat, completion, reasoning and structured output.',
-    icon: MessageSquare,
-  },
-  {
-    key: 'Image generation',
-    description: 'Text to image and image editing endpoints.',
-    icon: Image,
-  },
-  {
-    key: 'Video generation',
-    description: 'Text to video and image to video tasks.',
-    icon: Video,
-  },
-  {
-    key: 'Audio and speech',
-    description: 'Speech synthesis and transcription.',
-    icon: AudioLines,
-  },
-] as const
 
 export function SelectionSection() {
   const { t } = useTranslation()
 
   return (
-    <section className="wave-section" id="wave-selection" data-tone="surface">
+    <section className="wave-section wave-selection" id="wave-selection">
       <div className="wave-container">
-        <div className="wave-section-intro">
-          <div className="wave-section-heading">
-            <p className="wave-eyebrow">{t('Model capabilities')}</p>
-            <h2 className="wave-section-title">
-              {t('Compare models by capability and pick the right endpoint for the job.')}
-            </h2>
+        <a className="wave-selection-panel" href="#featured-models">
+          <Compass size={23} aria-hidden="true" />
+          <div>
+            <h3>
+              {t('Model Capabilities')}
+              <ChevronRight size={15} aria-hidden="true" />
+            </h3>
+            <p>
+              {t(
+                'Compare models by capability and choose the endpoint that fits the job.'
+              )}
+            </p>
           </div>
-          <a className="wave-section-link" href="#featured-models">
-            {t('Featured models')}
-          </a>
-        </div>
-        <div className="wave-category-grid">
-          {CATEGORIES.map((category) => {
-            const Icon = category.icon
-            return (
-              <a key={category.key} className="wave-category-card" href="#featured-models">
-                <span className="wave-category-icon" aria-hidden="true">
-                  <Icon size={20} />
-                </span>
-                <h3>{t(category.key)}</h3>
-                <p>{t(category.description)}</p>
-              </a>
-            )
-          })}
-        </div>
+          <ChevronRight size={18} aria-hidden="true" />
+        </a>
       </div>
     </section>
   )

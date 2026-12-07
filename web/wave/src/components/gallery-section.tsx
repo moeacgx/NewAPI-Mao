@@ -17,72 +17,79 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import gallery1 from '../assets/gallery-1.svg'
+import gallery2 from '../assets/gallery-2.svg'
+import gallery3 from '../assets/gallery-3.svg'
+import gallery4 from '../assets/gallery-4.svg'
+import gallery5 from '../assets/gallery-5.svg'
+
 const CARDS = [
-  {
-    key: 'Product copywriter',
-    description:
-      'Draft release notes and landing copy with a model you can swap at any time.',
-    scene: 'wave-scene-1',
-  },
-  {
-    key: 'Support assistant',
-    description:
-      'Answer customer questions with retrieval and a model routed by cost.',
-    scene: 'wave-scene-2',
-  },
-  {
-    key: 'Image pipeline',
-    description:
-      'Generate product shots and compare image models from one endpoint.',
-    scene: 'wave-scene-3',
-  },
-  {
-    key: 'Video prototype',
-    description: 'Turn a storyboard into a short clip without switching vendors.',
-    scene: 'wave-scene-4',
-  },
-  {
-    key: 'Data extraction',
-    description:
-      'Parse invoices and forms with a text model and structured output.',
-    scene: 'wave-scene-2',
-  },
-  {
-    key: 'Voice notes',
-    description:
-      'Transcribe interviews and summarise them in the same request flow.',
-    scene: 'wave-scene-1',
-  },
+  { image: gallery1, key: 'Product copywriter', category: 'text' },
+  { image: gallery2, key: 'Image pipeline', category: 'image' },
+  { image: gallery3, key: 'Video prototype', category: 'video' },
+  { image: gallery4, key: 'Support assistant', category: 'audio' },
+  { image: gallery5, key: 'Data extraction', category: 'text' },
 ] as const
+
+const FILTERS = [
+  { key: 'all', label: 'All' },
+  { key: 'image', label: 'Image' },
+  { key: 'video', label: 'Video' },
+  { key: 'audio', label: 'Audio' },
+] as const
+
+type FilterKey = (typeof FILTERS)[number]['key']
 
 export function GallerySection() {
   const { t } = useTranslation()
+  const [filter, setFilter] = useState<FilterKey>('all')
+  const cards = CARDS.filter((card) => filter === 'all' || card.category === filter)
 
   return (
     <section className="wave-section wave-gallery" id="wave-gallery">
       <div className="wave-container">
         <div className="wave-section-intro">
-          <div className="wave-section-heading">
-            <p className="wave-eyebrow">{t('Inspiration')}</p>
-            <h2 className="wave-section-title">
-              {t('Ways teams put the gateway to work.')}
-            </h2>
-          </div>
+          <p className="wave-eyebrow">{t('Visual inspiration')}</p>
+          <h2 className="wave-section-title">
+            {t('Start with a spark.')}
+            <br />
+            {t('See where it takes you.')}
+          </h2>
+          <p className="wave-section-description">
+            {t(
+              'Explore a world of creative possibilities, from still images to motion and sound.'
+            )}
+          </p>
+        </div>
+        <div className="wave-filter-tabs" role="group" aria-label={t('Visual inspiration')}>
+          {FILTERS.map((item) => (
+            <button
+              key={item.key}
+              type="button"
+              className="wave-filter-tab"
+              aria-pressed={filter === item.key}
+              onClick={() => setFilter(item.key)}
+            >
+              {t(item.label)}
+            </button>
+          ))}
         </div>
       </div>
-      <div className="wave-container">
-        <div className="wave-gallery-window">
-          <div className="wave-gallery-track">
-            {CARDS.map((card) => (
-              <article key={card.key} className="wave-gallery-card">
-                <span className={`wave-gallery-art ${card.scene}`} aria-hidden="true" />
-                <h3>{t(card.key)}</h3>
-                <p>{t(card.description)}</p>
-              </article>
-            ))}
-          </div>
+      <div className="wave-gallery-window">
+        <div className="wave-gallery-track">
+          {[0, 1].map((copy) => (
+            <div className="wave-gallery-row" key={copy}>
+              {cards.map((card) => (
+                <figure className="wave-gallery-card" key={`${copy}-${card.key}`}>
+                  <img src={card.image} alt="" />
+                  <figcaption>{t(card.key)}</figcaption>
+                </figure>
+              ))}
+            </div>
+          ))}
         </div>
       </div>
     </section>

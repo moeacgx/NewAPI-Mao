@@ -24,15 +24,19 @@ import { RichContent } from '@/components/rich-content'
 import { isLikelyHtml } from '@/lib/content-format'
 
 import { BenefitsSection } from '../components/benefits-section'
+import { CategoryCards } from '../components/category-cards'
 import { CtaSection } from '../components/cta-section'
 import { FaqSection } from '../components/faq-section'
 import { FeaturedModels } from '../components/featured-models'
 import { GallerySection } from '../components/gallery-section'
 import { Hero } from '../components/hero'
+import { ProviderRail } from '../components/provider-rail'
 import { SelectionSection } from '../components/selection-section'
+import { SiteAnnouncement } from '../components/site-announcement'
 import { SiteFooter } from '../components/site-footer'
 import { SiteHeader } from '../components/site-header'
 import { WorkspaceSection } from '../components/workspace-section'
+import { useAnnouncement } from '../hooks/use-announcement'
 import { useHomePageContent } from '../hooks/use-home-page-content'
 import type { PricingState } from '../hooks/use-pricing'
 import type { PricingModel, PricingVendor } from '../lib/pricing'
@@ -48,6 +52,7 @@ type HomePageProps = {
 export function HomePage(props: HomePageProps) {
   const { t, i18n } = useTranslation()
   const { theme } = useWaveTheme()
+  const announcement = useAnnouncement()
   const homeContent = useHomePageContent()
   const iframeRef = useRef<HTMLIFrameElement>(null)
 
@@ -106,7 +111,11 @@ export function HomePage(props: HomePageProps) {
     main = (
       <>
         <Hero />
+        <ProviderRail vendors={vendors} />
         <WorkspaceSection />
+        <div className="wave-container">
+          <CategoryCards />
+        </div>
         <FeaturedModels
           state={props.state}
           reload={props.reload}
@@ -123,13 +132,16 @@ export function HomePage(props: HomePageProps) {
   }
 
   return (
-    <div className="wave-page">
+    <div className="wave-page" data-announcement={!announcement.dismissed}>
       <a className="wave-skip-link" href="#home-content">
         {t('Skip to content')}
       </a>
+      {announcement.dismissed ? null : (
+        <SiteAnnouncement onDismiss={announcement.dismiss} />
+      )}
       <SiteHeader models={models} vendors={vendors} />
       <main id="home-content">{main}</main>
-      <SiteFooter />
+      <SiteFooter models={models} />
     </div>
   )
 }

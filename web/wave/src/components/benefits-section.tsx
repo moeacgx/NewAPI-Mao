@@ -17,40 +17,29 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 
-import { Activity, KeyRound, Route, ShieldCheck, Users, Wallet } from 'lucide-react'
+import { Activity, KeyRound, Layers, Sparkles, Wallet } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 const ITEMS = [
   {
-    key: 'One API, many providers',
-    description:
-      'Keep one client integration while you compare and switch upstream providers.',
-    icon: Route,
-    span: '3',
+    key: 'A world of models',
+    description: 'Access text, image, video and audio models through one API.',
+    icon: Layers,
   },
   {
-    key: 'Transparent pricing',
-    description: 'See the ratio and price for every model before you send a request.',
-    icon: Wallet,
-    span: '3',
-  },
-  {
-    key: 'Keys and quotas',
-    description: 'Issue scoped keys, cap spend and track usage per member.',
+    key: 'API keys',
+    description: 'Issue scoped keys, rotate them and set limits per member.',
     icon: KeyRound,
-    span: '2',
   },
   {
-    key: 'Reliability',
-    description: 'Route around unhealthy channels without changing your application code.',
-    icon: ShieldCheck,
-    span: '2',
+    key: 'Know your costs',
+    description: 'Check model ratios and prices before sending a request.',
+    icon: Wallet,
   },
   {
-    key: 'Observability',
-    description: 'Inspect requests, token usage and billing records from one console.',
+    key: 'Usage overview',
+    description: 'Review requests and spending per key, model and member.',
     icon: Activity,
-    span: '2',
   },
 ] as const
 
@@ -58,39 +47,50 @@ export function BenefitsSection() {
   const { t } = useTranslation()
 
   return (
-    <section className="wave-section" id="wave-benefits" data-tone="surface">
+    <section className="wave-section wave-benefits" id="wave-benefits">
       <div className="wave-container">
         <div className="wave-section-intro">
-          <div className="wave-section-heading">
-            <p className="wave-eyebrow">{t('Features')}</p>
-            <h2 className="wave-section-title">{t('Why this gateway')}</h2>
-          </div>
+          <p className="wave-eyebrow">{t('Workflow')}</p>
+          <h2 className="wave-section-title">
+            {t('More possibilities. Less complexity.')}
+          </h2>
+          <p className="wave-section-description">
+            {t(
+              'The models you need, the tools to create, and the controls to keep building.'
+            )}
+          </p>
         </div>
         <div className="wave-benefit-layout">
-          {ITEMS.map((item) => {
+          {ITEMS.slice(0, 2).map((item) => {
             const Icon = item.icon
             return (
-              <div key={item.key} className="wave-benefit-item" data-span={item.span}>
-                <div>
-                  <span className="wave-category-icon" aria-hidden="true">
-                    <Icon size={20} />
-                  </span>
-                  <h3>{t(item.key)}</h3>
-                  <p>{t(item.description)}</p>
-                </div>
-                {item.span === '3' ? (
-                  <div className="wave-benefit-art" aria-hidden="true">
-                    <span className="wave-scene-2" />
-                  </div>
-                ) : null}
+              <div className="wave-benefit-item" key={item.key}>
+                <Icon size={23} aria-hidden="true" />
+                <h3>{t(item.key)}</h3>
+                <p>{t(item.description)}</p>
               </div>
             )
           })}
-          <div className="wave-benefit-brand">
-            <Users size={22} aria-hidden="true" />
-            <h3>{t('Team access')}</h3>
-            <p>{t('Share one gateway across projects with per-member limits.')}</p>
+          <div className="wave-benefit-product">
+            <span className="wave-benefit-logo" aria-hidden="true">
+              <Sparkles size={22} />
+            </span>
+            <strong>{t('NewAPI-Mao')}</strong>
+            <p>{t('One gateway for every model.')}</p>
+            <a className="wave-button wave-button-gold" href="#featured-models">
+              {t('Start building')}
+            </a>
           </div>
+          {ITEMS.slice(2).map((item) => {
+            const Icon = item.icon
+            return (
+              <div className="wave-benefit-item" key={item.key}>
+                <Icon size={23} aria-hidden="true" />
+                <h3>{t(item.key)}</h3>
+                <p>{t(item.description)}</p>
+              </div>
+            )
+          })}
         </div>
       </div>
     </section>
