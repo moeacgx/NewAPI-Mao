@@ -1,10 +1,11 @@
 package xunfei
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
-	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/url"
@@ -16,6 +17,7 @@ import (
 	"github.com/QuantumNous/new-api/relay/helper"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/samber/lo"
 
 	"github.com/gin-gonic/gin"
@@ -128,49 +130,57 @@ func buildXunfeiAuthUrl(hostUrl string, apiKey, apiSecret string) string {
 	return callUrl
 }
 
-func xunfeiStreamHandler(c *gin.Context, textRequest dto.GeneralOpenAIRequest, appId string, apiSecret string, apiKey string) (*dto.Usage, *types.NewAPIError) {
+func (a *Adaptor) xunfeiStreamHandler(c *gin.Context, textRequest dto.GeneralOpenAIRequest, appId string, apiSecret string, apiKey string) (*dto.Usage, *types.NewAPIError) {
 	domain, authUrl := getXunfeiAuthUrl(c, apiKey, apiSecret, textRequest.Model)
-	dataChan, stopChan, err := xunfeiMakeRequest(textRequest, domain, authUrl, appId)
+	stream, err := a.xunfeiMakeRequest(c, textRequest, domain, authUrl, appId)
 	if err != nil {
 		return nil, types.NewError(err, types.ErrorCodeDoRequestFailed)
 	}
+	defer stream.cancel()
 	helper.SetEventStreamHeaders(c)
 	var usage dto.Usage
-	c.Stream(func(w io.Writer) bool {
+	disconnected := c.Stream(func(w io.Writer) bool {
 		select {
-		case xunfeiResponse := <-dataChan:
+		case xunfeiResponse := <-stream.responses:
 			usage.PromptTokens += xunfeiResponse.Payload.Usage.Text.PromptTokens
 			usage.CompletionTokens += xunfeiResponse.Payload.Usage.Text.CompletionTokens
 			usage.TotalTokens += xunfeiResponse.Payload.Usage.Text.TotalTokens
 			response := streamResponseXunfei2OpenAI(&xunfeiResponse)
-			jsonResponse, err := json.Marshal(response)
+			jsonResponse, err := common.Marshal(response)
 			if err != nil {
 				common.SysLog("error marshalling stream response: " + err.Error())
 				return true
 			}
 			c.Render(-1, common.CustomEvent{Data: "data: " + string(jsonResponse)})
 			return true
-		case <-stopChan:
+		case err := <-stream.terminal:
+			service.RecordChannelMetricUpstreamStreamError(c, err)
 			c.Render(-1, common.CustomEvent{Data: "data: [DONE]"})
+			return false
+		case <-c.Request.Context().Done():
 			return false
 		}
 	})
+	if disconnected {
+		service.RecordChannelMetricUpstreamStreamError(c, context.Canceled)
+	}
 	return &usage, nil
 }
 
-func xunfeiHandler(c *gin.Context, textRequest dto.GeneralOpenAIRequest, appId string, apiSecret string, apiKey string) (*dto.Usage, *types.NewAPIError) {
+func (a *Adaptor) xunfeiHandler(c *gin.Context, textRequest dto.GeneralOpenAIRequest, appId string, apiSecret string, apiKey string) (*dto.Usage, *types.NewAPIError) {
 	domain, authUrl := getXunfeiAuthUrl(c, apiKey, apiSecret, textRequest.Model)
-	dataChan, stopChan, err := xunfeiMakeRequest(textRequest, domain, authUrl, appId)
+	stream, err := a.xunfeiMakeRequest(c, textRequest, domain, authUrl, appId)
 	if err != nil {
 		return nil, types.NewError(err, types.ErrorCodeDoRequestFailed)
 	}
+	defer stream.cancel()
 	var usage dto.Usage
 	var content string
 	var xunfeiResponse XunfeiChatResponse
 	stop := false
 	for !stop {
 		select {
-		case xunfeiResponse = <-dataChan:
+		case xunfeiResponse = <-stream.responses:
 			if len(xunfeiResponse.Payload.Choices.Text) == 0 {
 				continue
 			}
@@ -178,7 +188,11 @@ func xunfeiHandler(c *gin.Context, textRequest dto.GeneralOpenAIRequest, appId s
 			usage.PromptTokens += xunfeiResponse.Payload.Usage.Text.PromptTokens
 			usage.CompletionTokens += xunfeiResponse.Payload.Usage.Text.CompletionTokens
 			usage.TotalTokens += xunfeiResponse.Payload.Usage.Text.TotalTokens
-		case stop = <-stopChan:
+		case err := <-stream.terminal:
+			service.RecordChannelMetricUpstreamStreamError(c, err)
+			stop = true
+		case <-c.Request.Context().Done():
+			return &usage, nil
 		}
 	}
 	if len(xunfeiResponse.Payload.Choices.Text) == 0 {
@@ -191,7 +205,7 @@ func xunfeiHandler(c *gin.Context, textRequest dto.GeneralOpenAIRequest, appId s
 	xunfeiResponse.Payload.Choices.Text[0].Content = content
 
 	response := responseXunfei2OpenAI(&xunfeiResponse)
-	jsonResponse, err := json.Marshal(response)
+	jsonResponse, err := common.Marshal(response)
 	if err != nil {
 		return nil, types.NewError(err, types.ErrorCodeBadResponseBody)
 	}
@@ -200,51 +214,78 @@ func xunfeiHandler(c *gin.Context, textRequest dto.GeneralOpenAIRequest, appId s
 	return &usage, nil
 }
 
-func xunfeiMakeRequest(textRequest dto.GeneralOpenAIRequest, domain, authUrl, appId string) (chan XunfeiChatResponse, chan bool, error) {
-	d := websocket.Dialer{
-		HandshakeTimeout: 5 * time.Second,
+type xunfeiResponseStream struct {
+	responses <-chan XunfeiChatResponse
+	terminal  <-chan error
+	cancel    context.CancelFunc
+}
+
+func (a *Adaptor) xunfeiMakeRequest(c *gin.Context, textRequest dto.GeneralOpenAIRequest, domain, authUrl, appId string) (xunfeiResponseStream, error) {
+	dialer := a.dialer
+	if dialer == nil {
+		dialer = &websocket.Dialer{HandshakeTimeout: 5 * time.Second}
 	}
-	conn, resp, err := d.Dial(authUrl, nil)
-	if err != nil || resp.StatusCode != 101 {
-		return nil, nil, err
+	callIndex := service.BeginChannelMetricUpstreamCall(c)
+	conn, resp, err := dialer.DialContext(c.Request.Context(), authUrl, nil)
+	status := 0
+	if resp != nil {
+		status = resp.StatusCode
+	}
+	service.CompleteChannelMetricUpstreamHeader(c, callIndex, status, err)
+	if err != nil {
+		if resp != nil && resp.Body != nil {
+			_ = resp.Body.Close()
+		}
+		return xunfeiResponseStream{}, err
 	}
 
+	ctx, cancel := context.WithCancel(c.Request.Context())
+	stopClose := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	data := requestOpenAI2Xunfei(textRequest, appId, domain)
 	err = conn.WriteJSON(data)
 	if err != nil {
-		return nil, nil, err
+		cancel()
+		return xunfeiResponseStream{}, err
 	}
 
-	dataChan := make(chan XunfeiChatResponse)
-	stopChan := make(chan bool)
+	responses := make(chan XunfeiChatResponse)
+	terminal := make(chan error, 1)
 	go func() {
-		defer func() {
-			conn.Close()
-		}()
+		defer conn.Close()
+		defer stopClose()
 		for {
 			_, msg, err := conn.ReadMessage()
 			if err != nil {
-				common.SysLog("error reading stream response: " + err.Error())
-				break
+				if contextErr := ctx.Err(); contextErr != nil {
+					terminal <- contextErr
+				} else {
+					terminal <- errors.New("xunfei websocket closed before response completed")
+				}
+				return
 			}
 			var response XunfeiChatResponse
-			err = json.Unmarshal(msg, &response)
+			err = common.Unmarshal(msg, &response)
 			if err != nil {
-				common.SysLog("error unmarshalling stream response: " + err.Error())
-				break
+				terminal <- errors.New("xunfei response frame is invalid")
+				return
 			}
-			dataChan <- response
+			select {
+			case responses <- response:
+			case <-ctx.Done():
+				return
+			}
+			if response.Header.Code != 0 {
+				terminal <- errors.New("xunfei upstream returned a failure")
+				return
+			}
 			if response.Payload.Choices.Status == 2 {
-				if err != nil {
-					common.SysLog("error closing websocket connection: " + err.Error())
-				}
-				break
+				terminal <- nil
+				return
 			}
 		}
-		stopChan <- true
 	}()
 
-	return dataChan, stopChan, nil
+	return xunfeiResponseStream{responses: responses, terminal: terminal, cancel: cancel}, nil
 }
 
 func apiVersion2domain(apiVersion string) string {

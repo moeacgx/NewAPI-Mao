@@ -91,6 +91,9 @@ func (a *TaskAdaptor) BuildRequestURL(info *relaycommon.RelayInfo) (string, erro
 	if modelName == "" {
 		modelName = "veo-3.0-generate-001"
 	}
+	if info.ChannelEventCaptureModels {
+		info.ChannelEventRouteModel = modelName
+	}
 
 	region := vertexcore.GetModelRegion(info.ApiVersion, modelName)
 	if strings.TrimSpace(region) == "" {

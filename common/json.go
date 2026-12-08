@@ -20,6 +20,42 @@ func DecodeJson(reader io.Reader, v any) error {
 	return json.NewDecoder(reader).Decode(v)
 }
 
+func DecodeUniqueJSONObject(reader io.Reader, fields map[string]any) error {
+	decoder := json.NewDecoder(reader)
+	start, err := decoder.Token()
+	if err != nil || start != json.Delim('{') {
+		return errors.New("expected JSON object")
+	}
+	seen := make(map[string]bool, len(fields))
+	for decoder.More() {
+		token, err := decoder.Token()
+		name, isString := token.(string)
+		target, allowed := fields[name]
+		if err != nil || !isString || !allowed || seen[name] {
+			return errors.New("invalid or duplicate JSON field")
+		}
+		seen[name] = true
+		var value json.RawMessage
+		if err := decoder.Decode(&value); err != nil {
+			return err
+		}
+		if bytes.Equal(value, []byte("null")) {
+			return errors.New("null JSON field")
+		}
+		if err := Unmarshal(value, target); err != nil {
+			return err
+		}
+	}
+	end, err := decoder.Token()
+	if err != nil || end != json.Delim('}') {
+		return errors.New("expected end of JSON object")
+	}
+	if _, err := decoder.Token(); err != io.EOF {
+		return errors.New("unexpected trailing JSON data")
+	}
+	return nil
+}
+
 func Marshal(v any) ([]byte, error) {
 	return json.Marshal(v)
 }

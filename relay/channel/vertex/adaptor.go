@@ -187,6 +187,9 @@ func (a *Adaptor) GetRequestURL(info *relaycommon.RelayInfo) (string, error) {
 				info.UpstreamModelName = baseModel
 			}
 		}
+		if info.ChannelEventCaptureModels {
+			info.ChannelEventRouteModel = info.UpstreamModelName
+		}
 
 		if info.IsStream {
 			suffix = "streamGenerateContent?alt=sse"

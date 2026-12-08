@@ -57,6 +57,7 @@ const (
 	ContextKeyUpstreamRequestOrigin       ContextKey = "upstream_request_origin"
 	ContextKeySelectedChannel             ContextKey = "selected_channel"
 	ContextKeySelectedChannelGroup        ContextKey = "selected_channel_group"
+	ContextKeySelectedChannelGroupID      ContextKey = "selected_channel_group_id"
 	ContextKeyGroupUserConcurrency        ContextKey = "group_user_concurrency_lease"
 	ContextKeyGroupUserConcurrencyBenefit ContextKey = "group_user_concurrency_benefit"
 

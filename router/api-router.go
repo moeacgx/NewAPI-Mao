@@ -18,6 +18,7 @@ func SetApiRouter(router *gin.Engine) {
 	apiRouter.Use(middleware.APIPathCORS())
 	registerTaskPluginManagement(apiRouter)
 	apiRouter.Use(middleware.BodyStorageCleanup()) // 清理请求体存储
+	apiRouter.GET("/channel-event-feed/events", middleware.DisableCache(), middleware.GlobalAPIRateLimit(), controller.GetChannelEventFeed)
 	securityAuditRoute := apiRouter.Group("/security-audit")
 	// Apply no-store before Root authentication so unauthorized and error
 	// responses cannot be retained by browsers or intermediary caches.

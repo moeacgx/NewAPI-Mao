@@ -17,6 +17,17 @@ func registerFeatureAPIRoutes(apiRouter *gin.RouterGroup) {
 	registerSupplierApplicationRoutes(apiRouter)
 	registerNotificationRoutes(apiRouter)
 	registerChannelAnalyticsRoutes(apiRouter)
+	registerChannelEventFeedRoutes(apiRouter)
+}
+
+func registerChannelEventFeedRoutes(apiRouter *gin.RouterGroup) {
+	feed := apiRouter.Group("/channel-event-feed", middleware.DisableCache())
+	grants := feed.Group("/grants", middleware.RootAuth())
+	grants.GET("", controller.ListChannelEventGrants)
+	grants.POST("", middleware.AnonymousRequestBodyLimit(), controller.CreateChannelEventGrant)
+	grants.PUT("/:id", middleware.AnonymousRequestBodyLimit(), controller.UpdateChannelEventGrant)
+	grants.POST("/:id/rotate-token", controller.RotateChannelEventGrant)
+	grants.POST("/:id/revoke", controller.RevokeChannelEventGrant)
 }
 
 func registerExtensionRoutes(apiRouter *gin.RouterGroup) {

@@ -160,7 +160,7 @@ func classifyDashboardCredential(c *gin.Context) (*model.UserBase, service.AuthI
 	if !ok {
 		return nil, service.AuthIdentity{}, dashboardCredentialUnmatched, nil
 	}
-	if strings.HasPrefix(raw, "mcp_") {
+	if strings.HasPrefix(raw, "mcp_") || strings.HasPrefix(raw, service.ChannelEventCredentialPrefix) {
 		return nil, service.AuthIdentity{}, dashboardCredentialUnmatched, nil
 	}
 	identity, internal, err := service.ParseDashboardAccessToken(raw)
