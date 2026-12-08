@@ -24,6 +24,7 @@ import categoryAudio from '../assets/category-audio.svg'
 import categoryImage from '../assets/category-image.svg'
 import categoryText from '../assets/category-text.svg'
 import categoryVideo from '../assets/category-video.svg'
+import { WaveLink as Link } from './wave-link'
 
 const CATEGORIES = [
   { key: 'Image', description: 'Text to image and image editing', image: categoryImage, icon: Image },
@@ -40,12 +41,16 @@ export function CategoryCards() {
       {CATEGORIES.map((category) => {
         const Icon = category.icon
         return (
-          <a key={category.key} className="wave-category-card" href="#featured-models">
+          <Link
+            key={category.key}
+            className="wave-category-card"
+            to={`/pricing?type=${category.key.toLowerCase()}`}
+          >
             <img src={category.image} alt="" />
             <Icon size={20} aria-hidden="true" />
             <h3>{t(category.key)}</h3>
             <p>{t(category.description)}</p>
-          </a>
+          </Link>
         )
       })}
     </div>

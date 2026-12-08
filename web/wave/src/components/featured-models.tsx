@@ -31,6 +31,7 @@ import {
   type PricingModel,
   type PricingVendor,
 } from '../lib/pricing'
+import { WaveLink as Link } from './wave-link'
 
 type FeaturedModelsProps = {
   state: PricingState
@@ -250,6 +251,9 @@ export function FeaturedModels(props: FeaturedModelsProps) {
               )}
             </p>
           </div>
+          <Link className="wave-button wave-button-outline-light" to="/pricing">
+            {t('Open the model square')}
+          </Link>
         </div>
         {props.state.status === 'ready' && ready ? (
           <div className="wave-filter-tabs" role="group" aria-label={t('Modality')}>

@@ -17,19 +17,45 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 
-import { NotFoundPage } from './pages/not-found'
 import { HomePage } from './pages/home'
+import { ModelDetailPage } from './pages/model-detail'
+import { NotFoundPage } from './pages/not-found'
+import { PricingPage } from './pages/pricing'
 import { usePricing } from './hooks/use-pricing'
 import { useWaveStatus } from './hooks/use-wave-status'
+import { matchModelRoute, useLocation } from './lib/navigation'
 
 export default function App() {
   const status = useWaveStatus()
   const { state, reload } = usePricing()
+  const { pathname } = useLocation()
 
-  const path = window.location.pathname
-  const isHome = path === '/' || path === '/index.html'
+  const modelName = matchModelRoute(pathname)
 
-  if (!isHome) {
+  if (pathname === '/pricing') {
+    return (
+      <PricingPage
+        state={state}
+        reload={reload}
+        priceRate={status.priceRate}
+        usdExchangeRate={status.usdExchangeRate}
+      />
+    )
+  }
+
+  if (modelName) {
+    return (
+      <ModelDetailPage
+        modelName={modelName}
+        state={state}
+        reload={reload}
+        priceRate={status.priceRate}
+        usdExchangeRate={status.usdExchangeRate}
+      />
+    )
+  }
+
+  if (pathname !== '/') {
     return (
       <div className="wave-page">
         <NotFoundPage />

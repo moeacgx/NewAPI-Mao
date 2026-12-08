@@ -39,7 +39,7 @@ import {
   formatRequestPriceDisplay,
 } from '@/features/pricing/lib/price'
 
-export type { PricingData, PricingModel, PricingVendor }
+export type { PricingData, PricingModel, PricingVendor, TokenUnit }
 
 export type ModalityKey =
   | 'text'

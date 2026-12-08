@@ -18,31 +18,53 @@ For commercial licensing, please contact support@quantumnous.com
 */
 
 import { ChevronDown, Menu, Moon, Search, Sun, X } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type MouseEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Brand } from './brand'
 import { LanguageSwitcher } from './language-switcher'
 import { languageOptions } from '../i18n'
+import {
+  CATEGORY_ORDER,
+  getCategoryLabelKey,
+  getModelCategory,
+} from '../lib/catalog'
 import { getVendorName, type PricingModel, type PricingVendor } from '../lib/pricing'
+import { navigate, useLocation } from '../lib/navigation'
+import { WaveLink as Link } from './wave-link'
 import { useWaveTheme } from '../lib/theme'
 import { useEscapeKey, useOutsideClick } from '../lib/use-popover'
+
+/** Jump to a home-page section from any route without a full page load. */
+function useSectionJump() {
+  const location = useLocation()
+  return (event: MouseEvent<HTMLAnchorElement>, hash: string) => {
+    event.preventDefault()
+    if (location.pathname === '/') {
+      document.querySelector(hash)?.scrollIntoView({ behavior: 'smooth' })
+      window.history.replaceState(null, '', hash)
+      return
+    }
+    navigate('/')
+    window.setTimeout(() => {
+      document.querySelector(hash)?.scrollIntoView({ behavior: 'smooth' })
+    }, 60)
+  }
+}
 
 export type SiteHeaderProps = {
   models: PricingModel[]
   vendors: PricingVendor[]
+  /** "hero" floats over the home hero; "solid" is used on content pages. */
+  variant?: 'hero' | 'solid'
+  onNavigate?: () => void
 }
-
-const NAV_LINKS = [
-  { href: '#wave-workspace', key: 'Workspace' },
-  { href: '#featured-models', key: 'Models' },
-  { href: '#wave-benefits', key: 'Features' },
-  { href: '#wave-faq', key: 'FAQ' },
-] as const
 
 export function SiteHeader(props: SiteHeaderProps) {
   const { t, i18n } = useTranslation()
   const { theme, toggle } = useWaveTheme()
+  const location = useLocation()
+  const jump = useSectionJump()
   const [scrolled, setScrolled] = useState(false)
   const [modelsOpen, setModelsOpen] = useState(false)
   const [searchOpen, setSearchOpen] = useState(false)
@@ -68,6 +90,12 @@ export function SiteHeader(props: SiteHeaderProps) {
     if (searchOpen) searchInputRef.current?.focus()
   }, [searchOpen])
 
+  useEffect(() => {
+    setModelsOpen(false)
+    setMobileOpen(false)
+    setSearchOpen(false)
+  }, [location.pathname])
+
   const normalizedQuery = query.trim().toLowerCase()
   const results = normalizedQuery
     ? props.models
@@ -81,11 +109,30 @@ export function SiteHeader(props: SiteHeaderProps) {
         .slice(0, 6)
     : []
 
+  const categoryCounts = new Map<string, number>()
+  for (const model of props.models) {
+    const category = getModelCategory(model)
+    categoryCounts.set(category, (categoryCounts.get(category) ?? 0) + 1)
+  }
+
+  const onPricing = location.pathname.startsWith('/pricing')
+
   return (
-    <header className="wave-site-header" data-scrolled={scrolled}>
+    <header
+      className="wave-site-header"
+      data-scrolled={props.variant === 'solid' ? 'true' : scrolled}
+      data-variant={props.variant ?? 'hero'}
+    >
       <div className="wave-container wave-header-inner">
         <Brand />
-        <nav className="wave-nav" aria-label={t('Features')}>
+        <nav className="wave-nav" aria-label={t('Models')}>
+          <Link
+            className="wave-nav-link"
+            to="/"
+            aria-current={location.pathname === '/' ? 'page' : undefined}
+          >
+            {t('Workspace')}
+          </Link>
           <div className="wave-nav-menu" ref={modelsRef}>
             <button
               type="button"
@@ -99,22 +146,51 @@ export function SiteHeader(props: SiteHeaderProps) {
             </button>
             {modelsOpen && (
               <div className="wave-nav-panel" id="wave-models-menu">
-                <a href="#featured-models" onClick={() => setModelsOpen(false)}>
-                  <strong>{t('Featured models')}</strong>
-                  <span>{t('Compare models')}</span>
-                </a>
-                <a href="#wave-selection" onClick={() => setModelsOpen(false)}>
-                  <strong>{t('Model capabilities')}</strong>
-                  <span>{t('Compare models by capability and pick the right endpoint for the job.')}</span>
-                </a>
+                <Link to="/pricing" onNavigate={() => setModelsOpen(false)}>
+                  <strong>{t('All models')}</strong>
+                  <span>
+                    {t('Browse the model square with live availability and pricing.')}
+                  </span>
+                </Link>
+                <div className="wave-nav-panel-grid">
+                  {CATEGORY_ORDER.map((category) => {
+                    const count = categoryCounts.get(category) ?? 0
+                    return (
+                      <Link
+                        key={category}
+                        to={`/pricing?type=${category}`}
+                        onNavigate={() => setModelsOpen(false)}
+                      >
+                        <span>{t(getCategoryLabelKey(category))}</span>
+                        <small>{count}</small>
+                      </Link>
+                    )
+                  })}
+                </div>
               </div>
             )}
           </div>
-          {NAV_LINKS.filter((link) => link.key !== 'Models').map((link) => (
-            <a key={link.href} className="wave-nav-link" href={link.href}>
-              {t(link.key)}
-            </a>
-          ))}
+          <Link
+            className="wave-nav-link"
+            to="/pricing"
+            aria-current={onPricing ? 'page' : undefined}
+          >
+            {t('Pricing')}
+          </Link>
+          <a
+            className="wave-nav-link"
+            href="/#wave-benefits"
+            onClick={(event) => jump(event, '#wave-benefits')}
+          >
+            {t('Features')}
+          </a>
+          <a
+            className="wave-nav-link"
+            href="/#wave-faq"
+            onClick={(event) => jump(event, '#wave-faq')}
+          >
+            {t('FAQ')}
+          </a>
         </nav>
         <div className="wave-header-actions">
           <div className="wave-search" ref={searchRef}>
@@ -143,10 +219,13 @@ export function SiteHeader(props: SiteHeaderProps) {
                     <ul className="wave-search-results">
                       {results.map((model) => (
                         <li key={model.model_name}>
-                          <a href="#featured-models" onClick={() => setSearchOpen(false)}>
+                          <Link
+                            to={`/pricing/${encodeURIComponent(model.model_name)}`}
+                            onNavigate={() => setSearchOpen(false)}
+                          >
                             <span>{model.model_name}</span>
                             <span>{getVendorName(model, props.vendors)}</span>
-                          </a>
+                          </Link>
                         </li>
                       ))}
                     </ul>
@@ -171,9 +250,9 @@ export function SiteHeader(props: SiteHeaderProps) {
           <div className="wave-header-language">
             <LanguageSwitcher />
           </div>
-          <a className="wave-button wave-button-gold" href="#featured-models">
+          <Link className="wave-button wave-button-gold" to="/pricing">
             {t('Explore models')}
-          </a>
+          </Link>
           <button
             type="button"
             className="wave-icon-button wave-mobile-menu"
@@ -186,13 +265,44 @@ export function SiteHeader(props: SiteHeaderProps) {
         </div>
       </div>
       {mobileOpen && (
-        <nav className="wave-container" aria-label={t('Open menu')}>
-          <div className="wave-nav-panel" style={{ position: 'static', marginBottom: '1rem' }}>
-            {NAV_LINKS.map((link) => (
-              <a key={link.href} href={link.href} onClick={() => setMobileOpen(false)}>
-                <strong>{t(link.key)}</strong>
-              </a>
-            ))}
+        <nav className="wave-container wave-mobile-nav" aria-label={t('Open menu')}>
+          <div className="wave-nav-panel">
+            <Link to="/" onNavigate={() => setMobileOpen(false)}>
+              <strong>{t('Workspace')}</strong>
+            </Link>
+            <Link to="/pricing" onNavigate={() => setMobileOpen(false)}>
+              <strong>{t('All models')}</strong>
+            </Link>
+            <div className="wave-nav-panel-grid">
+              {CATEGORY_ORDER.map((category) => (
+                <Link
+                  key={category}
+                  to={`/pricing?type=${category}`}
+                  onNavigate={() => setMobileOpen(false)}
+                >
+                  <span>{t(getCategoryLabelKey(category))}</span>
+                  <small>{categoryCounts.get(category) ?? 0}</small>
+                </Link>
+              ))}
+            </div>
+            <a
+              href="/#wave-benefits"
+              onClick={(event) => {
+                jump(event, '#wave-benefits')
+                setMobileOpen(false)
+              }}
+            >
+              <strong>{t('Features')}</strong>
+            </a>
+            <a
+              href="/#wave-faq"
+              onClick={(event) => {
+                jump(event, '#wave-faq')
+                setMobileOpen(false)
+              }}
+            >
+              <strong>{t('FAQ')}</strong>
+            </a>
             <div className="wave-mobile-languages">
               {languageOptions.map((option) => (
                 <button

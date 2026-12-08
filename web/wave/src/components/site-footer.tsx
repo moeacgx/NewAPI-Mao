@@ -24,6 +24,7 @@ import { useTranslation } from 'react-i18next'
 
 import { Brand } from './brand'
 import type { PricingModel } from '../lib/pricing'
+import { WaveLink as Link } from './wave-link'
 import { useWaveTheme } from '../lib/theme'
 
 const REPO_URL = 'https://github.com/moeacgx/NewAPI-Mao'
@@ -38,6 +39,31 @@ type LegalDialogState = {
 
 type SiteFooterProps = {
   models: PricingModel[]
+}
+
+type FooterLinkItem = {
+  label: string
+  href?: string
+  onClick?: () => void
+}
+
+function FooterLink(props: { link: FooterLinkItem; label: string }) {
+  const { link } = props
+  if (link.href?.startsWith('http')) {
+    return (
+      <a href={link.href} target="_blank" rel="noreferrer">
+        {props.label}
+      </a>
+    )
+  }
+  if (link.href) {
+    return <Link to={link.href}>{props.label}</Link>
+  }
+  return (
+    <button type="button" className="wave-footer-link-button" onClick={link.onClick}>
+      {props.label}
+    </button>
+  )
 }
 
 export function SiteFooter(props: SiteFooterProps) {
@@ -93,19 +119,15 @@ export function SiteFooter(props: SiteFooterProps) {
 
   const columns: {
     title: string
-    links: {
-      label: string
-      href?: string
-      onClick?: () => void
-    }[]
+    links: FooterLinkItem[]
   }[] = [
     {
       title: 'Learn more',
       links: [
         { label: 'Home', href: '/' },
-        { label: 'Featured models', href: '#featured-models' },
-        { label: 'Workflow', href: '#wave-benefits' },
-        { label: 'FAQ', href: '#wave-faq' },
+        { label: 'Model square', href: '/pricing' },
+        { label: 'Workflow', href: '/#wave-benefits' },
+        { label: 'FAQ', href: '/#wave-faq' },
       ],
     },
     {
@@ -125,9 +147,9 @@ export function SiteFooter(props: SiteFooterProps) {
     {
       title: 'Resources',
       links: [
-        { label: 'API reference', href: '#wave-workspace' },
-        { label: 'Visual inspiration', href: '#wave-gallery' },
-        { label: 'Model capabilities', href: '#wave-selection' },
+        { label: 'API reference', href: '/#wave-workspace' },
+        { label: 'Visual inspiration', href: '/#wave-gallery' },
+        { label: 'Model capabilities', href: '/#wave-selection' },
         { label: 'Report an issue', href: `${REPO_URL}/issues` },
       ],
     },
@@ -137,17 +159,17 @@ export function SiteFooter(props: SiteFooterProps) {
         featured.length > 0
           ? featured.map((model) => ({
               label: model.model_name,
-              href: '#featured-models',
+              href: `/pricing/${encodeURIComponent(model.model_name)}`,
             }))
-          : [{ label: 'Featured models', href: '#featured-models' }],
+          : [{ label: 'Featured models', href: '/pricing' }],
     },
     {
       title: 'Model categories',
       links: [
-        { label: 'Text', href: '#featured-models' },
-        { label: 'Image', href: '#featured-models' },
-        { label: 'Video', href: '#featured-models' },
-        { label: 'Audio', href: '#featured-models' },
+        { label: 'Text', href: '/pricing?type=text' },
+        { label: 'Image', href: '/pricing?type=image' },
+        { label: 'Video', href: '/pricing?type=video' },
+        { label: 'Audio', href: '/pricing?type=audio' },
       ],
     },
   ]
@@ -188,7 +210,7 @@ export function SiteFooter(props: SiteFooterProps) {
             <p>{t('One gateway for every model.')}</p>
           </div>
           <div className="wave-footer-actions">
-            <a href="#featured-models">{t('Explore all models')}</a>
+            <Link to="/pricing">{t('Explore all models')}</Link>
             <a href={REPO_URL} target="_blank" rel="noreferrer">
               {t('Contact')}
             </a>
@@ -201,24 +223,7 @@ export function SiteFooter(props: SiteFooterProps) {
               <ul className="wave-footer-links">
                 {column.links.map((link) => (
                   <li key={`${column.title}-${link.label}`}>
-                    {link.href ? (
-                      <a
-                        href={link.href}
-                        {...(link.href.startsWith('http')
-                          ? { target: '_blank', rel: 'noreferrer' }
-                          : {})}
-                      >
-                        {t(link.label)}
-                      </a>
-                    ) : (
-                      <button
-                        type="button"
-                        className="wave-footer-link-button"
-                        onClick={link.onClick}
-                      >
-                        {t(link.label)}
-                      </button>
-                    )}
+                    <FooterLink link={link} label={t(link.label)} />
                   </li>
                 ))}
               </ul>
