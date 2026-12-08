@@ -1,5 +1,6 @@
 WEB_DIR = ./web
 CLASSIC_WEB_DIR = ./web/classic
+WAVE_WEB_DIR = ./web/wave
 API_DIR = .
 DEV_WEB_PORT ?= 5173
 DEV_COMPOSE_FILE = docker-compose.dev.yml
@@ -9,7 +10,7 @@ DEV_POSTGRES_DB = new-api
 DEV_POSTGRES_USER = root
 DEV_SQLITE_PATH ?= one-api.db
 
-.PHONY: all build-web build-classic-web build-all-web start-api dev dev-api dev-api-rebuild dev-web reset-setup test
+.PHONY: all build-web build-classic-web build-wave-web build-all-web start-api dev dev-api dev-api-rebuild dev-web dev-wave reset-setup test
 
 all: build-all-web start-api
 
@@ -23,7 +24,12 @@ build-classic-web:
 	@cd $(CLASSIC_WEB_DIR) && bun install --frozen-lockfile
 	@cd $(CLASSIC_WEB_DIR) && VITE_REACT_APP_VERSION=$$(cat ../../VERSION) bun run build
 
-build-all-web: build-web build-classic-web
+build-wave-web:
+	@echo "Building wave frontend..."
+	@cd $(WEB_DIR) && bun install --frozen-lockfile
+	@cd $(WEB_DIR) && VITE_REACT_APP_VERSION=$$(cat ../VERSION) bun run build:wave
+
+build-all-web: build-web build-classic-web build-wave-web
 
 start-api:
 	@echo "Starting api dev server..."
@@ -42,6 +48,12 @@ dev-web:
 	@echo "Web frontend: http://localhost:$(DEV_WEB_PORT)"
 	@cd $(WEB_DIR) && bun install
 	@cd $(WEB_DIR) && bun run dev -- --host 0.0.0.0 --port $(DEV_WEB_PORT)
+
+dev-wave:
+	@echo "Starting wave frontend dev server..."
+	@echo "Wave frontend: http://localhost:5174"
+	@cd $(WEB_DIR) && bun install
+	@cd $(WEB_DIR) && bun run dev:wave
 
 dev: dev-api dev-web
 

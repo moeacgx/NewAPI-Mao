@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/png" href="/logo.png" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="google" content="notranslate" />
+    <title>NewAPI-Mao</title>
+    <meta name="title" content="NewAPI-Mao" />
+    <meta name="description" content="Unified AI API gateway and admin dashboard." />
+    <meta name="theme-color" content="#fff" />
+    <script>
+      // Apply the saved colour scheme before first paint so the Wave template
+      // does not flash the wrong theme on refresh.
+      ;(function () {
+        try {
+          var stored = localStorage.getItem('wave-theme')
+          var prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches
+          var dark = stored === 'dark' || (stored !== 'light' && prefersDark)
+          document.documentElement.classList.toggle('dark', dark)
+        } catch (error) {
+          void error
+        }
+      })()
+    </script>
+  </head>
+  <body>
+    <div id="root" translate="no" class="notranslate"></div>
+  </body>
+</html>

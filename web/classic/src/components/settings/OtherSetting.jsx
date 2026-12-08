@@ -27,6 +27,7 @@ import {
   Modal,
   Space,
   Card,
+  Select,
 } from '@douyinfe/semi-ui';
 import {
   API,
@@ -56,6 +57,7 @@ const OtherSetting = () => {
     Footer: '',
     About: '',
     HomePageContent: '',
+    'theme.frontend': '',
   });
   let [loading, setLoading] = useState(false);
   const [showUpdateModal, setShowUpdateModal] = useState(false);
@@ -369,10 +371,14 @@ const OtherSetting = () => {
     });
   };
 
-  const switchToDefaultFrontend = () => {
+  const switchFrontendTheme = (theme) => {
+    const target = ['default', 'classic', 'wave'].includes(theme)
+      ? theme
+      : 'default';
+    if (target === inputs['theme.frontend']) return;
     Modal.confirm({
-      title: t('切换到新版前端'),
-      content: t('切换后页面会自动刷新，并进入新版前端。是否继续？'),
+      title: t('切换前端模板'),
+      content: t('切换后页面会自动刷新，是否继续？'),
       okText: t('确认切换'),
       cancelText: t('取消'),
       onOk: async () => {
@@ -383,19 +389,20 @@ const OtherSetting = () => {
           }));
           const res = await API.put('/api/option/', {
             key: 'theme.frontend',
-            value: 'default',
+            value: target,
           });
           const { success, message } = res.data;
           if (!success) {
             showError(message);
             return;
           }
-          showSuccess(t('已切换到新版前端，正在刷新页面'));
+          setInputs((current) => ({ ...current, 'theme.frontend': target }));
+          showSuccess(t('已切换前端模板，正在刷新页面'));
           setTimeout(() => {
             window.location.assign('/');
           }, 600);
         } catch (error) {
-          console.error('切换新版前端失败', error);
+          console.error('切换前端模板失败', error);
           showError(t('切换失败，请稍后重试'));
         } finally {
           setLoadingInput((loadingInput) => ({
@@ -471,12 +478,17 @@ const OtherSetting = () => {
                     >
                       {t('检查更新')}
                     </Button>
-                    <Button
-                      onClick={switchToDefaultFrontend}
+                    <Select
+                      value={inputs['theme.frontend'] || 'default'}
+                      onChange={switchFrontendTheme}
                       loading={loadingInput['FrontendTheme']}
-                    >
-                      {t('切换到新版前端')}
-                    </Button>
+                      style={{ width: 180 }}
+                      optionList={[
+                        { value: 'default', label: t('新版前端') },
+                        { value: 'classic', label: t('经典前端') },
+                        { value: 'wave', label: t('Wave 前端') },
+                      ]}
+                    />
                   </Space>
                 </Col>
               </Row>

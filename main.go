@@ -52,6 +52,12 @@ var classicBuildFS embed.FS
 //go:embed web/classic/dist/index.html
 var classicIndexPage []byte
 
+//go:embed all:web/wave/dist
+var waveBuildFS embed.FS
+
+//go:embed web/wave/dist/index.html
+var waveIndexPage []byte
+
 func main() {
 	startTime := time.Now()
 	kitutil.SetLogging(common.SysLog, func(message string) {
@@ -234,6 +240,8 @@ func main() {
 		DefaultIndexPage: defaultIndexPage,
 		ClassicBuildFS:   classicBuildFS,
 		ClassicIndexPage: classicIndexPage,
+		WaveBuildFS:      waveBuildFS,
+		WaveIndexPage:    waveIndexPage,
 	})
 	var port = os.Getenv("PORT")
 	if port == "" {

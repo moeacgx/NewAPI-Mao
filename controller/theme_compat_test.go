@@ -25,7 +25,7 @@ func TestUpdateOptionRejectsInvalidFrontendTheme(t *testing.T) {
 	UpdateOption(context)
 
 	assert.Equal(t, http.StatusOK, response.Code)
-	assert.JSONEq(t, `{"success":false,"message":"无效的主题值，可选值：default（新版前端）、classic（经典前端）"}`, response.Body.String())
+	assert.JSONEq(t, `{"success":false,"message":"无效的主题值，可选值：default（新版前端）、classic（经典前端）、wave（Wave 前端）"}`, response.Body.String())
 }
 
 func TestGetStatusAdvertisesConfiguredDashboardTheme(t *testing.T) {

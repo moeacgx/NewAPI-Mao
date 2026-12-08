@@ -431,3 +431,92 @@ func (w *blockingResponseWriter) WriteHeader(statusCode int) {
 	<-w.release
 	w.ResponseWriter.WriteHeader(statusCode)
 }
+
+func TestSetMultiThemeWebRouterServesWaveIndexAndAssetFallback(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	previousTheme := common.GetTheme()
+	t.Cleanup(func() { common.SetTheme(previousTheme) })
+	roots := map[string]string{"default": t.TempDir(), "classic": t.TempDir(), "wave": t.TempDir()}
+	for theme, root := range roots {
+		require.NoError(t, os.MkdirAll(filepath.Join(root, "assets"), 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(root, "assets", "index-"+theme+".js"), []byte(theme+"-js"), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(root, "assets", "index-"+theme+".css"), []byte(theme+"-css"), 0o600))
+		require.NoError(t, os.MkdirAll(filepath.Join(root, "static", "js"), 0o755))
+		require.NoError(t, os.MkdirAll(filepath.Join(root, "static", "css"), 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(root, "static", "js", "index."+theme+".js"), []byte(theme+"-js"), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(root, "static", "css", "index."+theme+".css"), []byte(theme+"-css"), 0o600))
+	}
+	page := func(theme string) []byte {
+		if theme == "wave" {
+			return []byte(`<script src="/static/js/index.` + theme + `.js"></script><link rel="stylesheet" href="/static/css/index.` + theme + `.css">` + theme + `-index`)
+		}
+		return []byte(`<script src="/assets/index-` + theme + `.js"></script><link rel="stylesheet" href="/assets/index-` + theme + `.css">` + theme + `-index`)
+	}
+	engine := gin.New()
+	setMultiThemeWebRouter(
+		engine,
+		static.LocalFile(roots["default"], false),
+		page("default"),
+		static.LocalFile(roots["classic"], false),
+		page("classic"),
+		static.LocalFile(roots["wave"], false),
+		page("wave"),
+	)
+
+	common.SetTheme("wave")
+	waveRoot := httptest.NewRecorder()
+	engine.ServeHTTP(waveRoot, httptest.NewRequest(http.MethodGet, "/", nil))
+	require.Equal(t, http.StatusOK, waveRoot.Code)
+	require.Contains(t, waveRoot.Body.String(), "wave-index")
+
+	waveRoute := httptest.NewRecorder()
+	engine.ServeHTTP(waveRoute, httptest.NewRequest(http.MethodGet, "/dashboard", nil))
+	require.Equal(t, http.StatusOK, waveRoute.Code)
+	require.Contains(t, waveRoute.Body.String(), "wave-index")
+
+	cachedClassicAsset := httptest.NewRecorder()
+	engine.ServeHTTP(cachedClassicAsset, httptest.NewRequest(http.MethodGet, "/assets/index-classic.js", nil))
+	require.Equal(t, http.StatusOK, cachedClassicAsset.Code)
+	require.Equal(t, "wave-js", cachedClassicAsset.Body.String())
+
+	common.SetTheme("default")
+	cachedWaveAsset := httptest.NewRecorder()
+	engine.ServeHTTP(cachedWaveAsset, httptest.NewRequest(http.MethodGet, "/static/css/index.wave.css", nil))
+	require.Equal(t, http.StatusOK, cachedWaveAsset.Code)
+	require.Equal(t, "default-css", cachedWaveAsset.Body.String())
+
+	// Rsbuild entry assets (Default and Wave) use the /static/js layout.
+	cachedStaticWaveAsset := httptest.NewRecorder()
+	engine.ServeHTTP(cachedStaticWaveAsset, httptest.NewRequest(http.MethodGet, "/static/js/index.wave.js", nil))
+	require.Equal(t, http.StatusOK, cachedStaticWaveAsset.Code)
+	require.Equal(t, "default-js", cachedStaticWaveAsset.Body.String())
+}
+
+func TestWaveSelectionFallsBackToDefaultWhenBuildIsMissing(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	previousTheme := common.GetTheme()
+	t.Cleanup(func() { common.SetTheme(previousTheme) })
+
+	defaultPage := []byte(`<html><head></head><body><div id="theme-marker">default-index</div><script src="/assets/index-default.js"></script></body></html>`)
+	classicPage := []byte(`<html><head></head><body><div id="theme-marker">classic-index</div><script src="/assets/index-classic.js"></script></body></html>`)
+	common.SetTheme("wave")
+	assert.Equal(t, defaultPage, selectThemeIndexPage(defaultPage, classicPage, nil))
+	assert.Equal(t, defaultPage, selectThemeIndexPage(defaultPage, classicPage, []byte{}))
+
+	root := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "assets"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "assets", "index-default.js"), []byte("default-js"), 0o600))
+
+	engine := gin.New()
+	setThemeWebRouter(
+		engine,
+		static.LocalFile(root, false),
+		defaultPage,
+		static.LocalFile(root, false),
+		classicPage,
+	)
+	recorder := httptest.NewRecorder()
+	engine.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/", nil))
+	require.Equal(t, http.StatusOK, recorder.Code)
+	require.Contains(t, recorder.Body.String(), "default-index")
+}

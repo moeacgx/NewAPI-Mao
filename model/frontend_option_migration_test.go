@@ -191,6 +191,42 @@ func TestFrontendThemeOptionIsPublishedAndSynced(t *testing.T) {
 	assert.Equal(t, "classic", common.OptionMap["theme.frontend"])
 	assert.Equal(t, "classic", system_setting.GetThemeSettings().Frontend)
 	assert.Equal(t, "classic", common.GetTheme())
+
+	require.NoError(t, UpdateOption("theme.frontend", "wave"))
+	assert.Equal(t, "wave", requireOptionValue(t, db, "theme.frontend"))
+	assert.Equal(t, "wave", common.OptionMap["theme.frontend"])
+	assert.Equal(t, "wave", system_setting.GetThemeSettings().Frontend)
+	assert.Equal(t, "wave", common.GetTheme())
+
+	// Invalid values are rejected before they reach the database or the
+	// in-memory theme state, so the last valid selection keeps serving.
+	require.Error(t, UpdateOption("theme.frontend", "retired-theme"))
+	assert.Equal(t, "wave", requireOptionValue(t, db, "theme.frontend"))
+	assert.Equal(t, "wave", system_setting.GetThemeSettings().Frontend)
+	assert.Equal(t, "wave", common.GetTheme())
+}
+
+// A persisted wave selection must survive a restart: reading the option back
+// through InitOptionMap keeps wave instead of normalizing it to default.
+func TestPersistedWaveFrontendThemeIsLoadedAndSynced(t *testing.T) {
+	db := useFrontendOptionMigrationDB(t)
+	previousMap := common.OptionMap
+	previousTheme := system_setting.GetThemeSettings().Frontend
+	previousCommonTheme := common.GetTheme()
+	t.Cleanup(func() {
+		common.OptionMap = previousMap
+		system_setting.GetThemeSettings().Frontend = previousTheme
+		common.SetTheme(previousCommonTheme)
+	})
+	require.NoError(t, db.Create(&Option{Key: "theme.frontend", Value: "wave"}).Error)
+	system_setting.GetThemeSettings().Frontend = system_setting.FrontendThemeDefault
+	common.SetTheme(system_setting.FrontendThemeDefault)
+
+	InitOptionMap()
+
+	assert.Equal(t, "wave", common.OptionMap["theme.frontend"])
+	assert.Equal(t, "wave", system_setting.GetThemeSettings().Frontend)
+	assert.Equal(t, "wave", common.GetTheme())
 }
 
 func TestPersistedClassicFrontendThemeIsLoadedAndSynced(t *testing.T) {
@@ -224,6 +260,7 @@ func TestFrontendThemeDefaultsAndInvalidNormalizationUseDefault(t *testing.T) {
 
 	assert.Equal(t, system_setting.FrontendThemeDefault, system_setting.NormalizeFrontendTheme(""))
 	assert.Equal(t, system_setting.FrontendThemeDefault, system_setting.NormalizeFrontendTheme("legacy"))
+	assert.Equal(t, system_setting.FrontendThemeWave, system_setting.NormalizeFrontendTheme("wave"))
 
 	system_setting.GetThemeSettings().Frontend = "legacy"
 	system_setting.UpdateAndSyncTheme()

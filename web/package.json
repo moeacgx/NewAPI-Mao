@@ -7,7 +7,7 @@
     "dev": "rsbuild dev",
     "build": "rsbuild build",
     "build:check": "tsgo -b && rsbuild build",
-    "typecheck": "tsgo -b",
+    "typecheck": "tsgo -b && tsgo -p wave/tsconfig.json",
     "lint": "oxlint -c .oxlintrc.json .",
     "lint:fix": "oxlint -c .oxlintrc.json . --fix",
     "preview": "rsbuild preview",
@@ -18,7 +18,10 @@
     "copyright:check": "node scripts/add-copyright.mjs --check",
     "copyright": "node scripts/add-copyright.mjs",
     "i18n:sync": "node scripts/sync-i18n.mjs",
-    "knip": "knip"
+    "knip": "knip",
+    "dev:wave": "rsbuild dev -c wave/rsbuild.config.ts",
+    "build:wave": "rsbuild build -c wave/rsbuild.config.ts",
+    "typecheck:wave": "tsgo -p wave/tsconfig.json"
   },
   "dependencies": {
     "@base-ui/react": "^1.6.0",

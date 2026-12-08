@@ -52,6 +52,8 @@ jobs:
           cd classic
           bun install --frozen-lockfile
           VITE_REACT_APP_VERSION=$(git describe --tags) bun run build
+          cd ..
+          bun run build:wave
           cd ../..
 
       # - name: Build Go binary (macos/Linux)

@@ -32,7 +32,7 @@ afterEach(() => {
 })
 
 const defaultValues = {
-  theme: { frontend: 'default' as const },
+  theme: { frontend: 'default' as 'default' | 'classic' | 'wave' },
   SystemName: 'Configured site',
   SystemDescription: 'Initial description',
   ServerAddress: '',
@@ -42,6 +42,7 @@ const defaultValues = {
   HomePageContent: '',
   legal: { user_agreement: '', privacy_policy: '' },
 }
+let sectionDefaults = defaultValues
 
 const initialStatus = {
   system_name: 'Configured site',
@@ -77,13 +78,14 @@ function SystemInfoFixture() {
         actionsContainer={actions}
         titleStatusContainer={titleStatus}
       >
-        <SystemInfoSection defaultValues={defaultValues} />
+        <SystemInfoSection defaultValues={sectionDefaults} />
       </SettingsPageProvider>
     </>
   )
 }
 
-async function renderSection() {
+async function renderSection(overrides: Partial<typeof defaultValues> = {}) {
+  sectionDefaults = { ...defaultValues, ...overrides }
   vi.spyOn(api, 'get').mockResolvedValue({
     data: { success: true, data: initialStatus },
   })
@@ -319,5 +321,12 @@ describe('Default site description setting', () => {
       )
     ).toBeTruthy()
     expect(put).not.toHaveBeenCalled()
+  })
+})
+
+describe('Default frontend theme setting', () => {
+  it('keeps the wave template selected in the theme picker', async () => {
+    await renderSection({ theme: { frontend: 'wave' } })
+    expect(await screen.findByText('Wave (Marketing Frontend)')).toBeTruthy()
   })
 })

@@ -29,15 +29,22 @@ func GetTheme() string {
 	return themeValue.Load().(string)
 }
 
-// SetTheme 原子更新前端主题，只接受当前内置的两个前端。
+// SetTheme 原子更新前端主题，只接受当前内置的三个前端。
 func SetTheme(theme string) {
-	if theme == "default" || theme == "classic" {
+	if theme == "default" || theme == "classic" || theme == "wave" {
 		themeValue.Store(theme)
 	}
 }
 
 // ThemeAwarePath 让支付和绑定回跳在不同前端之间落到对应页面。
+// Wave 模板第一阶段只提供首页，控制台路由尚未实现，因此沿用 Default 的回跳映射，
+// 避免回调落到不存在的路径。
 func ThemeAwarePath(suffix string) string {
+	// Wave 第一阶段只提供首页：控制台、充值和个人中心路由尚不存在，
+	// 支付与绑定回跳统一落到真实存在的首页，避免指向 404 占位页。
+	if GetTheme() == "wave" {
+		return "/"
+	}
 	var routePairs [][2]string
 	if GetTheme() == "classic" {
 		routePairs = [][2]string{

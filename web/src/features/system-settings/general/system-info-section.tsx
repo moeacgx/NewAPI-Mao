@@ -56,7 +56,7 @@ import { useUpdateOption } from '../hooks/use-update-option'
 
 const _systemInfoSchema = z.object({
   theme: z.object({
-    frontend: z.enum(['default', 'classic']),
+    frontend: z.enum(['default', 'classic', 'wave']),
   }),
   SystemName: z.string().min(1),
   SystemDescription: z.string(),
@@ -77,6 +77,11 @@ type SystemInfoSectionProps = {
   defaultValues: SystemInfoFormValues
 }
 
+function normalizeFrontendTheme(value: unknown): 'default' | 'classic' | 'wave' {
+  if (value === 'classic' || value === 'wave') return value
+  return 'default'
+}
+
 function normalizeValue(value: unknown): string {
   if (value === undefined || value === null) return ''
   return typeof value === 'string' ? value : String(value)
@@ -88,8 +93,7 @@ export function SystemInfoSection({ defaultValues }: SystemInfoSectionProps) {
 
   const normalizedDefaults: SystemInfoFormValues = {
     theme: {
-      frontend:
-        defaultValues.theme?.frontend === 'classic' ? 'classic' : 'default',
+      frontend: normalizeFrontendTheme(defaultValues.theme?.frontend),
     },
     SystemName: normalizeValue(defaultValues.SystemName),
     SystemDescription: normalizeValue(defaultValues.SystemDescription),
@@ -106,7 +110,7 @@ export function SystemInfoSection({ defaultValues }: SystemInfoSectionProps) {
 
   const systemInfoSchemaWithI18n = z.object({
     theme: z.object({
-      frontend: z.enum(['default', 'classic']),
+      frontend: z.enum(['default', 'classic', 'wave']),
     }),
     SystemName: z.string().min(1, {
       error: () => t('System name is required'),
@@ -192,6 +196,10 @@ export function SystemInfoSection({ defaultValues }: SystemInfoSectionProps) {
                           value: 'classic',
                           label: t('Classic (Legacy Frontend)'),
                         },
+                        {
+                          value: 'wave',
+                          label: t('Wave (Marketing Frontend)'),
+                        },
                       ]}
                       onValueChange={field.onChange}
                       value={field.value}
@@ -209,12 +217,15 @@ export function SystemInfoSection({ defaultValues }: SystemInfoSectionProps) {
                           <SelectItem value='classic'>
                             {t('Classic (Legacy Frontend)')}
                           </SelectItem>
+                          <SelectItem value='wave'>
+                            {t('Wave (Marketing Frontend)')}
+                          </SelectItem>
                         </SelectGroup>
                       </SelectContent>
                     </Select>
                     <FormDescription>
                       {t(
-                        'Switch between the new frontend and the classic frontend. Changes take effect after page reload.'
+                        'Choose the frontend template. Changes take effect after page reload.'
                       )}
                     </FormDescription>
                     <FormMessage />

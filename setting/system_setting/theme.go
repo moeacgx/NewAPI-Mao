@@ -8,6 +8,7 @@ import (
 const (
 	FrontendThemeDefault = "default"
 	FrontendThemeClassic = "classic"
+	FrontendThemeWave    = "wave"
 )
 
 type ThemeSettings struct {
@@ -24,7 +25,7 @@ func init() {
 }
 
 func NormalizeFrontendTheme(theme string) string {
-	if theme == FrontendThemeDefault || theme == FrontendThemeClassic {
+	if theme == FrontendThemeDefault || theme == FrontendThemeClassic || theme == FrontendThemeWave {
 		return theme
 	}
 	return FrontendThemeDefault
