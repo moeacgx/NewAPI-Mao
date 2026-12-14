@@ -244,7 +244,7 @@ export function useSidebarData(): SidebarData {
             icon: CreditCard,
           },
           {
-            title: t('Billing & Payment'),
+            title: t('Invoice Management'),
             url: '/invoice-management',
             icon: CreditCard,
             requiredRole: ROLE.ADMIN,
