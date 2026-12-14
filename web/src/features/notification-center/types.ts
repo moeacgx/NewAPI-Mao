@@ -34,6 +34,7 @@ export interface NotificationTaskFilterConfig {
 }
 
 export interface NotificationTask {
+  revision?: number
   id: number
   name: string
   event_type: string
@@ -41,12 +42,30 @@ export interface NotificationTask {
   bot_id: number
   bot_name?: string
   filter_config?: NotificationTaskFilterConfig
+  events?: NotificationTaskEvent[]
   targets: NotificationTarget[]
   template: string
   enabled: boolean
   last_triggered_at?: number
   created_at?: number
   updated_at?: number
+}
+
+export interface NotificationTaskEvent {
+  event_type: string
+  event_name?: string
+  template: string
+  filter_config?: NotificationTaskFilterConfig
+  alert_config?: NotificationSpeedAlertConfig
+}
+
+export interface NotificationSpeedAlertConfig {
+  output_speed_below: number
+  ttft_above_seconds: number
+  window_minutes: number
+  sustain_minutes: number
+  minimum_samples: number
+  cooldown_minutes: number
 }
 
 export interface NotificationEventType {
@@ -79,6 +98,7 @@ export interface NotificationBotInput {
 }
 
 export interface NotificationTaskInput {
+  revision?: number
   name: string
   event_type: string
   bot_id: number
@@ -86,6 +106,7 @@ export interface NotificationTaskInput {
   template: string
   enabled: boolean
   filter_config?: NotificationTaskFilterConfig
+  events?: NotificationTaskEvent[]
 }
 
 export interface NotificationApiResponse<T = unknown> {

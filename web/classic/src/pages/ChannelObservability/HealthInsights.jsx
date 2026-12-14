@@ -119,7 +119,7 @@ export const HealthSummary = ({ makeParams, refreshKey, onOpenHealth }) => {
               onClick={() => onOpenHealth?.(level)}
             >
               <strong>{formatInteger(counts[level] || 0)}</strong>
-              <span>{meta.label}</span>
+              <span>{t(meta.label)}</span>
             </button>
           );
         })}
@@ -131,7 +131,7 @@ export const HealthSummary = ({ makeParams, refreshKey, onOpenHealth }) => {
               <div style={{ minWidth: 0 }}>
                 <Text strong>{item.channel_name || `#${item.channel_id}`}</Text>
                 <div className='text-xs text-[var(--semi-color-text-2)]'>
-                  {describeHealth(item.health_level, item.health_reasons)} ·{' '}
+                  {describeHealth(item.health_level, item.health_reasons, t)} ·{' '}
                   {t('影响 {{count}} 个模型', {
                     count: item.affected_model_count,
                   })}
@@ -139,7 +139,7 @@ export const HealthSummary = ({ makeParams, refreshKey, onOpenHealth }) => {
               </div>
               <Space>
                 <Tag color={healthMeta(item.health_level).tone === 'bad' ? 'red' : 'amber'}>
-                  {healthMeta(item.health_level).label}
+                  {t(healthMeta(item.health_level).label)}
                 </Tag>
                 <Button
                   theme='borderless'

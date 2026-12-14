@@ -341,6 +341,7 @@ func migrateDB() error {
 		&GamePredictionBet{},
 		&NotificationBot{},
 		&NotificationTask{},
+		&NotificationTaskEvent{},
 		&NotificationTarget{},
 		&NotificationEvent{},
 		&NotificationEventReceipt{},
@@ -377,6 +378,8 @@ func migrateDB() error {
 		&UpstreamModelGuardConfig{},
 		&UpstreamModelGuardRecord{},
 		&UpstreamModelGuardStreak{},
+		&ChannelSpeedMonitorConfig{},
+		&ChannelSpeedMonitorAlertState{},
 		&Group{},
 		&GroupTag{},
 		&GroupTagBinding{},
@@ -430,6 +433,12 @@ func migrateDB() error {
 	}
 	if err := migrateTicketNotificationTasks(); err != nil {
 		return fmt.Errorf("failed to migrate ticket notification tasks: %w", err)
+	}
+	if err := EnsureChannelSpeedMonitorConfig(); err != nil {
+		return err
+	}
+	if err := MigrateNotificationTaskEvents(); err != nil {
+		return err
 	}
 	return nil
 }
@@ -515,6 +524,7 @@ func migrateDBFast() error {
 		{&GamePredictionBet{}, "GamePredictionBet"},
 		{&NotificationBot{}, "NotificationBot"},
 		{&NotificationTask{}, "NotificationTask"},
+		{&NotificationTaskEvent{}, "NotificationTaskEvent"},
 		{&NotificationTarget{}, "NotificationTarget"},
 		{&NotificationEvent{}, "NotificationEvent"},
 		{&NotificationEventReceipt{}, "NotificationEventReceipt"},
@@ -549,6 +559,8 @@ func migrateDBFast() error {
 		{&UpstreamModelGuardConfig{}, "UpstreamModelGuardConfig"},
 		{&UpstreamModelGuardRecord{}, "UpstreamModelGuardRecord"},
 		{&UpstreamModelGuardStreak{}, "UpstreamModelGuardStreak"},
+		{&ChannelSpeedMonitorConfig{}, "ChannelSpeedMonitorConfig"},
+		{&ChannelSpeedMonitorAlertState{}, "ChannelSpeedMonitorAlertState"},
 		{&Group{}, "Group"},
 		{&GroupTag{}, "GroupTag"},
 		{&GroupTagBinding{}, "GroupTagBinding"},
@@ -622,6 +634,12 @@ func migrateDBFast() error {
 	}
 	if err := migrateTicketNotificationTasks(); err != nil {
 		return fmt.Errorf("failed to migrate ticket notification tasks: %w", err)
+	}
+	if err := EnsureChannelSpeedMonitorConfig(); err != nil {
+		return err
+	}
+	if err := MigrateNotificationTaskEvents(); err != nil {
+		return err
 	}
 	common.SysLog("database migrated")
 	return nil

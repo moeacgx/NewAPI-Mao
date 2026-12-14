@@ -37,6 +37,7 @@ import { useQuery, useQueries } from '@tanstack/react-query'
 import {
   createElement,
   Fragment as ReactFragment,
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -104,6 +105,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
+import { Switch } from '@/components/ui/switch'
 import {
   Table,
   TableBody,
@@ -134,6 +136,7 @@ const modules: NativeExtensionSdk['modules'] = Object.freeze({
   react: Object.freeze({
     createElement,
     Fragment: ReactFragment,
+    useCallback,
     useEffect,
     useMemo,
     useRef,
@@ -227,6 +230,7 @@ const modules: NativeExtensionSdk['modules'] = Object.freeze({
     SelectValue,
   }),
   '@/components/ui/skeleton': Object.freeze({ Skeleton }),
+  '@/components/ui/switch': Object.freeze({ Switch }),
   '@/components/ui/table': Object.freeze({
     Table,
     TableBody,

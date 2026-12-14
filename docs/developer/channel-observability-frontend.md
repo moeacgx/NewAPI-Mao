@@ -10,10 +10,28 @@
 - 可复现构建：`extension/native-source/channel-quality/build.mjs`
 - 统一接口：`/api/channel-analytics` 下的 `model-performance`、`performance-trend`、
   `health`、`issues`、`errors`、`error-trend`、`failures` 及既有接口
+- 速度监控：`/api/channel-analytics/speed-monitor/config`（Root PUT 保存配置）、
+  `/speed-monitor/options`（分组、渠道、分组内模型选项）和 `/speed-monitor`（读取窗口行）
 
 Default 的视图由 `index.tsx` 组织为总览、模型与渠道、失败分析、错误统计、原始失败、
 运维矩阵和主动探测；Classic 在 `index.jsx` 中使用相同的信息层级，但沿用 Semi UI。
 两套模板共用同一套后端契约和统计口径，不共享宿主组件。
+
+## 原生扩展语言资源
+
+- Default 原生页通过宿主 `react-i18next` SDK 映射取得宿主 `useTranslation()`，继续使用宿主加载的 `translation` 资源；原生 ESM 的 `channel-quality-sdk` 是打包模块命名空间，不是 i18next namespace。
+- Classic 原生页通过 Classic SDK 映射取得同一宿主 `react-i18next` hook。Classic 的渠道可观测性源文件以中文文案作为 `t()` key，必须在七个 Classic locale 的 `translation` 字典中提供这些源 key 的值，才能随语言切换；健康等级由 `healthMeta` 返回 label key，渲染时同样必须经过 `t()`。
+- 本地基线简中存在根级 `Health overview` 等键，宿主按 `translation` 查找时会错过；Classic 部分中文键的值为英文。按实际层级修正并逐项翻译通知事件。`web/scripts/sync-i18n.mjs` 自动选择键最多的词典，不从组件抽取，不能单凭同步报告确认源码覆盖。截图环境版本和语言切换未实测。
+- 仅做本地静态资源存在性核对，未通过浏览器实际切换语言。
+
+## 渠道速度与首字监控
+
+- Default 与 Classic 的可读入口均包含速度监控页；Root 可以保存监控显示范围和阈值，其他具有渠道读取权限的管理员使用同一配置。
+- 显示范围以稳定 `group_id` 绑定分组、以 `group_hash + model_hash` 隔离同名模型，或按渠道 ID 绑定；分组/模型名称只用于显示。组范围覆盖组内所有模型/渠道，避免逐条配置。
+- `/speed-monitor` 使用最近闭合的告警均值窗口（默认 5 分钟）。输出速度为窗口内合格生成 token × 1000 / 生成阶段毫秒总和；流式与非流式行分开，非流式标记端到端 token/s。首字只计算成功真实流式文本样本 `real_ttft_sum_ms / real_ttft_count / 1000`；响应头等待和一般 `ttft_ms` 不能冒充首字。
+- 两项读数各自返回有效样本数、样本充足状态、窗口及更新时间。过期、不可证明、零分母或样本不足是未知，不按零值或绿色填充。
+- 输出颜色边界默认 `<10` 红、`10–<25` 黄、`25–<50` 绿、`≥50` 深绿 token/s；首字默认 `<1` 深绿、`1–<2` 绿、`2–<5` 黄、`≥5` 红秒。颜色分界仅作显示。Root 配置的持续告警阈值独立保存在每条通知事件订阅，并可分别配置窗口、持续时长、最低样本、冷却与恢复订阅。
+- 前端通过 native v1 Default SDK 的 Switch 和现有 UI 导出实现；Classic 使用独立 Semi UI 页面。原生资源必须由 `bun extension/native-source/channel-quality/build.mjs` 从源文件生成。
 
 ## 时间窗口
 

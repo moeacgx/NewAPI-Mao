@@ -154,21 +154,30 @@ export const statusSemantics = (present, code) => {
   };
 };
 
-export const describeHealth = (level, reasons) => {
+export const describeHealth = (level, reasons, t) => {
   const meta = healthMeta(level);
-  if (!reasons || !reasons.length) return meta.label;
+  if (!reasons || !reasons.length) return t(meta.label);
   const reason = reasons[0];
   if (reason.code === 'quality_success_rate_low') {
-    return `成功率 ${formatRatio(reason.current_value)} 低于阈值 ${formatRatio(reason.threshold)}`;
+    return t('成功率 {{value}} 低于阈值 {{threshold}}', {
+      value: formatRatio(reason.current_value),
+      threshold: formatRatio(reason.threshold),
+    });
   }
   if (reason.code === 'stream_speed_decline') {
-    return `生成速度由 ${formatTps(reason.baseline_value)} 降至 ${formatTps(reason.current_value)} t/s`;
+    return t('生成速度由 {{baseline}} 降至 {{value}} token/s', {
+      baseline: formatTps(reason.baseline_value),
+      value: formatTps(reason.current_value),
+    });
   }
   if (reason.code === 'ttft_increase') {
-    return `首字等待由 ${Math.round(Number(reason.baseline_value || 0))}ms 升至 ${Math.round(Number(reason.current_value || 0))}ms`;
+    return t('首字等待由 {{baseline}} ms 升至 {{value}} ms', {
+      baseline: Math.round(Number(reason.baseline_value || 0)),
+      value: Math.round(Number(reason.current_value || 0)),
+    });
   }
-  if (reason.code === 'insufficient_data') return '有效样本不足，暂不判断';
-  return meta.label;
+  if (reason.code === 'insufficient_data') return t('有效样本不足，暂不判断');
+  return t(meta.label);
 };
 
 export const fetchAnalytics = async (path, params, signal) => {

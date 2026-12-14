@@ -16,7 +16,15 @@ const repoRoot = path.resolve(directory, '../../..')
 
 // 与 web/src/features/extensions/native-sdk.ts 的模块表保持一致；新增导出必须同步增量扩展 SDK。
 const DEFAULT_SDK = {
-  react: ['createElement', 'Fragment', 'useEffect', 'useMemo', 'useRef', 'useState'],
+  react: [
+    'createElement',
+    'Fragment',
+    'useCallback',
+    'useEffect',
+    'useMemo',
+    'useRef',
+    'useState',
+  ],
   'react/jsx-runtime': ['Fragment', 'jsx', 'jsxs'],
   '@tanstack/react-query': ['useQuery', 'useQueries'],
   '@hugeicons/core-free-icons': [
@@ -94,6 +102,7 @@ const DEFAULT_SDK = {
     'SelectValue',
   ],
   '@/components/ui/skeleton': ['Skeleton'],
+  '@/components/ui/switch': ['Switch'],
   '@/components/ui/table': [
     'Table',
     'TableBody',
@@ -125,6 +134,7 @@ const CLASSIC_SDK = {
     'Button',
     'ButtonGroup',
     'Card',
+    'Checkbox',
     'Collapsible',
     'DatePicker',
     'Empty',

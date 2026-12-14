@@ -45,6 +45,7 @@ const REQUIRED_MODULES = [
   '@/components/ui/progress',
   '@/components/ui/select',
   '@/components/ui/skeleton',
+  '@/components/ui/switch',
   '@/components/ui/table',
   '@/components/ui/tabs',
   '@/components/ui/toggle-group',

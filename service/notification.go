@@ -144,7 +144,7 @@ func dispatchNotificationDelivery(ctx context.Context, work model.NotificationDe
 		}
 	}
 	// 兼容旧版前端将发票默认模板带入渠道事件的任务；自定义未知变量仍由渲染器拒绝。
-	template := model.NormalizeNotificationTaskTemplate(work.Event.EventType, work.Task.Template)
+	template := model.NormalizeNotificationTaskTemplate(work.Event.EventType, work.TaskEvent.Template)
 	content, err := RenderNotificationTemplate(template, payload, &work.Target)
 	if err != nil {
 		logNotificationTransitionError(work.Delivery.Id, "mark dead", model.MarkNotificationDeliveryDead(work.Delivery.Id, err.Error()))
@@ -155,7 +155,15 @@ func dispatchNotificationDelivery(ctx context.Context, work model.NotificationDe
 		logNotificationTransitionError(work.Delivery.Id, "release claim", model.ReleaseNotificationDeliveryClaim(work.Delivery.Id, time.Now().Add(notificationDispatchInterval).Unix(), "notification token unavailable"))
 		return
 	}
-	attemptCount, err := model.MarkNotificationDeliverySending(work.Delivery.Id, time.Now().Unix())
+	attemptCount, err := model.MarkNotificationDeliverySending(work.Delivery.Id, time.Now().Unix(), work)
+	if errors.Is(err, model.ErrSpeedSendPending) {
+		logNotificationTransitionError(work.Delivery.Id, "await prior send", model.ReleaseNotificationDeliveryClaim(work.Delivery.Id, time.Now().Unix()+10, err.Error()))
+		return
+	}
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		logNotificationTransitionError(work.Delivery.Id, "cancel", model.MarkNotificationDeliveryCanceled(work.Delivery.Id, "monitor configuration changed"))
+		return
+	}
 	if !logNotificationTransitionError(work.Delivery.Id, "start sending", err) {
 		return
 	}
@@ -213,10 +221,22 @@ func refreshNotificationDeliveryConfig(work *model.NotificationDeliveryWork) err
 	if err := model.DB.First(&work.Task, work.Delivery.TaskId).Error; err != nil {
 		return err
 	}
+	if model.DB.Migrator().HasTable(&model.NotificationTaskEvent{}) {
+		if err := model.DB.Where("task_id = ? AND event_type = ?", work.Task.Id, work.Event.EventType).First(&work.TaskEvent).Error; err != nil {
+			return err
+		}
+	} else if work.Task.EventType == work.Event.EventType {
+		work.TaskEvent = model.NotificationTaskEvent{TaskId: work.Task.Id, EventType: work.Task.EventType, Template: work.Task.Template, FilterConfig: work.Task.FilterConfig}
+	} else {
+		return gorm.ErrRecordNotFound
+	}
 	if err := model.DB.First(&work.Target, work.Delivery.TargetId).Error; err != nil {
 		return err
 	}
-	return model.DB.First(&work.Bot, work.Task.BotId).Error
+	if err := model.DB.First(&work.Bot, work.Task.BotId).Error; err != nil {
+		return err
+	}
+	return nil
 }
 
 func notificationRetryDelay(attempt int) time.Duration {

@@ -110,6 +110,10 @@ Default 前端可使用宿主 SDK 暴露的 `@/lib/api` 客户端；Classic 前�
 `../../helpers` 及按需的 Semi UI）。每个 `targets.default` 与 `targets.classic` 入口都应
 在对应宿主 SDK 下独立加载验证。
 
+React 的逐项导出也是 native SDK 契约：Default 宿主导出和构建脚本 `DEFAULT_SDK` 表必须
+同步，Classic 使用独立的 `CLASSIC_SDK` 表。新增 Hook 若只加入应用源码、没有加入宿主
+模块与构建映射，打包后的 `undefined` 调用会在页面首次渲染时报错，而不是显示 SDK 缺失提示。
+
 原生资源通过同源 `/api/extensions/{id}/native/{pageKey}/{target}/{asset}` 加载。
 浏览器加载这类资源时不一定带 `Authorization` 头，因此宿主会在已认证的扩展列表
 请求上发放 `new_api_extension` HttpOnly cookie。该 cookie 仅限

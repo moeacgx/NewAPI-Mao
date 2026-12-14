@@ -20,15 +20,17 @@ import {
   Send,
   XCircle,
 } from 'lucide-react'
-import { useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
+import { api } from '@/lib/api'
 import { SectionPageLayout } from '@/components/layout'
 import { TagInput } from '@/components/tag-input'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
 import {
   Card,
   CardAction,
@@ -81,7 +83,6 @@ import {
   normalizeTaskFilterConfig,
 } from './filter-config'
 import { TelegramTemplateEditor } from './telegram-template-editor'
-import { shouldReplaceNotificationTemplate } from './template'
 import type {
   NotificationBot,
   NotificationBotInput,
@@ -89,7 +90,9 @@ import type {
   NotificationEventType,
   NotificationTarget,
   NotificationTask,
+  NotificationTaskEvent,
   NotificationTaskInput,
+  NotificationSpeedAlertConfig,
 } from './types'
 
 const FALLBACK_EVENT: NotificationEventType = {
@@ -110,11 +113,47 @@ const FALLBACK_EVENT: NotificationEventType = {
     '{{mention}} 来新的发票订单啦~\n订单：{{invoice_id}}\n金额：{{total_amount}}',
 }
 
+function isSpeedEvent(type: string) {
+ return type === 'channel_speed_low' || type === 'channel_ttft_slow'
+}
+function numericDraft(raw: string) {
+ return String(raw).trim() ? Number(raw) : Number.NaN
+}
+function validAlert(value: NotificationSpeedAlertConfig) {
+ return [value.output_speed_below,value.ttft_above_seconds].every(n=>Number.isFinite(n)&&n>=0) &&
+ [value.window_minutes,value.sustain_minutes,value.minimum_samples,value.cooldown_minutes].every(n=>Number.isInteger(n)&&n>0) && value.window_minutes<=1440 && value.sustain_minutes<=10080 && value.minimum_samples<=100000 && value.cooldown_minutes<=10080
+}
+const DEFAULT_SPEED_ALERT: NotificationSpeedAlertConfig = {
+  output_speed_below: 10,
+  ttft_above_seconds: 2,
+  window_minutes: 5,
+  sustain_minutes: 10,
+  minimum_samples: 5,
+  cooldown_minutes: 30,
+}
+
+function taskEventsFromTask(task: NotificationTask): NotificationTaskEvent[] {
+  if (task.events?.length) return task.events.map((event) => ({ ...event }))
+  return [{
+    event_type: task.event_type,
+    template: task.template,
+    filter_config: task.filter_config,
+  }]
+}
+
 const EVENT_LABEL_KEYS: Record<string, string> = {
   [FALLBACK_EVENT.value]: FALLBACK_EVENT.label,
   channel_disabled: 'Channel disabled',
   channel_enabled: 'Channel enabled',
   ticket_user_message: 'Ticket created or user replied',
+  channel_speed_low: 'Sustained output speed below threshold',
+  channel_ttft_slow: 'Sustained first-token wait above threshold',
+  channel_speed_recovered: 'Channel speed recovered',
+  '通知事件': 'Notification event',
+  '输出速度低于 · token/s': 'Output speed below · token/s',
+  '首字等待高于 · 秒': 'First-token wait above · seconds',
+  '持续时间 · 分钟': 'Sustain duration · minutes',
+  '重复通知冷却 · 分钟': 'Repeat notification cooldown · minutes',
 }
 
 const EVENT_DESCRIPTION_KEYS: Record<string, string> = {
@@ -124,6 +163,10 @@ const EVENT_DESCRIPTION_KEYS: Record<string, string> = {
     'Triggered after an automatically disabled channel recovers.',
   ticket_user_message:
     'Triggered when a user creates a support ticket or adds a reply.',
+  channel_speed_low: 'Triggered when output generation speed stays below its rule threshold.',
+  channel_ttft_slow: 'Triggered when real streaming first-token wait stays above its rule threshold.',
+  channel_speed_recovered: 'Optional one-time notification when a monitored alert recovers.',
+  '一个规则可订阅多个事件。新增事件不会自动加入现有规则。': 'One rule can subscribe to multiple events. Newly added events are not selected automatically for existing rules.',
 }
 
 const TICKET_VARIABLE_DESCRIPTION_KEYS: Record<string, string> = {
@@ -471,16 +514,31 @@ function TaskSheet(props: {
   onSave: (input: NotificationTaskInput) => void
 }) {
   const { t } = useTranslation()
+  const [defaults,setDefaults]=useState<NotificationSpeedAlertConfig | null>(null)
+  const [bucket,setBucket]=useState(0)
+  useEffect(()=>{
+    let live=true
+
+    setDefaults(null)
+    void api.get('/api/channel-analytics/speed-monitor/config').then(res=>{
+      const c=res.data?.data
+      if(!live||!c)return
+      setBucket(c.bucket_seconds)
+      setDefaults({output_speed_below:c.alert_output_speed_below,ttft_above_seconds:c.alert_ttft_above_seconds,window_minutes:c.alert_window_minutes,sustain_minutes:c.alert_sustain_minutes,minimum_samples:c.alert_minimum_samples,cooldown_minutes:c.alert_cooldown_minutes})
+    }).catch(()=>{if(live)toast.error(t('Unable to load speed monitor settings'))})
+    return ()=>{live=false}
+  },[t])
   const eventOptions = useMemo(
     () => (props.events.length > 0 ? props.events : [FALLBACK_EVENT]),
     [props.events]
   )
   const [form, setForm] = useState<NotificationTaskInput>(() => {
-    const defaultEvent = eventOptions[0] ?? FALLBACK_EVENT
+
     return props.task
       ? {
           name: props.task.name,
           event_type: props.task.event_type,
+          events: taskEventsFromTask(props.task),
           bot_id: props.task.bot_id,
           targets: props.task.targets ?? [],
           template: props.task.template,
@@ -489,41 +547,61 @@ function TaskSheet(props: {
         }
       : {
           name: '',
-          event_type: defaultEvent.value,
+          event_type: '',
+          events: [],
           bot_id: props.bots[0]?.id ?? 0,
           targets: [],
-          template: defaultEvent.default_template ?? '',
+          template: '',
           enabled: true,
         }
   })
 
-  const selectedEvent =
-    eventOptions.find((event) => event.value === form.event_type) ??
-    FALLBACK_EVENT
-  const selectedEventDescription = getEventDescription(selectedEvent, t)
+  const selectedEvent = eventOptions.find((event) => event.value === form.event_type) ?? FALLBACK_EVENT
+  const selectedEvents = form.events ?? []
+  const selectedChannelDisabled = selectedEvents.find((event) => event.event_type === CHANNEL_DISABLED_EVENT)
 
+  const updateTaskEvent = (eventType: string, update: Partial<NotificationTaskEvent>) => {
+    setForm((current) => {
+      const events = current.events ?? []
+      const nextEvents = events.map((event) => event.event_type === eventType ? { ...event, ...update } : event)
+      const primary = nextEvents.find((event) => event.event_type === current.event_type) ?? nextEvents[0]
+      return { ...current, events: nextEvents, event_type: primary.event_type, template: primary.template, filter_config: primary.filter_config }
+    })
+  }
+
+  const toggleTaskEvent = (eventType: string, checked: boolean) => {
+    setForm((current) => {
+      const events = current.events ?? []
+      let nextEvents = events
+      if (checked && !events.some((event) => event.event_type === eventType)) {
+        const definition = eventOptions.find((event) => event.value === eventType)
+        nextEvents = [...events, { event_type: eventType, template: definition?.default_template ?? '', ...(eventType === 'channel_speed_low' || eventType === 'channel_ttft_slow' ? { alert_config: defaults ?? undefined } : {}) }]
+      }
+      if (!checked) nextEvents = events.filter((event) => event.event_type !== eventType)
+      if (!nextEvents.length) return { ...current, events: [], event_type: '', template: '', filter_config: undefined }
+      const primary = nextEvents.find((event) => event.event_type === current.event_type) ?? nextEvents[0]
+      return { ...current, events: nextEvents, event_type: primary.event_type, template: primary.template, filter_config: primary.filter_config }
+    })
+  }
   const insertTemplateVariable = (variable: string) => {
     const token = `{{${variable}}}`
     const textarea = document.querySelector<HTMLTextAreaElement>(
       '#notification-template'
     )
-    const start = textarea?.selectionStart ?? form.template.length
+    const currentTemplate = selectedEvents.find((event) => event.event_type === form.event_type)?.template ?? form.template
+    const start = textarea?.selectionStart ?? currentTemplate.length
     const end = textarea?.selectionEnd ?? start
     const nextCaret = start + token.length
 
     setForm((current) => {
-      const safeStart = Math.min(start, current.template.length)
+        const safeStart = Math.min(start, currentTemplate.length)
       const safeEnd = Math.min(
-        Math.max(end, safeStart),
-        current.template.length
-      )
-      return {
-        ...current,
-        template:
-          current.template.slice(0, safeStart) +
-          token +
-          current.template.slice(safeEnd),
-      }
+          Math.max(end, safeStart),
+          currentTemplate.length
+        )
+      const template = currentTemplate.slice(0, safeStart) + token + currentTemplate.slice(safeEnd)
+      const events = (current.events ?? []).map((event) => event.event_type === current.event_type ? { ...event, template } : event)
+      return { ...current, events, template }
     })
 
     requestAnimationFrame(() => {
@@ -548,19 +626,36 @@ function TaskSheet(props: {
       toast.error(t('Please add at least one recipient Chat ID'))
       return
     }
-    if (!form.template.trim()) {
+    if (selectedEvents.some(e=>isSpeedEvent(e.event_type)&&(!bucket||!defaults||((e.alert_config??defaults).window_minutes*60)%bucket!==0))) {
+      toast.error(t('Window must be a multiple of {{seconds}} seconds',{seconds:bucket}))
+      return
+    }
+    if (!selectedEvents.length || selectedEvents.some(event=>isSpeedEvent(event.event_type)&&!validAlert(event.alert_config ?? defaults ?? DEFAULT_SPEED_ALERT))) {
+      toast.error(t('Please complete the required task fields'))
+      return
+    }
+    if (selectedEvents.some((event) => !event.template.trim())) {
       toast.error(t('Please enter a notification template'))
       return
     }
-    const filterConfig =
-      form.event_type === CHANNEL_DISABLED_EVENT
-        ? normalizeTaskFilterConfig(form.filter_config)
-        : undefined
+    const events = selectedEvents.map((event) => ({
+      ...event,
+      alert_config: isSpeedEvent(event.event_type) ? event.alert_config ?? defaults ?? undefined : undefined,
+      template: event.template.trim(),
+      ...(event.event_type === CHANNEL_DISABLED_EVENT ? { filter_config: normalizeTaskFilterConfig(event.filter_config) } : { filter_config: undefined }),
+    }))
+    if (events.some((event) => !event.template)) {
+      toast.error(t('Please enter a message template for each selected event'))
+      return
+    }
     props.onSave({
       ...form,
-      filter_config: filterConfig,
+      revision: props.task?.revision,
+      events,
+      event_type: events[0].event_type,
+      template: events[0].template,
+      filter_config: events[0].filter_config,
       name: form.name.trim(),
-      template: form.template.trim(),
       targets: form.targets.map((target) => ({
         ...(target.id ? { id: target.id } : {}),
         chat_id: target.chat_id.trim(),
@@ -636,56 +731,19 @@ function TaskSheet(props: {
               </Select>
             </div>
           </div>
-          <div className='grid gap-2'>
-            <Label>{t('Event type')}</Label>
-            <Select
-              items={eventOptions.map((event) => ({
-                value: event.value,
-                label: getEventLabel(event, t),
-              }))}
-              value={form.event_type}
-              onValueChange={(value) => {
-                if (!value) return
-                const nextEvent = eventOptions.find(
-                  (event) => event.value === value
-                )
-                setForm((current) => ({
-                  ...current,
-                  event_type: value,
-                  template: shouldReplaceNotificationTemplate(
-                    current.template,
-                    eventOptions.find(
-                      (event) => event.value === current.event_type
-                    )
-                  )
-                    ? (nextEvent?.default_template ?? '')
-                    : current.template,
-                }))
-              }}
-            >
-              <SelectTrigger className='h-9 w-full'>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent alignItemWithTrigger={false}>
-                <SelectGroup>
-                  {eventOptions.map((event) => (
-                    <SelectItem key={event.value} value={event.value}>
-                      {getEventLabel(event, t)}
-                    </SelectItem>
-                  ))}
-                </SelectGroup>
-              </SelectContent>
-            </Select>
-            {selectedEventDescription && (
-              <p className='text-muted-foreground text-xs'>
-                {selectedEventDescription}
-              </p>
-            )}
-          </div>
-          {form.event_type === CHANNEL_DISABLED_EVENT && (
+          <section className='rounded-xl border bg-muted/10 p-3'>
+            <div className='mb-3'><Label>{t('Events for this rule')}</Label><p className='text-muted-foreground mt-1 text-xs'>{t('Choose multiple events. Newly added events are not selected automatically for existing rules.')}</p></div>
+            <div className='grid gap-2 sm:grid-cols-2'>
+              {eventOptions.map((event) => <label key={event.value} className='flex min-h-10 cursor-pointer items-start gap-2 rounded-lg border bg-background p-2 text-sm'>
+                <Checkbox disabled={isSpeedEvent(event.value) && !defaults && !selectedEvents.some(item=>item.event_type===event.value)} checked={selectedEvents.some((item) => item.event_type === event.value)} onCheckedChange={(checked) => toggleTaskEvent(event.value, checked === true)} aria-label={getEventLabel(event, t)} />
+                <span>{getEventLabel(event, t)}{getEventDescription(event, t) ? <span className='text-muted-foreground mt-1 block text-xs'>{getEventDescription(event, t)}</span> : null}</span>
+              </label>)}
+            </div>
+          </section>
+          {selectedChannelDisabled && (
             <div className='bg-muted/20 mt-3 space-y-3 rounded-md border p-3'>
               <div className='flex flex-wrap items-start justify-between gap-2'>
-                <div className='grid gap-1'>
+                      <div className='grid gap-1'>
                   <span className='text-sm font-medium'>{t('Filters')}</span>
                   <p className='text-muted-foreground text-xs'>
                     {t(
@@ -703,9 +761,7 @@ function TaskSheet(props: {
                       name:
                         current.name.trim() ||
                         t('Insufficient-balance dedup notification'),
-                      filter_config: applyInsufficientBalanceDedupPreset(
-                        current.filter_config
-                      ),
+                       events: current.events?.map((event) => event.event_type === CHANNEL_DISABLED_EVENT ? { ...event, filter_config: applyInsufficientBalanceDedupPreset(event.filter_config) } : event),
                     }))
                   }
                 >
@@ -718,15 +774,9 @@ function TaskSheet(props: {
                 </Label>
                 <Input
                   id='notification-status-codes'
-                  value={form.filter_config?.status_codes ?? ''}
+                  value={selectedChannelDisabled.filter_config?.status_codes ?? ''}
                   onChange={(event) =>
-                    setForm((current) => ({
-                      ...current,
-                      filter_config: {
-                        ...current.filter_config,
-                        status_codes: event.target.value,
-                      },
-                    }))
+                    updateTaskEvent(CHANNEL_DISABLED_EVENT, { filter_config: { ...selectedChannelDisabled.filter_config, status_codes: event.target.value } })
                   }
                   placeholder='403,408,500-599'
                 />
@@ -741,15 +791,9 @@ function TaskSheet(props: {
                 <Textarea
                   id='notification-error-keywords'
                   className='min-h-20'
-                  value={(form.filter_config?.error_keywords ?? []).join('\n')}
+                  value={(selectedChannelDisabled.filter_config?.error_keywords ?? []).join('\n')}
                   onChange={(event) =>
-                    setForm((current) => ({
-                      ...current,
-                      filter_config: {
-                        ...current.filter_config,
-                        error_keywords: event.target.value.split('\n'),
-                      },
-                    }))
+                    updateTaskEvent(CHANNEL_DISABLED_EVENT, { filter_config: { ...selectedChannelDisabled.filter_config, error_keywords: event.target.value.split('\n') } })
                   }
                   placeholder={t('One keyword per line')}
                 />
@@ -767,22 +811,13 @@ function TaskSheet(props: {
                   min={0}
                   max={86400}
                   value={
-                    Number.isFinite(form.filter_config?.prefix_dedup_seconds) &&
-                    (form.filter_config?.prefix_dedup_seconds ?? 0) > 0
-                      ? form.filter_config?.prefix_dedup_seconds
+                    Number.isFinite(selectedChannelDisabled.filter_config?.prefix_dedup_seconds) &&
+                    (selectedChannelDisabled.filter_config?.prefix_dedup_seconds ?? 0) > 0
+                      ? selectedChannelDisabled.filter_config?.prefix_dedup_seconds
                       : ''
                   }
                   onChange={(event) =>
-                    setForm((current) => ({
-                      ...current,
-                      filter_config: {
-                        ...current.filter_config,
-                        prefix_dedup_seconds:
-                          event.target.value.trim() === ''
-                            ? undefined
-                            : Number(event.target.value),
-                      },
-                    }))
+                    updateTaskEvent(CHANNEL_DISABLED_EVENT, { filter_config: { ...selectedChannelDisabled.filter_config, prefix_dedup_seconds: event.target.value.trim() === '' ? undefined : Number(event.target.value) } })
                   }
                   placeholder='300'
                 />
@@ -801,17 +836,37 @@ function TaskSheet(props: {
             }
           />
           <div className='grid min-w-0 gap-2'>
-            <TelegramTemplateEditor
-              value={form.template}
-              eventType={form.event_type}
-              target={form.targets[0]}
-              onChange={(template) =>
-                setForm((current) => ({
-                  ...current,
-                  template,
-                }))
-              }
-            />
+            {selectedEvents.map((event) => {
+              const definition = eventOptions.find(option=>option.value===event.event_type)
+              if (!definition) return <Button key={event.event_type} onClick={()=>toggleTaskEvent(event.event_type,false)}>{t('Remove')} · {event.event_name || event.event_type}</Button>
+              const alert = event.alert_config ?? defaults ?? DEFAULT_SPEED_ALERT
+              return (
+                <section key={event.event_type} className='bg-background grid gap-3 rounded-xl border p-3'>
+                  <div className='flex flex-wrap items-start justify-between gap-2'>
+                    <div>
+                      <h3 className='text-sm font-semibold'>{getEventLabel(definition, t)}</h3>
+                      <p className='text-muted-foreground mt-1 text-xs'>{getEventDescription(definition, t)}</p>
+                    </div>
+                    <Badge variant='outline'>{event.event_type === 'channel_speed_low' || event.event_type === 'channel_ttft_slow' || event.event_type === 'channel_speed_recovered' ? t('New event') : t('Event template')}</Badge>
+                  </div>
+                  {event.event_type === 'channel_speed_low' || event.event_type === 'channel_ttft_slow' ? (
+                    <div className='bg-muted/20 grid gap-2 rounded-lg border p-3 sm:grid-cols-3'>
+                      {event.event_type === 'channel_speed_low' ? (
+                        <label className='grid gap-1 text-xs'><span>{t('Output speed below · token/s')}</span><Input type='number' min='0' step='any' value={Number.isFinite(alert.output_speed_below) ? alert.output_speed_below : ''} onChange={(input) => updateTaskEvent(event.event_type, { alert_config: { ...alert, output_speed_below: numericDraft(input.target.value) } })} /></label>
+                      ) : (
+                        <label className='grid gap-1 text-xs'><span>{t('First-token wait above · seconds')}</span><Input type='number' min='0' step='any' value={Number.isFinite(alert.ttft_above_seconds) ? alert.ttft_above_seconds : ''} onChange={(input) => updateTaskEvent(event.event_type, { alert_config: { ...alert, ttft_above_seconds: numericDraft(input.target.value) } })} /></label>
+                      )}
+                      <label className='grid gap-1 text-xs'><span>{t('Mean window · minutes')}</span><Input type='number' min='1' value={Number.isFinite(alert.window_minutes) ? alert.window_minutes : ''} onChange={(input) => updateTaskEvent(event.event_type, { alert_config: { ...alert, window_minutes: numericDraft(input.target.value) } })} /></label>
+                      <label className='grid gap-1 text-xs'><span>{t('Sustain duration · minutes')}</span><Input type='number' min='1' value={Number.isFinite(alert.sustain_minutes) ? alert.sustain_minutes : ''} onChange={(input) => updateTaskEvent(event.event_type, { alert_config: { ...alert, sustain_minutes: numericDraft(input.target.value) } })} /></label>
+                      <label className='grid gap-1 text-xs'><span>{t('Minimum samples')}</span><Input type='number' min='1' value={Number.isFinite(alert.minimum_samples) ? alert.minimum_samples : ''} onChange={(input) => updateTaskEvent(event.event_type, { alert_config: { ...alert, minimum_samples: numericDraft(input.target.value) } })} /></label>
+                      <label className='grid gap-1 text-xs'><span>{t('Repeat notification cooldown · minutes')}</span><Input type='number' min='1' value={Number.isFinite(alert.cooldown_minutes) ? alert.cooldown_minutes : ''} onChange={(input) => updateTaskEvent(event.event_type, { alert_config: { ...alert, cooldown_minutes: numericDraft(input.target.value) } })} /></label>
+                    </div>
+                  ) : null}
+                  <TelegramTemplateEditor value={event.template} eventType={event.event_type} target={form.targets[0]} onChange={(template) => updateTaskEvent(event.event_type, { template })} />
+                  {(definition.variables ?? []).length > 0 ? <div className='flex flex-wrap gap-1.5'>{definition.variables?.map((variable) => <code key={variable} className='bg-muted rounded px-1.5 py-1 font-mono text-xs'>{`{{${variable}}}`}</code>)}</div> : null}
+                </section>
+              )
+            })}
             {selectedEvent.value === 'ticket_user_message' && (
               <p className='text-muted-foreground text-xs'>
                 {t(
@@ -819,7 +874,7 @@ function TaskSheet(props: {
                 )}
               </p>
             )}
-            {(selectedEvent.variables ?? []).length > 0 && (
+            {selectedEvents.length > 0 && (selectedEvent.variables ?? []).length > 0 && (
               <div className='grid gap-2'>
                 <div className='flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1'>
                   <span className='text-sm font-medium'>
@@ -965,7 +1020,7 @@ function NotificationTasksPanel(props: {
               </Badge>
             </CardTitle>
             <CardDescription>
-              {task.event_name || task.event_type}
+              {taskEventsFromTask(task).map(event=>t(EVENT_LABEL_KEYS[event.event_type] ?? event.event_name ?? event.event_type)).join(' · ')}
             </CardDescription>
             <CardAction className='flex gap-1'>
               <Button

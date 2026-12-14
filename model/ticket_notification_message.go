@@ -44,9 +44,13 @@ func CompleteTicketNotificationDelivery(message *TicketNotificationMessage) erro
 			return err
 		}
 		var active int64
-		if err := tx.Model(&NotificationTask{}).
-			Where("id = ? AND enabled = ? AND active_after_event_id < ? AND event_type = ?", delivery.TaskId, true, delivery.EventId, NotificationEventTypeTicketUserMessage).
-			Count(&active).Error; err != nil {
+		eligible := tx.Model(&NotificationTask{}).Where("id = ? AND enabled = ? AND active_after_event_id < ?", delivery.TaskId, true, delivery.EventId)
+		if tx.Migrator().HasTable(&NotificationTaskEvent{}) {
+			eligible = eligible.Where("id IN (?)", tx.Model(&NotificationTaskEvent{}).Select("task_id").Where("task_id = ? AND event_type = ? AND active_after_event_id < ?", delivery.TaskId, NotificationEventTypeTicketUserMessage, delivery.EventId))
+		} else {
+			eligible = eligible.Where("event_type = ?", NotificationEventTypeTicketUserMessage)
+		}
+		if err := eligible.Count(&active).Error; err != nil {
 			return err
 		}
 		if active > 0 {

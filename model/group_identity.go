@@ -68,6 +68,12 @@ func isVirtualAutoCode(code string) bool {
 	return strings.EqualFold(strings.TrimSpace(code), TokenGroupModeAuto)
 }
 
+// IsVirtualAutoCode reports whether the supplied legacy group string is the
+// virtual token auto-group mode rather than a persisted Group entity.
+func IsVirtualAutoCode(code string) bool {
+	return isVirtualAutoCode(code)
+}
+
 var reservedGroupCodes = map[string]struct{}{
 	"":     {},
 	"auto": {},

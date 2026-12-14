@@ -509,6 +509,8 @@
 
 ## 通知中心
 
+- 渠道速度监控（本地候选，未实测）：`channel_speed_low`、`channel_ttft_slow`、`channel_speed_recovered` 复用多事件 Telegram 规则、闭合指标桶和持久化任务；只通知，不修改路由。依赖主库迁移与 V2 样本覆盖，见[通知契约](notifications.md)。
+
 通知事件、模板变量和投递边界见 [通知中心与模块事件](notifications.md)。新增通知事件
 时必须补充事件类型、权限、失败重试和敏感字段处理。
 
