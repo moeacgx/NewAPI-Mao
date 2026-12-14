@@ -228,12 +228,15 @@ export interface LogOtherData {
   request_path?: string
   request_conversion?: string[]
   upstream_error?: string
+  usage_semantic?: string
   ws?: boolean
   audio?: boolean
   audio_input?: number
   audio_output?: number
   text_input?: number
   text_output?: number
+  input_tokens_total?: number
+  cache_write_tokens?: number
   cache_tokens?: number
   cache_creation_tokens?: number
   cache_creation_tokens_5m?: number
