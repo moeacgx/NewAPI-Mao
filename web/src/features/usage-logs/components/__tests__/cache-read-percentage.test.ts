@@ -23,6 +23,17 @@ describe('cache read percentage', () => {
       25,
     ],
     [
+      'separate input with matching explicit total',
+      600,
+      {
+        usage_semantic: 'anthropic',
+        input_tokens_total: 1000,
+        cache_tokens: 250,
+        cache_write_tokens: 150,
+      },
+      25,
+    ],
+    [
       'separate input with split write',
       600,
       {
@@ -78,7 +89,7 @@ describe('cache read percentage', () => {
     expect(
       getUsageLogCacheReadPercentage(600, {
         usage_semantic: 'anthropic',
-        input_tokens_total: 1000,
+        input_tokens_total: 1001,
         cache_tokens: 250,
         cache_write_tokens: 150,
       })
