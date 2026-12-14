@@ -393,6 +393,113 @@ export function hasAnyCacheTokens(
   )
 }
 
+/**
+ * Returns the cache-read share of total prompt tokens.
+ * `prompt_tokens` is the normalized total input count, including cache reads;
+ * cache creation tokens are a separate write metric and are excluded here.
+ */
+export function getCacheReadPercentage(
+  promptTokens: number,
+  cacheTokens: unknown
+): number | null {
+  if (
+    !Number.isFinite(promptTokens) ||
+    promptTokens <= 0 ||
+    typeof cacheTokens !== 'number' ||
+    !Number.isFinite(cacheTokens) ||
+    cacheTokens < 0 ||
+    cacheTokens > promptTokens
+  ) {
+    return null
+  }
+  return (cacheTokens / promptTokens) * 100
+}
+
+function safeNonNegativeInteger(value: unknown): number | null {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+    ? value
+    : null
+}
+
+function getCacheWriteTokens(other: LogOtherData): number | null {
+  const normalizedWrite = Object.prototype.hasOwnProperty.call(
+    other,
+    'cache_write_tokens'
+  )
+    ? safeNonNegativeInteger(other.cache_write_tokens)
+    : null
+  if (normalizedWrite != null) return normalizedWrite
+
+  let splitWrite: number | null = null
+  const cacheWrite5m = other.cache_creation_tokens_5m
+  const cacheWrite1h = other.cache_creation_tokens_1h
+  if (cacheWrite5m != null || cacheWrite1h != null) {
+    const fiveMinute = safeNonNegativeInteger(cacheWrite5m)
+    const oneHour = safeNonNegativeInteger(cacheWrite1h)
+    if (fiveMinute == null || oneHour == null) return null
+    const total = fiveMinute + oneHour
+    splitWrite = Number.isSafeInteger(total) ? total : null
+    if (splitWrite == null) return null
+  }
+
+  let aggregateWrite: number | null = null
+  if (Object.prototype.hasOwnProperty.call(other, 'cache_creation_tokens')) {
+    aggregateWrite = safeNonNegativeInteger(other.cache_creation_tokens)
+    if (aggregateWrite == null) return null
+  }
+  return Math.max(splitWrite ?? 0, aggregateWrite ?? 0)
+}
+
+export function getUsageLogCacheWriteTokens(
+  other: LogOtherData | null | undefined
+): number | null {
+  return other ? getCacheWriteTokens(other) : 0
+}
+
+/**
+ * Calculates cache-read percentage using the input-token semantics written to
+ * usage logs. Anthropic logs store uncached input in prompt_tokens; ordinary
+ * logs store total input there unless input_tokens_total is explicitly present.
+ */
+export function getUsageLogCacheReadPercentage(
+  promptTokens: number,
+  other: LogOtherData | null | undefined
+): number | null {
+  if (!other || !Object.prototype.hasOwnProperty.call(other, 'cache_tokens')) {
+    return null
+  }
+  const cacheRead = safeNonNegativeInteger(other.cache_tokens)
+  if (cacheRead == null) return null
+
+  let inputTotal: number | null
+  if (Object.prototype.hasOwnProperty.call(other, 'input_tokens_total')) {
+    inputTotal = safeNonNegativeInteger(other.input_tokens_total)
+    if (inputTotal == null) return null
+  } else if (other.usage_semantic === 'anthropic' || other.claude === true) {
+    const uncachedInput = safeNonNegativeInteger(promptTokens)
+    const cacheWrite = getCacheWriteTokens(other)
+    if (uncachedInput == null || cacheWrite == null) return null
+    const total = uncachedInput + cacheRead + cacheWrite
+    inputTotal = Number.isSafeInteger(total) ? total : null
+  } else {
+    inputTotal = safeNonNegativeInteger(promptTokens)
+  }
+
+  if (inputTotal == null || inputTotal <= 0 || cacheRead > inputTotal) {
+    return null
+  }
+  if (other.usage_semantic === 'anthropic' || other.claude === true) {
+    const uncachedInput = safeNonNegativeInteger(promptTokens)
+    const cacheWrite = getCacheWriteTokens(other)
+    if (uncachedInput == null || cacheWrite == null) return null
+    const derivedTotal = uncachedInput + cacheRead + cacheWrite
+    if (!Number.isSafeInteger(derivedTotal) || derivedTotal !== inputTotal) {
+      return null
+    }
+  }
+  return (cacheRead / inputTotal) * 100
+}
+
 export function getTieredBillingSummary(
   other: LogOtherData | null
 ): TieredBillingSummary | null {
