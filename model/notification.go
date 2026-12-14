@@ -711,6 +711,12 @@ func ReplaceNotificationTaskEventsTx(tx *gorm.DB, taskID int, events []Notificat
 	if tx == nil || taskID <= 0 || len(events) == 0 {
 		return false, errors.New("notification task events are required")
 	}
+	if !tx.Migrator().HasTable(&NotificationTaskEvent{}) {
+		if len(events) == 1 {
+			return false, nil
+		}
+		return false, errors.New("multiple notification events require notification event migrations")
+	}
 	var current []NotificationTaskEvent
 	if err := tx.Where("task_id = ?", taskID).Order("sort_order ASC").Order("id ASC").Find(&current).Error; err != nil {
 		return false, err
@@ -1008,8 +1014,10 @@ func DeleteNotificationTask(id int) error {
 		if err := tx.Where("task_id = ?", id).Delete(&NotificationTarget{}).Error; err != nil {
 			return err
 		}
-		if err := tx.Where("task_id = ?", id).Delete(&NotificationTaskEvent{}).Error; err != nil {
-			return err
+		if tx.Migrator().HasTable(&NotificationTaskEvent{}) {
+			if err := tx.Where("task_id = ?", id).Delete(&NotificationTaskEvent{}).Error; err != nil {
+				return err
+			}
 		}
 		if err := DeleteChannelSpeedMonitorAlertStatesForTaskTx(tx, id); err != nil {
 			return err
