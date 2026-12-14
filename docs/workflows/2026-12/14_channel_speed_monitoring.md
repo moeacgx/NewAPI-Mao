@@ -30,4 +30,14 @@
 - 已执行官方原生扩展生成脚本；Default 和 Classic bundle 生成成功。
 - 已执行本地静态差异空白检查及两个翻译回填脚本的 Node 语法/执行检查。
 - Classic 的 `bun run i18n:sync` 因工作区未安装 `i18next-cli` 无法运行；未安装依赖，锁文件保持不变。JavaScript 的 `node --check` 不接受 `.jsx` 扩展名；Classic JSX 已由官方原生构建解析。
-- 按本事项限制，未运行测试、lint、类型检查、应用构建、服务或浏览器；未提交、推送、发布或部署。
+- 初始本地交付时，按事项限制未运行测试、lint、类型检查、应用构建、服务或浏览器，当时尚未提交或推送；后续提交与 CI 修复见下文，未发布或部署。
+
+## PR #453 第二轮 CI 兼容修复
+
+当前修复基于 `960e2f9c1a1551d9c931b55c80962d8a4a4f7020` 的后端 job `151326337171`，日志仅有两项失败。`TestUpdateNotificationTaskCancelsDeliveriesFromOldEventType` 在未迁移事件子表的数据库中更换主事件后，旧投递仍为 `pending`。`TestMCPFullOperationsNotificationControllerRoundTrip` 在更新时无条件读取缺失的 `notification_task_events`，导致控制器返回失败。
+
+修复把无子表的旧事件读取与取消投递集中在 `ReplaceNotificationTaskEventsTx`，模型更新也调用该兼容路径；控制器仅在子表存在时读取订阅。缺表时只允许单事件，事务内保留取消旧投递及清理工单关联语义；有表时保留原订阅差异处理。实际查询和写入失败继续向上传递。未修改现有测试或断言。
+
+Default 与 Classic 共用通知控制器，无需改动页面、语言或原生产物。限定核对两个失败测试、更新事务、版本失效和工单清理调用，并执行 Go 格式化及差异空白检查。本轮不运行本地测试、lint、类型检查、构建、数据库或 Telegram 实测，推送后由协调者跟踪 CI。
+
+文档沿用现有 Markdown 格式，本轮仅增加文字与代码符号引用，没有新增链接或 API 示例；引用的两个测试和函数已对照源码核对。工作区未安装项目的 `oxfmt`，未运行自动 Markdown 格式化，也未安装依赖。

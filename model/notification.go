@@ -712,10 +712,19 @@ func ReplaceNotificationTaskEventsTx(tx *gorm.DB, taskID int, events []Notificat
 		return false, errors.New("notification task events are required")
 	}
 	if !tx.Migrator().HasTable(&NotificationTaskEvent{}) {
-		if len(events) == 1 {
-			return false, nil
+		if len(events) != 1 {
+			return false, errors.New("multiple notification events require notification event migrations")
 		}
-		return false, errors.New("multiple notification events require notification event migrations")
+		var current NotificationTask
+		if err := tx.Select("event_type").First(&current, taskID).Error; err != nil {
+			return false, err
+		}
+		if current.EventType != strings.TrimSpace(events[0].EventType) {
+			if err := CancelNotificationTaskDeliveriesTx(tx, taskID, "notification task event type changed"); err != nil {
+				return false, err
+			}
+		}
+		return false, nil
 	}
 	var current []NotificationTaskEvent
 	if err := tx.Where("task_id = ?", taskID).Order("sort_order ASC").Order("id ASC").Find(&current).Error; err != nil {
@@ -961,11 +970,8 @@ func UpdateNotificationTask(task *NotificationTask) error {
 		if !primaryFound {
 			events = append([]NotificationTaskEvent{{EventType: eventType, Template: task.Template, FilterConfig: task.FilterConfig}}, events...)
 		}
-		if hasTaskEventTable {
-			_, err := ReplaceNotificationTaskEventsTx(tx, task.Id, events)
-			if err != nil {
-				return err
-			}
+		if _, err := ReplaceNotificationTaskEventsTx(tx, task.Id, events); err != nil {
+			return err
 		}
 		if err := InvalidateSpeedTaskTx(tx, task.Id); err != nil {
 			return err

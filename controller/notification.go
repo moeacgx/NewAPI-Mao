@@ -615,8 +615,10 @@ func UpdateNotificationTask(c *gin.Context) {
 			enabled = *req.Enabled
 		}
 		var currentEventRows []model.NotificationTaskEvent
-		if loadErr := tx.Where("task_id = ?", id).Order("sort_order ASC").Order("id ASC").Find(&currentEventRows).Error; loadErr != nil {
-			return loadErr
+		if tx.Migrator().HasTable(&model.NotificationTaskEvent{}) {
+			if loadErr := tx.Where("task_id = ?", id).Order("sort_order ASC").Order("id ASC").Find(&currentEventRows).Error; loadErr != nil {
+				return loadErr
+			}
 		}
 		eventRows := requestedEventRows
 		if req.Events == nil {
