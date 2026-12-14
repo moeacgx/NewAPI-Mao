@@ -1,5 +1,7 @@
 # NewAPI-Mao 开发文档
 
+- [Default 发票管理侧栏名称恢复](../workflows/2026-12/14_invoice_management_sidebar_label.md)：Default 管理员 `/invoice-management` 侧栏恢复“Invoice Management / 发票管理”；Classic 已正确，计费与支付设置名称不变。
+
 - [渠道速度与首字等待持续监控](channel-observability-frontend.md)：配置持久化、稳定分组/模型/渠道范围、严格区分流式 TTFT 与生成速度，以及跨实例告警、恢复通知和多事件 Telegram 规则；Default / Classic 页面与原生扩展入口同步。
 - [渠道速度监控实现与静态验收](../workflows/2026-12/14_channel_speed_monitoring.md)：实现范围、数据/API/通知契约、双模板覆盖和本地静态验收边界。
 - [渠道可观测性 Default 原生 Hook SDK 缺项](../workflows/2026-12/14_channel_quality_native_hook_sdk.md)：模型、失败分析与错误统计首次渲染调用未从宿主 SDK 导出的 `useCallback`；修复宿主/构建映射并重建 Default 原生入口，构建成功，尚无浏览器实测。
