@@ -181,6 +181,7 @@ func main() {
 	// switch are enforced inside the runner and each handler's Enabled().
 	controller.RegisterScheduledSystemTasks()
 	service.RegisterSystemTaskHandler(service.NotificationDispatcherSystemTaskHandler{})
+	service.RegisterChannelSpeedMonitorSystemTask()
 	service.RegisterImageTaskMaintenanceSystemTask()
 	service.RegisterTicketArchiveSystemTask()
 	service.StartSystemTaskRunner()

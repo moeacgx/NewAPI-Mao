@@ -202,6 +202,8 @@ func channelMetricCollector() *channelmetrics.Collector {
 
 // channelMetricsEffectiveSetting 返回与当前采集器一致的启动快照。
 // 采集粒度和维度快照不能在进程内混用，因此配置变更需重启后生效。
+func ChannelSpeedBucketSeconds() int { return channelMetricsEffectiveSetting().BucketSeconds }
+
 func channelMetricsEffectiveSetting() channel_metrics_setting.ChannelMetricsSetting {
 	channelMetricsRuntimeMu.RLock()
 	defer channelMetricsRuntimeMu.RUnlock()

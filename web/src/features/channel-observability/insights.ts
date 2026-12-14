@@ -32,7 +32,7 @@ const HEALTH_META: Record<
   abnormal: { label: 'Abnormal', tone: 'bad', rank: 0 },
   attention: { label: 'Needs attention', tone: 'warn', rank: 1 },
   insufficient_data: { label: 'Insufficient data', tone: 'muted', rank: 2 },
-  normal: { label: 'Normal', tone: 'good', rank: 3 },
+  normal: { label: 'Health: normal', tone: 'good', rank: 3 },
 }
 
 export function healthMeta(level: HealthLevel | string | undefined) {

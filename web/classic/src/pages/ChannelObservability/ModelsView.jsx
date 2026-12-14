@@ -570,7 +570,7 @@ const ModelsView = ({
                         <span
                           className={`cq-state cq-${healthMeta(channel.health_level).tone}`}
                         >
-                          {healthMeta(channel.health_level).label}
+                          {t(healthMeta(channel.health_level).label)}
                         </span>
                       </div>
                       <span className='cq-rate'>
@@ -618,6 +618,7 @@ const ModelsView = ({
                         {describeHealth(
                           channel.health_level,
                           channel.health_reasons,
+                          t,
                         )}
                       </span>
                       <Button
@@ -785,7 +786,7 @@ const ModelDetail = ({
           </Text>
           <div className='text-xs text-[var(--semi-color-text-2)]'>
             {channel.stream ? t('流式') : t('非流式')} ·{' '}
-            {describeHealth(channel.health_level, channel.health_reasons)}
+            {describeHealth(channel.health_level, channel.health_reasons, t)}
           </div>
         </div>
         <Space>

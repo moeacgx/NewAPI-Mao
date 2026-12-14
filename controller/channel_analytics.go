@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -27,6 +28,93 @@ func GetChannelAnalyticsSummary(c *gin.Context) {
 	}
 	response, err := service.GetChannelAnalyticsSummary(query)
 	writeChannelAnalyticsResponse(c, response, err)
+}
+
+func GetChannelSpeedMonitorConfig(c *gin.Context) {
+	response, err := service.GetChannelSpeedMonitorConfigView(c.GetInt("role") == common.RoleRootUser)
+	writeChannelAnalyticsResponse(c, response, err)
+}
+
+func GetChannelSpeedMonitorOptions(c *gin.Context) {
+	groupID := 0
+	var groupErr error
+	if c.Query("group_id") != "" {
+		groupID, groupErr = parseOptionalPositiveInt(c.Query("group_id"), "group_id")
+	}
+	page, pageErr := parseOptionalPositiveInt(c.DefaultQuery("page", "1"), "page")
+	pageSize, pageSizeErr := parseOptionalPositiveInt(c.DefaultQuery("page_size", "30"), "page_size")
+	if groupErr != nil || pageErr != nil || pageSizeErr != nil {
+		writeChannelAnalyticsError(c, http.StatusBadRequest, service.ErrInvalidChannelAnalyticsQuery.Error())
+		return
+	}
+	response, err := service.GetChannelSpeedMonitorOptions(groupID, c.DefaultQuery("model_dimension", "requested"), c.Query("q"), page, pageSize)
+	writeChannelAnalyticsResponse(c, response, err)
+}
+
+func GetChannelSpeedMonitor(c *gin.Context) {
+	page, pageErr := parseOptionalPositiveInt(c.DefaultQuery("page", "1"), "page")
+	pageSize, pageSizeErr := parseOptionalPositiveInt(c.DefaultQuery("page_size", "100"), "page_size")
+	if pageErr != nil || pageSizeErr != nil {
+		writeChannelAnalyticsError(c, http.StatusBadRequest, service.ErrInvalidChannelAnalyticsQuery.Error())
+		return
+	}
+	filter := dto.ChannelSpeedMonitorFilter{Dimension: c.Query("model_dimension"), ModelHash: c.Query("model_hash"), Search: strings.TrimSpace(c.Query("q"))}
+	if raw := c.Query("group_id"); raw != "" {
+		groupID, err := parseOptionalPositiveInt(raw, "group_id")
+		if err != nil {
+			writeChannelAnalyticsError(c, http.StatusBadRequest, service.ErrInvalidChannelAnalyticsQuery.Error())
+			return
+		}
+		filter.GroupId = groupID
+	}
+	if raw := c.Query("channel_id"); raw != "" {
+		channelID, err := parseOptionalPositiveInt(raw, "channel_id")
+		if err != nil {
+			writeChannelAnalyticsError(c, http.StatusBadRequest, service.ErrInvalidChannelAnalyticsQuery.Error())
+			return
+		}
+		filter.ChannelId = channelID
+	}
+	response, err := service.GetChannelSpeedMonitorData(page, pageSize, filter)
+	writeChannelAnalyticsResponse(c, response, err)
+}
+
+func UpdateChannelSpeedMonitorConfig(c *gin.Context) {
+	if c.GetInt("role") != common.RoleRootUser {
+		writeChannelAnalyticsError(c, http.StatusForbidden, "no permission")
+		return
+	}
+	var request struct {
+		dto.ChannelSpeedMonitorConfigResponse
+		Red    *float64 `json:"output_speed_red_yellow" binding:"required"`
+		Yellow *float64 `json:"output_speed_yellow_green" binding:"required"`
+		Green  *float64 `json:"output_speed_green_deep" binding:"required"`
+		Fast   *float64 `json:"ttft_deep_green_seconds" binding:"required"`
+		Medium *float64 `json:"ttft_green_yellow_seconds" binding:"required"`
+		Slow   *float64 `json:"ttft_yellow_red_seconds" binding:"required"`
+		Speed  *float64 `json:"alert_output_speed_below" binding:"required"`
+		Wait   *float64 `json:"alert_ttft_above_seconds" binding:"required"`
+	}
+	if !decodeNotificationRequest(c, &request, "渠道速度监控设置无效") {
+		return
+	}
+	request.OutputSpeedRedYellow, request.OutputSpeedYellowGreen, request.OutputSpeedGreenDeep = *request.Red, *request.Yellow, *request.Green
+	request.TTFTDeepGreenSeconds, request.TTFTGreenYellowSeconds, request.TTFTYellowRedSeconds = *request.Fast, *request.Medium, *request.Slow
+	request.AlertOutputSpeedBelow, request.AlertTTFTAboveSeconds = *request.Speed, *request.Wait
+	response, err := service.SaveChannelSpeedMonitorConfig(request.ChannelSpeedMonitorConfigResponse)
+	if errors.Is(err, service.ErrInvalidChannelAnalyticsQuery) {
+		writeChannelAnalyticsError(c, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeChannelAnalyticsResponse(c, response, err)
+}
+
+func parseOptionalPositiveInt(raw, field string) (int, error) {
+	value, err := strconv.Atoi(raw)
+	if err != nil || value < 1 || value > 1000000 {
+		return 0, errors.New(field + " is invalid")
+	}
+	return value, nil
 }
 
 func GetChannelAnalyticsTrend(c *gin.Context) {

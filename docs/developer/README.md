@@ -1,5 +1,8 @@
 # NewAPI-Mao 开发文档
 
+- [渠道速度与首字等待持续监控](channel-observability-frontend.md)：配置持久化、稳定分组/模型/渠道范围、严格区分流式 TTFT 与生成速度，以及跨实例告警、恢复通知和多事件 Telegram 规则；Default / Classic 页面与原生扩展入口同步。
+- [渠道速度监控实现与静态验收](../workflows/2026-12/14_channel_speed_monitoring.md)：实现范围、数据/API/通知契约、双模板覆盖和本地静态验收边界。
+- [渠道可观测性 Default 原生 Hook SDK 缺项](../workflows/2026-12/14_channel_quality_native_hook_sdk.md)：模型、失败分析与错误统计首次渲染调用未从宿主 SDK 导出的 `useCallback`；修复宿主/构建映射并重建 Default 原生入口，构建成功，尚无浏览器实测。
 - [概览页移除完成引导后的独立快捷操作栏](../workflows/2026-12/06_overview_quick_actions_removal.md)：Default `/dashboard/overview` 完成新手引导后不再渲染右上角四项快捷操作 nav，概览从用量模块开始；引导内部入口保留，Classic 无同类残留。
 - [供货商申请管理列表网址列](../workflows/2026-12/02_supplier_application_admin_url_column.md)：Default 与 Classic 管理列表在站点列后直接展示站点网址，仅严格合规的 http(s) 地址可新标签点击，异常或空值显示 -。
 - [供货商申请页接入站点侧栏与公共导航](../workflows/2026-12/01_supplier_application_public_layout.md)：Default 与 Classic 的访客也能看到与相邻页面一致的侧栏，只显示公开导航、不请求账号数据；登录后保持原侧栏；表单、草稿、提交与鉴权未改。

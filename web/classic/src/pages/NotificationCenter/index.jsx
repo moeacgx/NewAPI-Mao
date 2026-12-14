@@ -22,6 +22,7 @@ import {
   Banner,
   Button,
   Card,
+  Checkbox,
   Input,
   Modal,
   Select,
@@ -77,7 +78,8 @@ const FALLBACK_EVENT = {
 const EMPTY_BOT = { name: '', token: '', enabled: true };
 const EMPTY_TASK = {
   name: '',
-  event_type: FALLBACK_EVENT.value,
+  event_type: '',
+          events: [],
   bot_id: 0,
   targets: [],
   template: FALLBACK_EVENT.default_template,
@@ -85,14 +87,17 @@ const EMPTY_TASK = {
 };
 
 const CHANNEL_DISABLED_EVENT = 'channel_disabled';
-
-const shouldReplaceNotificationTemplate = (currentTemplate, currentEvent) => {
-  const normalizedTemplate = (currentTemplate || '').trim();
-  return (
-    normalizedTemplate === '' ||
-    normalizedTemplate === (currentEvent?.default_template || '').trim()
-  );
-};
+function isSpeedEvent(type) {
+ return type === 'channel_speed_low' || type === 'channel_ttft_slow'
+}
+function numericDraft(raw) {
+ return String(raw).trim() ? Number(raw) : Number.NaN
+}
+function validAlert(value) {
+ return [value.output_speed_below,value.ttft_above_seconds].every(n=>Number.isFinite(n)&&n>=0) &&
+ [value.window_minutes,value.sustain_minutes,value.minimum_samples,value.cooldown_minutes].every(n=>Number.isInteger(n)&&n>0) && value.window_minutes<=1440 && value.sustain_minutes<=10080 && value.minimum_samples<=100000 && value.cooldown_minutes<=10080
+}
+const DEFAULT_SPEED_ALERT = { output_speed_below: 10, ttft_above_seconds: 2, window_minutes: 5, sustain_minutes: 10, minimum_samples: 5, cooldown_minutes: 30 };
 
 const normalizeList = (payload) => {
   if (Array.isArray(payload)) return payload;
@@ -134,10 +139,49 @@ const NotificationCenter = () => {
   const [taskForm, setTaskForm] = useState(EMPTY_TASK);
   const [taskChatIdInput, setTaskChatIdInput] = useState('');
 
+  const [defaults,setDefaults]=useState(null)
+  const [bucket,setBucket]=useState(0)
+  useEffect(()=>{
+    let live=true
+    if (!taskModalVisible) return;
+    setDefaults(null)
+    void API.get('/api/channel-analytics/speed-monitor/config').then(res=>{
+      const c=res.data?.data
+      if(!live||!c)return
+      setBucket(c.bucket_seconds)
+      setDefaults({output_speed_below:c.alert_output_speed_below,ttft_above_seconds:c.alert_ttft_above_seconds,window_minutes:c.alert_window_minutes,sustain_minutes:c.alert_sustain_minutes,minimum_samples:c.alert_minimum_samples,cooldown_minutes:c.alert_cooldown_minutes})
+    }).catch(()=>{if(live)Toast.error(t('Unable to load speed monitor settings'))})
+    return ()=>{live=false}
+  },[taskModalVisible,t])
   const eventOptions = events.length > 0 ? events : [FALLBACK_EVENT];
   const selectedEvent =
     eventOptions.find((item) => item.value === taskForm.event_type) ||
     FALLBACK_EVENT;
+  const selectedEvents = taskForm.events ?? [];
+
+  const updateTaskEvent = (eventType, update) => {
+    setTaskForm((current) => {
+      const currentEvents = current.events ?? [];
+      const events = currentEvents.map((event) => event.event_type === eventType ? { ...event, ...update } : event);
+      const primary = events.find((event) => event.event_type === current.event_type) || events[0];
+      return { ...current, events, event_type: primary.event_type, template: primary.template, filter_config: primary.filter_config };
+    });
+  };
+
+  const toggleTaskEvent = (eventType, checked) => {
+    setTaskForm((current) => {
+      const currentEvents = current.events ?? [];
+      let events = currentEvents;
+      if (checked && !events.some((event) => event.event_type === eventType)) {
+        const definition = eventOptions.find((item) => item.value === eventType);
+        events = [...events, { event_type: eventType, template: definition?.default_template || '', ...(eventType === 'channel_speed_low' || eventType === 'channel_ttft_slow' ? { alert_config: defaults ?? undefined } : {}) }];
+      }
+      if (!checked) events = events.filter((event) => event.event_type !== eventType);
+      if (!events.length) return { ...current, events: [], event_type: '', template: '', filter_config: undefined };
+      const primary = events.find((event) => event.event_type === current.event_type) || events[0];
+      return { ...current, events, event_type: primary.event_type, template: primary.template, filter_config: primary.filter_config };
+    });
+  };
 
   const loadData = async () => {
     setLoading(true);
@@ -180,7 +224,7 @@ const NotificationCenter = () => {
   };
 
   const openTaskModal = (task = null) => {
-    const defaultEvent = eventOptions[0] || FALLBACK_EVENT;
+
     setEditingTask(task);
     setTaskChatIdInput('');
     setTaskForm(
@@ -188,6 +232,7 @@ const NotificationCenter = () => {
         ? {
             name: task.name,
             event_type: task.event_type,
+            events: Array.isArray(task.events) && task.events.length ? task.events.map((event) => ({ ...event })) : [{ event_type: task.event_type, template: task.template, filter_config: task.filter_config }],
             bot_id: task.bot_id,
             targets: (task.targets || []).map((target) => ({ ...target })),
             template: task.template,
@@ -196,9 +241,10 @@ const NotificationCenter = () => {
           }
         : {
             ...EMPTY_TASK,
-            event_type: defaultEvent.value,
+            event_type: '',
+          events: [],
             bot_id: bots[0]?.id || 0,
-            template: defaultEvent.default_template || '',
+            template: '',
           },
     );
     setTaskModalVisible(true);
@@ -274,26 +320,36 @@ const NotificationCenter = () => {
       Toast.warning({ content: t('请至少添加一个接收 Chat ID') });
       return;
     }
-    if (!taskForm.template.trim()) {
+    if (selectedEvents.some(e=>isSpeedEvent(e.event_type)&&(!bucket||!defaults||((e.alert_config??defaults).window_minutes*60)%bucket!==0))) {
+      Toast.error(t('Window must be a multiple of {{seconds}} seconds',{seconds:bucket}))
+      return
+    }
+    if (!selectedEvents.length || selectedEvents.some(event=>isSpeedEvent(event.event_type)&&!validAlert(event.alert_config ?? defaults ?? DEFAULT_SPEED_ALERT))) {
+      Toast.error(t('请检查阈值和监控范围'));
+      return
+    }
+    if (selectedEvents.some((event) => !String(event.template || '').trim())) {
       Toast.warning({ content: t('请输入消息模板') });
       return;
     }
-    const filterConfig =
-      taskForm.event_type === CHANNEL_DISABLED_EVENT
-        ? normalizeNotificationFilterConfig(taskForm.filter_config)
-        : undefined;
+    const events = selectedEvents.map((event) => ({
+      ...event,
+      alert_config: isSpeedEvent(event.event_type) ? event.alert_config ?? defaults ?? undefined : undefined,
+      template: String(event.template || '').trim(),
+      ...(event.event_type === CHANNEL_DISABLED_EVENT ? { filter_config: normalizeNotificationFilterConfig(event.filter_config) } : { filter_config: undefined }),
+    }));
     setSaving(true);
     try {
       const payload = {
+        revision: editingTask?.revision,
         name: taskForm.name.trim(),
-        event_type: taskForm.event_type,
+        event_type: events[0].event_type,
+        events,
         bot_id: taskForm.bot_id,
-        template: taskForm.template.trim(),
+        template: events[0].template,
         enabled: taskForm.enabled,
         targets,
-        ...(taskForm.event_type === CHANNEL_DISABLED_EVENT
-          ? { filter_config: filterConfig }
-          : {}),
+        ...(events[0].event_type === CHANNEL_DISABLED_EVENT ? { filter_config: events[0].filter_config } : {}),
       };
       const response = editingTask
         ? await API.put(`/api/notification/tasks/${editingTask.id}`, payload)
@@ -478,7 +534,7 @@ const NotificationCenter = () => {
                 <Text type='tertiary' size='small'>
                   {t('事件类型')}
                 </Text>
-                <div>{t(task.event_name || task.event_type)}</div>
+                <div>{(task.events?.length ? task.events : [task]).map(event=>t(event.event_name || event.event_type)).join(' · ')}</div>
               </div>
               <div>
                 <Text type='tertiary' size='small'>
@@ -782,46 +838,17 @@ const NotificationCenter = () => {
               />
             </div>
           </div>
-          <div>
-            <Text strong id='notification-event-type-label'>
-              {t('事件类型')}
-            </Text>
-            <Select
-              className='mt-2'
-              style={{ width: '100%' }}
-              value={taskForm.event_type}
-              aria-labelledby='notification-event-type-label'
-              optionList={eventOptions.map((event) => ({
-                label: t(event.label),
-                value: event.value,
-              }))}
-              onChange={(event_type) => {
-                const nextEvent = eventOptions.find(
-                  (event) => event.value === event_type,
-                );
-                setTaskForm((current) => ({
-                  ...current,
-                  event_type,
-                  template: shouldReplaceNotificationTemplate(
-                    current.template,
-                    eventOptions.find(
-                      (event) => event.value === current.event_type,
-                    ),
-                  )
-                    ? nextEvent?.default_template || ''
-                    : current.template,
-                }));
-              }}
-            />
-            {selectedEvent.description && (
-              <div className='mt-1'>
-                <Text type='tertiary' size='small'>
-                  {t(selectedEvent.description)}
-                </Text>
-              </div>
-            )}
+          <div className='rounded border p-3'>
+            <Text strong id='notification-event-type-label'>{t('事件类型')}</Text>
+            <div className='text-tertiary mt-1 text-xs'>{t('一个规则可订阅多个事件。新增事件不会自动加入现有规则。')}</div>
+            <div className='mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2'>
+              {eventOptions.map((event) => <label key={event.value} className='flex min-h-10 cursor-pointer items-start gap-2 rounded border p-2 text-sm'>
+                <Checkbox disabled={isSpeedEvent(event.value) && !defaults && !selectedEvents.some(item=>item.event_type===event.value)} checked={selectedEvents.some((item) => item.event_type === event.value)} onChange={(e) => toggleTaskEvent(event.value, e.target.checked)} aria-label={t(event.label)} />
+                <span>{t(event.label)}{event.description ? <span className='text-tertiary mt-1 block text-xs'>{t(event.description)}</span> : null}</span>
+              </label>)}
+            </div>
           </div>
-          {taskForm.event_type === CHANNEL_DISABLED_EVENT && (
+          {selectedEvents.some((event) => event.event_type === CHANNEL_DISABLED_EVENT) && (
             <div className='rounded border p-3'>
               <div className='flex flex-wrap items-start justify-between gap-2'>
                 <div>
@@ -842,9 +869,7 @@ const NotificationCenter = () => {
                       name:
                         String(current.name || '').trim() ||
                         t('Insufficient-balance dedup notification'),
-                      filter_config: applyInsufficientBalanceDedupPreset(
-                        current.filter_config,
-                      ),
+                      events: current.events?.map((event) => event.event_type === CHANNEL_DISABLED_EVENT ? { ...event, filter_config: applyInsufficientBalanceDedupPreset(event.filter_config) } : event),
                     }))
                   }
                 >
@@ -855,16 +880,10 @@ const NotificationCenter = () => {
                 <Text>{t('Status code filter')}</Text>
                 <Input
                   className='mt-2'
-                  value={taskForm.filter_config?.status_codes || ''}
+                  value={selectedEvents.find((event) => event.event_type === CHANNEL_DISABLED_EVENT)?.filter_config?.status_codes || ''}
                   placeholder='403,408,500-599'
                   onChange={(status_codes) =>
-                    setTaskForm((current) => ({
-                      ...current,
-                      filter_config: {
-                        ...current.filter_config,
-                        status_codes,
-                      },
-                    }))
+                    updateTaskEvent(CHANNEL_DISABLED_EVENT, { filter_config: { ...selectedEvents.find((event) => event.event_type === CHANNEL_DISABLED_EVENT)?.filter_config, status_codes } })
                   }
                 />
                 <div className='mt-1'>
@@ -878,18 +897,12 @@ const NotificationCenter = () => {
                 <TextArea
                   className='mt-2'
                   autosize={{ minRows: 3, maxRows: 8 }}
-                  value={(taskForm.filter_config?.error_keywords ?? []).join(
+                  value={(selectedEvents.find((event) => event.event_type === CHANNEL_DISABLED_EVENT)?.filter_config?.error_keywords ?? []).join(
                     '\n',
                   )}
                   placeholder={t('One keyword per line')}
                   onChange={(value) =>
-                    setTaskForm((current) => ({
-                      ...current,
-                      filter_config: {
-                        ...current.filter_config,
-                        error_keywords: value.split(/\r?\n/),
-                      },
-                    }))
+                    updateTaskEvent(CHANNEL_DISABLED_EVENT, { filter_config: { ...selectedEvents.find((event) => event.event_type === CHANNEL_DISABLED_EVENT)?.filter_config, error_keywords: value.split(/\r?\n/) } })
                   }
                 />
                 <div className='mt-1'>
@@ -906,22 +919,13 @@ const NotificationCenter = () => {
                   min={0}
                   max={86400}
                   value={
-                    Number(taskForm.filter_config?.prefix_dedup_seconds) > 0
-                      ? taskForm.filter_config.prefix_dedup_seconds
+                    Number(selectedEvents.find((event) => event.event_type === CHANNEL_DISABLED_EVENT)?.filter_config?.prefix_dedup_seconds) > 0
+                      ? selectedEvents.find((event) => event.event_type === CHANNEL_DISABLED_EVENT)?.filter_config?.prefix_dedup_seconds
                       : ''
                   }
                   placeholder='300'
                   onChange={(value) =>
-                    setTaskForm((current) => ({
-                      ...current,
-                      filter_config: {
-                        ...current.filter_config,
-                        prefix_dedup_seconds:
-                          String(value || '').trim() === ''
-                            ? undefined
-                            : Number(value),
-                      },
-                    }))
+                    updateTaskEvent(CHANNEL_DISABLED_EVENT, { filter_config: { ...selectedEvents.find((event) => event.event_type === CHANNEL_DISABLED_EVENT)?.filter_config, prefix_dedup_seconds: String(value || '').trim() === '' ? undefined : Number(value) } })
                   }
                 />
                 <div className='mt-1'>
@@ -987,16 +991,24 @@ const NotificationCenter = () => {
           <div>
             <Text strong>{t('消息模板')}</Text>
             {taskModalVisible && (
-              <TelegramTemplateEditor
-                key={editingTask?.id || 'new'}
-                value={taskForm.template || ''}
-                event={selectedEvent}
-                eventType={taskForm.event_type}
-                target={taskForm.targets[0]}
-                onChange={(template) =>
-                  setTaskForm((current) => ({ ...current, template }))
-                }
-              />
+              <div className='mt-3 grid gap-3'>
+                {selectedEvents.map((event) => {
+                  const definition = eventOptions.find(option=>option.value===event.event_type)
+              if (!definition) return <Button key={event.event_type} onClick={()=>toggleTaskEvent(event.event_type,false)}>{t('移除')} · {event.event_name || event.event_type}</Button>
+                  const alert = event.alert_config || defaults || DEFAULT_SPEED_ALERT;
+                  return <section key={event.event_type} className='grid gap-3 rounded border p-3'>
+                    <div><Text strong>{t(definition.label)}</Text>{definition.description ? <Text type='tertiary' size='small' className='mt-1 block'>{t(definition.description)}</Text> : null}</div>
+                    {event.event_type === 'channel_speed_low' || event.event_type === 'channel_ttft_slow' ? <div className='grid grid-cols-1 gap-2 rounded border p-3 sm:grid-cols-2'>
+                      {event.event_type === 'channel_speed_low' ? <label className='grid gap-1'><Text size='small'>{t('Output speed below · token/s')}</Text><Input type='number' min={0} value={Number.isFinite(alert.output_speed_below) ? alert.output_speed_below : ''} onChange={(value) => updateTaskEvent(event.event_type, { alert_config: { ...alert, output_speed_below: numericDraft(value) } })} /></label> : <label className='grid gap-1'><Text size='small'>{t('First-token wait above · seconds')}</Text><Input type='number' min={0} value={Number.isFinite(alert.ttft_above_seconds) ? alert.ttft_above_seconds : ''} onChange={(value) => updateTaskEvent(event.event_type, { alert_config: { ...alert, ttft_above_seconds: numericDraft(value) } })} /></label>}
+                      <label className='grid gap-1'><Text size='small'>{t('Mean window · minutes')}</Text><Input type='number' min={1} value={Number.isFinite(alert.window_minutes) ? alert.window_minutes : ''} onChange={(value) => updateTaskEvent(event.event_type, { alert_config: { ...alert, window_minutes: numericDraft(value) } })} /></label>
+                      <label className='grid gap-1'><Text size='small'>{t('Sustain duration · minutes')}</Text><Input type='number' min={1} value={Number.isFinite(alert.sustain_minutes) ? alert.sustain_minutes : ''} onChange={(value) => updateTaskEvent(event.event_type, { alert_config: { ...alert, sustain_minutes: numericDraft(value) } })} /></label>
+                      <label className='grid gap-1'><Text size='small'>{t('Minimum samples')}</Text><Input type='number' min={1} value={Number.isFinite(alert.minimum_samples) ? alert.minimum_samples : ''} onChange={(value) => updateTaskEvent(event.event_type, { alert_config: { ...alert, minimum_samples: numericDraft(value) } })} /></label>
+                      <label className='grid gap-1'><Text size='small'>{t('Repeat notification cooldown · minutes')}</Text><Input type='number' min={1} value={Number.isFinite(alert.cooldown_minutes) ? alert.cooldown_minutes : ''} onChange={(value) => updateTaskEvent(event.event_type, { alert_config: { ...alert, cooldown_minutes: numericDraft(value) } })} /></label>
+                    </div> : null}
+                    <TelegramTemplateEditor key={`${editingTask?.id || 'new'}-${event.event_type}`} value={event.template || ''} event={definition} eventType={event.event_type} target={taskForm.targets[0]} onChange={(template) => updateTaskEvent(event.event_type, { template })} />
+                  </section>;
+                })}
+              </div>
             )}
             {selectedEvent.value.startsWith('ticket_') && (
               <Text type='tertiary' size='small' className='mt-2 block'>

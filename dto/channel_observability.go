@@ -123,6 +123,112 @@ type ChannelPerformanceTrendResponse struct {
 	Meta     ChannelAnalyticsMeta           `json:"meta"`
 }
 
+type ChannelSpeedMonitorScope struct {
+	Type           string `json:"type"`
+	GroupId        int    `json:"group_id,omitempty"`
+	GroupName      string `json:"group_name,omitempty"`
+	ModelDimension string `json:"model_dimension,omitempty"`
+	ModelHash      string `json:"model_hash,omitempty"`
+	ModelName      string `json:"model_name,omitempty"`
+	ChannelId      int    `json:"channel_id,omitempty"`
+	ChannelName    string `json:"channel_name,omitempty"`
+}
+
+type ChannelSpeedMonitorConfigResponse struct {
+	BucketSeconds          int                        `json:"bucket_seconds"`
+	Enabled                bool                       `json:"enabled"`
+	ModelDimension         string                     `json:"model_dimension"`
+	OutputSpeedRedYellow   float64                    `json:"output_speed_red_yellow"`
+	OutputSpeedYellowGreen float64                    `json:"output_speed_yellow_green"`
+	OutputSpeedGreenDeep   float64                    `json:"output_speed_green_deep"`
+	TTFTDeepGreenSeconds   float64                    `json:"ttft_deep_green_seconds"`
+	TTFTGreenYellowSeconds float64                    `json:"ttft_green_yellow_seconds"`
+	TTFTYellowRedSeconds   float64                    `json:"ttft_yellow_red_seconds"`
+	AlertOutputSpeedBelow  float64                    `json:"alert_output_speed_below"`
+	AlertTTFTAboveSeconds  float64                    `json:"alert_ttft_above_seconds"`
+	AlertWindowMinutes     int                        `json:"alert_window_minutes"`
+	AlertSustainMinutes    int                        `json:"alert_sustain_minutes"`
+	AlertMinimumSamples    int                        `json:"alert_minimum_samples"`
+	AlertCooldownMinutes   int                        `json:"alert_cooldown_minutes"`
+	Revision               int64                      `json:"revision"`
+	UpdatedAt              int64                      `json:"updated_at"`
+	CanEdit                bool                       `json:"can_edit"`
+	Scopes                 []ChannelSpeedMonitorScope `json:"scopes"`
+}
+
+type ChannelSpeedMonitorGroupOption struct {
+	Id   int    `json:"id"`
+	Code string `json:"code"`
+	Name string `json:"name"`
+}
+
+type ChannelSpeedMonitorChannelOption struct {
+	Id   int    `json:"id"`
+	Name string `json:"name"`
+}
+
+type ChannelSpeedMonitorModelOption struct {
+	GroupId        int    `json:"group_id"`
+	GroupName      string `json:"group_name"`
+	GroupCode      string `json:"group_code"`
+	ModelDimension string `json:"model_dimension"`
+	ModelHash      string `json:"model_hash"`
+	ModelName      string `json:"model_name"`
+}
+
+type ChannelSpeedMonitorOptionsResponse struct {
+	Groups   []ChannelSpeedMonitorGroupOption   `json:"groups"`
+	Channels []ChannelSpeedMonitorChannelOption `json:"channels"`
+	Models   []ChannelSpeedMonitorModelOption   `json:"models"`
+	Total    int64                              `json:"total"`
+	Page     int                                `json:"page"`
+	PageSize int                                `json:"page_size"`
+}
+
+type ChannelSpeedMonitorItem struct {
+	SpeedFresh bool `json:"-"`
+	TTFTFresh  bool `json:"-"`
+	ChannelObservabilityIdentity
+	GroupId                  int      `json:"group_id"`
+	ChannelId                int      `json:"channel_id"`
+	ChannelName              string   `json:"channel_name"`
+	ChannelType              int      `json:"channel_type"`
+	ChannelTypeName          string   `json:"channel_type_name,omitempty"`
+	Stream                   bool     `json:"stream"`
+	OutputTokens             int64    `json:"output_tokens"`
+	StreamTps                *float64 `json:"stream_tps"`
+	NonstreamTps             *float64 `json:"nonstream_tps"`
+	GenerationSampleCount    int64    `json:"generation_sample_count"`
+	GenerationCandidateCount int64    `json:"generation_candidate_count"`
+	GenerationDurationMs     int64    `json:"generation_duration_ms"`
+	AvgTtftMs                *float64 `json:"avg_ttft_ms"`
+	TtftSampleCount          int64    `json:"ttft_sample_count"`
+	SpeedSampleSufficient    bool     `json:"speed_sample_sufficient"`
+	TTFTSampleSufficient     bool     `json:"ttft_sample_sufficient"`
+	LatestBucketTs           int64    `json:"latest_bucket_ts"`
+}
+
+type ChannelSpeedMonitorResponse struct {
+	Items       []ChannelSpeedMonitorItem         `json:"items"`
+	Total       int64                             `json:"total"`
+	Page        int                               `json:"page"`
+	PageSize    int                               `json:"page_size"`
+	WindowStart int64                             `json:"window_start"`
+	WindowEnd   int64                             `json:"window_end"`
+	UpdatedAt   int64                             `json:"updated_at"`
+	Reliable    bool                              `json:"reliable"`
+	Config      ChannelSpeedMonitorConfigResponse `json:"config"`
+	Meta        ChannelAnalyticsMeta              `json:"meta"`
+}
+
+type ChannelSpeedMonitorFilter struct {
+	Dimension string
+	GroupId   int
+	ModelHash string
+	ChannelId int
+	Search    string
+}
+
 type ChannelErrorCoverage struct {
 	Source                        string   `json:"source"`
 	Complete                      bool     `json:"complete"`

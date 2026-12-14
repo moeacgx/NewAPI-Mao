@@ -55,6 +55,7 @@ import ModelsView from './ModelsView';
 import OperationsView from './OperationsView';
 import OverviewView from './OverviewView';
 import ProbeView from './ProbeView';
+import SpeedMonitorView from './SpeedMonitorView';
 import {
   API_ROOT,
   OUTCOME_LABELS,
@@ -413,6 +414,7 @@ const ChannelObservability = () => {
             <Tabs.TabPane tab={t('状态码与失败')} itemKey='failures' />
             <Tabs.TabPane tab={t('运维矩阵')} itemKey='operations' />
             <Tabs.TabPane tab={t('主动探测')} itemKey='probe' />
+            <Tabs.TabPane tab={t('速度监控')} itemKey='speed' />
           </Tabs>
         </div>
 
@@ -689,6 +691,7 @@ const ChannelObservability = () => {
             requestedModel={filters.requestedModel}
           />
         )}
+        {activeView === 'speed' && <SpeedMonitorView key={refreshKey} />}
       </div>
     </main>
   );

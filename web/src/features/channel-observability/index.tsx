@@ -35,6 +35,7 @@ import { ModelsView, type HealthFilter } from './models-view'
 import { OverviewView } from './overview-view'
 import { ProbeView } from './probe-view'
 import { StabilityView } from './stability-view'
+import { SpeedMonitorView } from './speed-monitor-view'
 import type { AnalyticsFilters, HealthLevel } from './types'
 import { formatDateTime } from './utils'
 
@@ -46,6 +47,7 @@ type View =
   | 'failures'
   | 'operations'
   | 'probe'
+  | 'speed'
 
 function healthFilterForLevel(level: HealthLevel): HealthFilter {
   if (level === 'abnormal' || level === 'attention') return level
@@ -93,6 +95,7 @@ export function ChannelObservability() {
       icon: ChartRelationshipIcon,
     },
     { value: 'probe', label: t('Active probes'), icon: TestTube01Icon },
+    { value: 'speed', label: t('Speed monitor'), icon: Router01Icon },
   ]
 
   const drillChannel = (channelId: number) => {
@@ -226,6 +229,9 @@ export function ChannelObservability() {
             </TabsContent>
             <TabsContent value='probe'>
               <ProbeView filters={filters} refreshKey={refreshKey} />
+            </TabsContent>
+            <TabsContent value='speed'>
+              <SpeedMonitorView key={refreshKey} />
             </TabsContent>
           </div>
         </Tabs>

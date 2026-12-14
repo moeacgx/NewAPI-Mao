@@ -1,6 +1,7 @@
 package model
 
 import (
+	"context"
 	"strconv"
 	"strings"
 
@@ -11,6 +12,7 @@ import (
 type ChannelPerformanceQuery struct {
 	Display, Current, Baseline ChannelMetricBucketFilter
 	Rules                      channel_metrics_setting.ChannelMetricsSetting
+	Scopes                     []ChannelPerformanceScope
 	Requested                  bool
 	CurrentReliable            bool
 	BaselineReliable           bool
@@ -21,6 +23,46 @@ type ChannelPerformanceQuery struct {
 	HealthLevel                int
 	SortBy, SortOrder          string
 	Limit, Offset              int
+}
+
+func applyChannelPerformanceScopes(query *gorm.DB, options ChannelPerformanceQuery) *gorm.DB {
+	if len(options.Scopes) == 0 {
+		if options.Scopes != nil {
+			return query.Where("1 = 0")
+		}
+		return query
+	}
+	for _, scope := range options.Scopes {
+		if scope.Type == ChannelSpeedScopeAll {
+			return query
+		}
+	}
+	modelHashColumn := "requested_model_hash"
+	if !options.Requested {
+		modelHashColumn = "upstream_model_hash"
+	}
+	selected := query.Session(&gorm.Session{NewDB: true}).Where("1 = 0")
+	for _, scope := range options.Scopes {
+		switch scope.Type {
+		case ChannelSpeedScopeGroup:
+			if scope.GroupHash != "" {
+				selected = selected.Or("group_hash = ?", scope.GroupHash)
+			}
+		case ChannelSpeedScopeModel:
+			if scope.GroupHash != "" && scope.ModelHash != "" {
+				selected = selected.Or("(group_hash = ? AND "+modelHashColumn+" = ?)", scope.GroupHash, scope.ModelHash)
+			}
+		case ChannelSpeedScopeChannel:
+			if scope.ChannelId > 0 {
+				if scope.GroupHash != "" {
+					selected = selected.Or("(group_hash = ? AND channel_id = ?)", scope.GroupHash, scope.ChannelId)
+				} else {
+					selected = selected.Or("channel_id = ?", scope.ChannelId)
+				}
+			}
+		}
+	}
+	return query.Where(selected)
 }
 
 type ChannelPerformanceIdentity struct {
@@ -124,6 +166,7 @@ func channelPerformanceFiltered(db *gorm.DB, options ChannelPerformanceQuery, bu
 	if err != nil {
 		return nil, err
 	}
+	display = applyChannelPerformanceScopes(display, options)
 	base := db.Table("(?) AS display", display)
 	if options.Search != "" {
 		pattern := channelObservabilitySearchPattern(options.Search)
@@ -147,10 +190,12 @@ func channelPerformanceFiltered(db *gorm.DB, options ChannelPerformanceQuery, bu
 	if err != nil {
 		return nil, err
 	}
+	current = applyChannelPerformanceScopes(current, options)
 	baseline, err := channelPerformanceAggregate(db, options.Baseline, options.Requested, false, options.Models...)
 	if err != nil {
 		return nil, err
 	}
+	baseline = applyChannelPerformanceScopes(baseline, options)
 	match := ".group_hash = display.group_hash AND %s.model_hash = display.model_hash AND %s.channel_id = display.channel_id AND %s.stream = display.stream"
 	base = base.Joins("LEFT JOIN (?) AS recent ON recent"+strings.ReplaceAll(match, "%s", "recent"), current).
 		Joins("LEFT JOIN (?) AS history ON history"+strings.ReplaceAll(match, "%s", "history"), baseline)
@@ -376,4 +421,17 @@ func QueryChannelHealthOverview(db *gorm.DB, options ChannelPerformanceQuery) ([
 	rows := make([]ChannelHealthOverviewRow, 0)
 	err = query.Order("health_level DESC, attempts DESC, channel_id ASC").Limit(options.Limit).Offset(options.Offset).Scan(&rows).Error
 	return rows, levelCounts, err
+}
+
+func SpeedBucketRows(ctx context.Context, options ChannelPerformanceQuery) ([]ChannelPerformanceRow, error) {
+	if len(options.Scopes) == 0 {
+		return nil, nil
+	}
+	query, err := channelPerformanceFiltered(LOG_DB.WithContext(ctx), options, true)
+	if err != nil {
+		return nil, err
+	}
+	var rows []ChannelPerformanceRow
+	err = query.Scan(&rows).Error
+	return rows, err
 }
