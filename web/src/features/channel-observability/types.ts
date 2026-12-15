@@ -7,9 +7,28 @@ published by the Free Software Foundation, either version 3 of the
 License, or (at your option) any later version.
 */
 
-export type AnalyticsRange = '1h' | '24h' | 'today' | 'yesterday' | '7d' | 'custom'
+export type AnalyticsRange =
+  | '1h'
+  | '6h'
+  | '24h'
+  | 'today'
+  | 'yesterday'
+  | '7d'
+  | 'custom'
 export type ModelDimension = 'requested' | 'upstream'
 export type StatusScope = 'upstream' | 'client'
+
+export type ChannelDrill = (
+  channelId: number,
+  context: {
+    group?: string
+    modelHash?: string
+    dimension: ModelDimension
+    stream: boolean
+    start?: number
+    end?: number
+  }
+) => void
 
 export type AnalyticsFilters = {
   range: AnalyticsRange
@@ -273,6 +292,7 @@ export type FilterResponse = {
 }
 
 export type ProbeChannel = {
+  group_details?: Array<{ code: string; name: string }>
   id: number
   name: string
   type: number
@@ -286,6 +306,8 @@ export type ProbeResult = {
   success: boolean
   duration?: number
   message?: string
+  model: string
+  testedAt: number
 }
 
 export type HealthLevel =

@@ -9,8 +9,9 @@ import (
 
 // ChannelMetricBucketFilter 统一表达指标桶的半开时间区间和维度过滤。
 type ChannelMetricBucketFilter struct {
-	StartTs int64
-	EndTs   int64
+	GroupValidFrom map[string]int64
+	StartTs        int64
+	EndTs          int64
 
 	BucketLevel           string
 	MetricScopes          []string
@@ -87,6 +88,7 @@ func applyChannelMetricBucketFilter(query *gorm.DB, filter ChannelMetricBucketFi
 	query = whereIntsIn(query, "channel_type", filter.ChannelTypes)
 	query = whereStringsIn(query, "group", filter.Groups)
 	query = whereStringsIn(query, "group_hash", filter.GroupHashes)
+	query = applyImpactGroupDates(query, "bucket_ts", filter.GroupValidFrom)
 	query = whereStringsIn(query, "requested_model", filter.RequestedModels)
 	query = whereStringsIn(query, "requested_model_hash", filter.RequestedModelHashes)
 	query = whereStringsIn(query, "upstream_model", filter.UpstreamModels)
@@ -135,8 +137,11 @@ func applyChannelMetricBucketFilter(query *gorm.DB, filter ChannelMetricBucketFi
 
 // ChannelFailureEventFilter 保持失败明细的查询字段有界且可索引。
 type ChannelFailureEventFilter struct {
-	StartTs int64
-	EndTs   int64
+	GroupValidFrom   map[string]int64
+	ExactGroupHashes []string
+	ImpactScope      *ChannelPerformanceQuery
+	StartTs          int64
+	EndTs            int64
 
 	ChannelIds            []int
 	ChannelTypes          []int
@@ -201,6 +206,11 @@ func QueryChannelFailureEvents(db *gorm.DB, filter ChannelFailureEventFilter) ([
 }
 
 func applyChannelFailureEventFilter(query *gorm.DB, filter ChannelFailureEventFilter) (*gorm.DB, error) {
+	query = whereStringsIn(query, "group_hash", filter.ExactGroupHashes)
+	query = applyImpactGroupDates(query, "created_at", filter.GroupValidFrom)
+	if filter.ImpactScope != nil {
+		query = applyChannelPerformanceScopes(query, *filter.ImpactScope)
+	}
 	if filter.StartTs > 0 {
 		query = query.Where("created_at >= ?", filter.StartTs)
 	}

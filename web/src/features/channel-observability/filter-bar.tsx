@@ -198,6 +198,7 @@ export function FilterBar({
 
   const ranges: Array<{ value: AnalyticsRange; label: string }> = [
     { value: '1h', label: t('Last hour') },
+    { value: '6h', label: t('Last 6 hours') },
     { value: '24h', label: t('Last 24 hours') },
     { value: 'today', label: t('Today') },
     { value: 'yesterday', label: t('Yesterday') },

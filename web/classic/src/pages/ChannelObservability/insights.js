@@ -6,6 +6,11 @@ it under the terms of the GNU Affero General Public License as
 published by the Free Software Foundation, either version 3 of the
 License, or (at your option) any later version.
 
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
 You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
@@ -13,6 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+
 import { API } from '../../helpers';
 import { API_ROOT } from './utils';
 
@@ -77,14 +83,22 @@ export const isChannelAttributable = (type) =>
   Boolean(type && CHANNEL_ATTRIBUTABLE.has(type));
 
 export const formatRatio = (value, digits = 2) => {
-  if (value === null || value === undefined || !Number.isFinite(Number(value))) {
+  if (
+    value === null ||
+    value === undefined ||
+    !Number.isFinite(Number(value))
+  ) {
     return '—';
   }
   return `${(Number(value) * 100).toFixed(digits)}%`;
 };
 
 export const formatTps = (value) => {
-  if (value === null || value === undefined || !Number.isFinite(Number(value))) {
+  if (
+    value === null ||
+    value === undefined ||
+    !Number.isFinite(Number(value))
+  ) {
     return '—';
   }
   const number = Number(value);
@@ -181,6 +195,8 @@ export const describeHealth = (level, reasons, t) => {
 };
 
 export const fetchAnalytics = async (path, params, signal) => {
+  if (path === '/model-performance')
+    params = new URLSearchParams([...params, ['closed', '1']]);
   const response = await API.get(`${API_ROOT}${path}`, {
     params,
     signal,
@@ -189,6 +205,16 @@ export const fetchAnalytics = async (path, params, signal) => {
   const payload = response.data;
   if (!payload || payload.success === false || payload.data === undefined) {
     throw new Error(payload?.message || '加载失败');
+  }
+  if (path === '/errors') {
+    const matrix = params.get('view') === 'matrix';
+    if (
+      !Array.isArray(payload.data.items) ||
+      payload.data.items.some((row) => !row.fingerprint) ||
+      matrix !== !!payload.data.matrix_axis ||
+      (matrix && payload.data.matrix_axis?.kind !== 'fingerprint_channel')
+    )
+      throw new Error('加载失败');
   }
   return payload.data;
 };

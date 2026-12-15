@@ -1,5 +1,9 @@
 # 渠道可观测性前端（事项 135）
 
+健康概览及模型/渠道交叉明细展示缓存读取、写入与 Token，徽标的分母为有有效读取记录的对应输入量。历史或缺失记录不纳入配对，覆盖数量随统计范围展示；两个模板使用同一原生组件与数据契约。
+
+事项 327：两套入口共用影响分析与双向明细，按返回时间边界冻结翻页；健康、模型、故障、错误、失败事件、操作矩阵和速度采用各自视图。活跃探测单独读取渠道，只有显式操作才发起测试。检查短屏滚动、交叉明细返回与并发请求隔离。
+
 本专题记录 `channel-quality` 内置扩展与 Default/Classic 两套模板在渠道可观测性改版中的
 前端契约。后端采集、聚合和 HTTP 契约见后端专题；本文件只说明前端如何消费这些接口。
 
@@ -9,13 +13,13 @@
 - 可读源码：`web/src/features/channel-observability/`、`web/classic/src/pages/ChannelObservability/`
 - 可复现构建：`extension/native-source/channel-quality/build.mjs`
 - 统一接口：`/api/channel-analytics` 下的 `model-performance`、`performance-trend`、
-  `health`、`issues`、`errors`、`error-trend`、`failures` 及既有接口
+  `impact`、`health`、`issues`、`errors`、`error-trend`、`failures` 及既有接口
 - 速度监控：`/api/channel-analytics/speed-monitor/config`（Root PUT 保存配置）、
   `/speed-monitor/options`（分组、渠道、分组内模型选项）和 `/speed-monitor`（读取窗口行）
 
-Default 的视图由 `index.tsx` 组织为总览、模型与渠道、失败分析、错误统计、原始失败、
-运维矩阵和主动探测；Classic 在 `index.jsx` 中使用相同的信息层级，但沿用 Semi UI。
-两套模板共用同一套后端契约和统计口径，不共享宿主组件。
+Default 由 `index.tsx` 组织健康概览、模型与渠道、故障分析、错误统计、原始失败记录、操作矩阵、活跃探测和速度监控；Classic 在 `index.jsx` 沿用 Semi UI。两者向 `web/shared/channel-impact.jsx` 注入宿主按钮和请求器。Default 单独绕过宿主 GET 合并，保留现有 TanStack 查询。影响面板默认实时中转；按页签调用分组汇总、双向卡片、分类对比、指纹矩阵、脱敏事件、多窗口和速度聚合。原有健康、趋势、状态码和监控配置各有独立口径。
+
+`Report` 首次使用相对分钟数或明确起止时间，后续分页、排序和弹窗使用实际闭合窗口；矩阵多窗口用 `lock_end` 固定结束桶，超出保留期的列禁用，单格下钻传 `detail=1` 及该列锁定起止。错误矩阵行列独立分页，缺失格不当零；点击格保留实际分组/模型/渠道与指纹，详情可看错误计数趋势和原始脱敏样本。原始失败页同时筛状态来源、状态码、类型、阶段、流式和 outcome，状态分布和事件列表共用事件筛选和实际窗口。健康状态预筛模型卡片，模型详情和榜单按 `closed=1` 返回的起止进入失败记录，返回时保留原卡片。模型榜标明模型及渠道实际加载范围，渠道速度配置另保留 `/speed-monitor` 的 Root 编辑页；保存成功会刷新相邻面板快照。速度监控表在全量排序后分页。探测结果仅匹配当前测试模型，本次结果时间单独展示；已有 `test_time` 和 `response_time` 不能证明成功，标为未知。无测试时间且本次未测的渠道为未测。
 
 ## 原生扩展语言资源
 
@@ -63,8 +67,8 @@ Default 的视图由 `index.tsx` 组织为总览、模型与渠道、失败分�
 
 ### 依赖请求顺序与操作归属
 
-- 主请求先行：默认 24 小时先只发主列表请求（`/errors` 的 `view=errors`、`/issues` 的
-  `view=channels`、`/model-performance` 第 1 页），拿到真实边界后再依次发矩阵/问题类型、
+- 既有报错和表现面板主请求先行：默认 24 小时先发主列表请求（`/errors` 的 `view=errors`、
+  `/model-performance` 第 1 页），拿到真实边界后再依次发矩阵、
   渠道卡、趋势和明细。Classic 不再把主请求与矩阵/类型放进同一个无时间参数的 `Promise.all`，
   避免两个请求各自被后端分配到不同的闭合桶。
 - 主请求失败时只显示错误与“重试”；重试只重发主请求，主请求未返回前不发依赖请求，也不会
@@ -77,8 +81,7 @@ Default 的视图由 `index.tsx` 组织为总览、模型与渠道、失败分�
   `generation|issueType|query`；Default 为筛选/刷新/维度/排序/健康/搜索）。身份变化时在
   请求参数计算前就取第 1 页，不依赖事后 effect 回写，因此不会先发一条新筛选的旧页码请求。
   重置页码不重新取得统计窗口，W1 保持不变。
-- Classic 失败分析的问题类型分布按筛选身份保存，主列表翻页、排序或主请求重试不会清空；
-  切问题类型/范围/刷新时旧分布立即隐藏，失败后显示独立“重试”按钮并可重新加载。
+- 两端故障分析由 `/impact?view=groups&breakdown=1` 同时返回分布与全窗口影响；旧 `IssuesView` 不再挂载，`/issues` 接口保留兼容。
 - Default 与 Classic 模型视图的“加载更多渠道”和详情都按“筛选/刷新/排序/维度/健康筛选/
   搜索 + 分组 code + 模型 hash”缓存，卡片 key、在途标记、分页与渠道列表同样使用该身份；
   请求携带被点击卡片的分组、时间窗口和主查询实际排序/健康/搜索参数。两个模板都传递

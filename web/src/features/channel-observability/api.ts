@@ -67,6 +67,8 @@ export function getRangeTimestamps(
   switch (filters.range) {
     case '1h':
       return [end - 3600, end]
+    case '6h':
+      return [end - 21600, end]
     case '24h':
       return [end - 86400, end]
     case 'yesterday':
@@ -139,6 +141,7 @@ async function getAnalytics<T>(
   const response = await api.get<ApiEnvelope<T>>(`${API_ROOT}${path}`, {
     params,
     signal,
+    disableDuplicate: true,
     skipErrorHandler: true,
   })
   return unwrap(response.data)
@@ -194,38 +197,68 @@ export const getModelPerformance = (
   params: URLSearchParams,
   signal?: AbortSignal
 ) =>
-  getAnalytics<ModelPerformanceResponse>('/model-performance', params, signal)
+  getAnalytics<ModelPerformanceResponse>(
+    '/model-performance',
+    new URLSearchParams([...params, ['closed', '1']]),
+    signal
+  )
 
 export const getPerformanceTrend = (
   params: URLSearchParams,
   signal?: AbortSignal
 ) =>
-  getAnalytics<PerformanceTrendResponse>(
-    '/performance-trend',
-    params,
-    signal
-  )
+  getAnalytics<PerformanceTrendResponse>('/performance-trend', params, signal)
 
 export const getHealth = (params: URLSearchParams, signal?: AbortSignal) =>
   getAnalytics<HealthResponse>('/health', params, signal)
 
-export const getIssues = (params: URLSearchParams, signal?: AbortSignal) =>
-  getAnalytics<IssuesResponse>('/issues', params, signal)
-
-export const getErrors = (params: URLSearchParams, signal?: AbortSignal) =>
-  getAnalytics<ErrorsResponse>('/errors', params, signal)
-
-export const getErrorTrend = (
+export const getIssues = async (
   params: URLSearchParams,
   signal?: AbortSignal
-) => getAnalytics<ErrorTrendResponse>('/error-trend', params, signal)
+) => {
+  const data = await getAnalytics<IssuesResponse>('/issues', params, signal)
+  const view = params.get('view')
+  if (
+    !Array.isArray(data.items) ||
+    data.items.some(
+      (row) =>
+        !row.issue_type ||
+        (view === 'types' && (row.channel_id || row.model_hash)) ||
+        (view === 'channels' &&
+          (row.model_hash || row.issue_type !== params.get('issue_type')))
+    )
+  ) {
+    throw new Error('Request failed')
+  }
+  return data
+}
 
-export async function getProbeChannels(): Promise<ProbeChannel[]> {
+export const getErrors = async (
+  params: URLSearchParams,
+  signal?: AbortSignal
+) => {
+  const data = await getAnalytics<ErrorsResponse>('/errors', params, signal)
+  const matrix = params.get('view') === 'matrix'
+  if (
+    !Array.isArray(data.items) ||
+    data.items.some((row) => !row.fingerprint) ||
+    matrix !== !!data.matrix_axis ||
+    (matrix && data.matrix_axis?.kind !== 'fingerprint_channel')
+  ) {
+    throw new Error('Request failed')
+  }
+  return data
+}
+
+export const getErrorTrend = (params: URLSearchParams, signal?: AbortSignal) =>
+  getAnalytics<ErrorTrendResponse>('/error-trend', params, signal)
+
+export async function getProbeChannels(group = ''): Promise<ProbeChannel[]> {
   const result: ProbeChannel[] = []
   let page = 1
   let hasMore = true
 
-  while (hasMore && page <= 101) {
+  while (hasMore) {
     const response = await api.get<{
       success: boolean
       message?: string
@@ -233,7 +266,7 @@ export async function getProbeChannels(): Promise<ProbeChannel[]> {
     }>('/api/channel/search', {
       params: {
         keyword: '',
-        group: '',
+        group,
         model: '',
         id_sort: true,
         tag_mode: false,
@@ -249,6 +282,9 @@ export async function getProbeChannels(): Promise<ProbeChannel[]> {
     const items = response.data.data.items ?? []
     result.push(...items)
     const total = response.data.data.total ?? result.length
+    if (!items.length && result.length < total) {
+      throw new Error('Incomplete channel list')
+    }
     page += 1
     hasMore = items.length > 0 && result.length < total
   }
@@ -269,7 +305,7 @@ export async function testProbeChannel(channelId: number, model: string) {
     params: { model },
     skipErrorHandler: true,
   })
-  if (!response.data?.success) {
+  if (response.data?.success !== true) {
     throw new Error(
       response.data?.message || response.data?.data?.error || 'Probe failed'
     )

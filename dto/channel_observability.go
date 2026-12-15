@@ -222,6 +222,7 @@ type ChannelSpeedMonitorResponse struct {
 }
 
 type ChannelSpeedMonitorFilter struct {
+	WindowEnd int64
 	Dimension string
 	GroupId   int
 	ModelHash string

@@ -35,7 +35,12 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 
-import { createAnalyticsParams, getModelPerformance, getPerformanceTrend } from './api'
+import {
+  createAnalyticsParams,
+  getModelPerformance,
+  getPerformanceTrend,
+  getRangeTimestamps,
+} from './api'
 import { HealthBadge, SearchField, Segmented } from './insight-controls'
 import { useDebouncedValue } from './insight-window'
 import {
@@ -48,9 +53,16 @@ import {
   trendKey,
   worstHealth,
 } from './insights'
-import { PageControls, QualityNotice, ViewEmpty, ViewError, ViewSkeleton } from './shared'
+import {
+  PageControls,
+  QualityNotice,
+  ViewEmpty,
+  ViewError,
+  ViewSkeleton,
+} from './shared'
 import type {
   AnalyticsFilters,
+  ChannelDrill,
   ModelPerformanceChannel,
   ModelPerformanceItem,
   ModelPerformanceResponse,
@@ -66,7 +78,12 @@ import {
 const MODEL_PAGE_SIZE = 12
 
 type SortMode = 'health' | 'speed' | 'volume'
-export type HealthFilter = '' | 'attention' | 'abnormal'
+export type HealthFilter =
+  | ''
+  | 'attention'
+  | 'abnormal'
+  | 'normal'
+  | 'insufficient_data'
 
 function channelTps(channel: ModelPerformanceChannel) {
   return channel.stream ? channel.stream_tps : channel.nonstream_tps
@@ -100,7 +117,7 @@ export function ModelsView({
   healthFilter: HealthFilter
   onHealthFilterChange: (value: HealthFilter) => void
   onReset: () => void
-  onDrillChannel: (channelId: number) => void
+  onDrillChannel: ChannelDrill
 }) {
   const { t } = useTranslation()
   const [sort, setSort] = useState<SortMode>('health')
@@ -147,12 +164,16 @@ export function ModelsView({
     dimension: 'requested' | 'upstream'
   } | null>(null)
 
+  const windowFilters = useMemo<AnalyticsFilters>(() => {
+    const [customStart, customEnd] = getRangeTimestamps(filters)
+    return { ...filters, range: 'custom', customStart, customEnd }
+  }, [filters])
   const listParams = useMemo(() => {
     let sortBy = 'output_tokens'
     if (sort === 'health') sortBy = 'health_level'
     else if (sort === 'speed') sortBy = 'stream_tps'
     return addParams(
-      filters,
+      windowFilters,
       {
         page,
         page_size: MODEL_PAGE_SIZE,
@@ -165,7 +186,7 @@ export function ModelsView({
       },
       dimension
     ).toString()
-  }, [dimension, filters, healthFilter, page, query, sort])
+  }, [dimension, windowFilters, healthFilter, page, query, sort])
 
   // 刷新、筛选、排序/维度/健康/搜索与分页共同构成唯一请求代次；A→B→A 或只刷新时，
   // 旧追加与旧详情都不能写回。参数相同不代表同一代次。
@@ -186,7 +207,12 @@ export function ModelsView({
   )
 
   const listQuery = useQuery({
-    queryKey: ['channel-observability', 'model-performance', listParams, refreshKey],
+    queryKey: [
+      'channel-observability',
+      'model-performance',
+      listParams,
+      refreshKey,
+    ],
     queryFn: ({ signal }) =>
       getModelPerformance(new URLSearchParams(listParams), signal),
     placeholderData: (previous) => previous,
@@ -206,9 +232,7 @@ export function ModelsView({
     )
   }
   if (!models.length) {
-    return (
-      <ViewEmpty reset={onReset} t={t} meta={listQuery.data?.meta} />
-    )
+    return <ViewEmpty reset={onReset} t={t} meta={listQuery.data?.meta} />
   }
 
   const totalChannels = models.reduce(
@@ -243,6 +267,10 @@ export function ModelsView({
     if (!modelsReady) return
     const key = channelKeyOf(model)
     if (channelLoading[key]) return
+    if (!model.group || !model.model_hash) {
+      setChannelError(t('Unknown identity'))
+      return
+    }
     const epoch = listEpochRef.current
     const startedParams = listParams
     const nextPage = (channelPages[key] ?? 1) + 1
@@ -264,19 +292,20 @@ export function ModelsView({
     try {
       // 直接复用主查询的实际参数（排序、健康、搜索、分组与时间），只改分页和模型身份。
       const params = new URLSearchParams(startedParams)
+      if (listQuery.data?.start_timestamp && listQuery.data.end_timestamp) {
+        params.set('start_timestamp', String(listQuery.data.start_timestamp))
+        params.set('end_timestamp', String(listQuery.data.end_timestamp))
+      }
       params.set('page', '1')
       params.set('page_size', '1')
       params.set('channel_page', String(nextPage))
       params.set('channel_page_size', '30')
       params.set('model_dimension', dimension)
-      if (groupOf(model)) params.set('groups', groupOf(model))
-      else params.delete('groups')
+      params.set('groups', model.group)
       if (dimension === 'requested') {
         params.set('requested_model_hashes', model.model_hash || hashOf(model))
-        params.delete('upstream_model_hashes')
       } else {
         params.set('upstream_model_hashes', model.model_hash || hashOf(model))
-        params.delete('requested_model_hashes')
       }
       const result = await getModelPerformance(params, controller.signal)
       if (controller.signal.aborted || listEpochRef.current !== epoch) {
@@ -325,6 +354,28 @@ export function ModelsView({
     })
   }
 
+  const sortChannels = (items: ModelPerformanceChannel[]) => {
+    const rows = [...items]
+    if (sort === 'speed') {
+      return rows.sort(
+        (a, b) =>
+          ((b.stream ? b.stream_tps : b.nonstream_tps) ?? -1) -
+          ((a.stream ? a.stream_tps : a.nonstream_tps) ?? -1)
+      )
+    }
+    if (sort === 'health') {
+      return rows.sort(
+        (a, b) => healthRank(a.health_level) - healthRank(b.health_level)
+      )
+    }
+    if (sort === 'volume') {
+      return rows.sort(
+        (a, b) => (b.output_tokens ?? 0) - (a.output_tokens ?? 0)
+      )
+    }
+    return rows.sort((a, b) => a.channel_name.localeCompare(b.channel_name))
+  }
+
   return (
     <div className='flex min-w-0 flex-col gap-3 sm:gap-4'>
       <QualityNotice meta={listQuery.data?.meta} />
@@ -366,7 +417,9 @@ export function ModelsView({
                 </SelectTrigger>
                 <SelectContent alignItemWithTrigger={false}>
                   <SelectGroup>
-                    <SelectItem value='health'>{t('Abnormal first')}</SelectItem>
+                    <SelectItem value='health'>
+                      {t('Abnormal first')}
+                    </SelectItem>
                     <SelectItem value='speed'>{t('Fastest first')}</SelectItem>
                     <SelectItem value='volume'>{t('Most output')}</SelectItem>
                   </SelectGroup>
@@ -412,6 +465,8 @@ export function ModelsView({
                 { value: '', label: t('All health states') },
                 { value: 'attention', label: t('Needs attention') },
                 { value: 'abnormal', label: t('Abnormal') },
+                { value: 'normal', label: t('Healthy') },
+                { value: 'insufficient_data', label: t('Insufficient data') },
               ]}
             />
             <Segmented<2 | 3>
@@ -440,11 +495,12 @@ export function ModelsView({
               {t('models')}
             </span>
             <span>
-              <strong>{formatInteger(totalChannels)}</strong> {t('channels')}
+              <strong>{formatInteger(totalChannels)}</strong>{' '}
+              {t('Channel rows on this page')}
             </span>
             <span>
               <strong>{formatInteger(issueCombos)}</strong>{' '}
-              {t('combinations need attention')}
+              {t('Needs attention in initial rows')}
             </span>
           </div>
         </CardContent>
@@ -458,8 +514,8 @@ export function ModelsView({
 
       <div className={`cq-cards ${columns === 3 ? 'cq-cards-three' : ''}`}>
         {models.map((model) => {
-          const channels = mergedChannels(model)
-          const allChannels = model.channels ?? []
+          const channels = sortChannels(mergedChannels(model))
+          const allChannels = channels
           const maxSpeed = Math.max(
             1,
             ...allChannels.map((channel) => channelTps(channel) ?? 0)
@@ -495,8 +551,7 @@ export function ModelsView({
                   {allChannels.length
                     ? t('{{count}} need attention', {
                         count: allChannels.filter(
-                          (channel) =>
-                            healthRank(channel.health_level) <= 1
+                          (channel) => healthRank(channel.health_level) <= 1
                         ).length,
                       })
                     : t(meta.label)}
@@ -504,8 +559,14 @@ export function ModelsView({
               </div>
               <div className='cq-card-total'>
                 <span>
-                  {t('Output total')}{' '}
-                  <b>{formatCompact(outputTotal)}</b> {t('tokens')}
+                  {t('Showing {{shown}} of {{total}} channels', {
+                    shown: channels.length,
+                    total: model.channel_total || 0,
+                  })}
+                </span>
+                <span>
+                  {t('Output total')} <b>{formatCompact(outputTotal)}</b>{' '}
+                  {t('tokens')}
                 </span>
                 <span>
                   {t('Paired speed samples')}{' '}
@@ -561,9 +622,12 @@ export function ModelsView({
                     </div>
                     <div
                       className='cq-track'
-                      aria-label={t('Output speed {{value}} tokens per second', {
-                        value: formatTps(tps),
-                      })}
+                      aria-label={t(
+                        'Output speed {{value}} tokens per second',
+                        {
+                          value: formatTps(tps),
+                        }
+                      )}
                     >
                       <div
                         className='cq-bar'
@@ -594,7 +658,9 @@ export function ModelsView({
                       </div>
                     </div>
                     <div className='cq-reason'>
-                      <span className={`cq-${healthMeta(channel.health_level).tone}`}>
+                      <span
+                        className={`cq-${healthMeta(channel.health_level).tone}`}
+                      >
                         {reason}
                       </span>
                       <Button
@@ -630,7 +696,8 @@ export function ModelsView({
                     variant='outline'
                     size='sm'
                     disabled={
-                      !modelsReady || Boolean(channelLoading[channelKeyOf(model)])
+                      !modelsReady ||
+                      Boolean(channelLoading[channelKeyOf(model)])
                     }
                     onClick={() => {
                       if (!modelsReady) return
@@ -670,17 +737,26 @@ export function ModelsView({
 
       {detail && detail.identity === listEpochRef.current && modelsReady && (
         <ModelChannelDetail
+          key={JSON.stringify([
+            detail.model.group,
+            detail.model.model_hash,
+            detail.channel.channel_id,
+            detail.channel.stream,
+          ])}
           model={detail.model}
           channel={detail.channel}
-          filters={filters}
+          filters={{
+            ...windowFilters,
+            range: 'custom',
+            customStart:
+              listQuery.data?.start_timestamp || windowFilters.customStart,
+            customEnd: listQuery.data?.end_timestamp || windowFilters.customEnd,
+          }}
           dimension={detail.dimension}
           healthWindow={listQuery.data?.health_window}
           refreshKey={refreshKey}
           onClose={() => setDetail(null)}
-          onDrillChannel={(channelId) => {
-            if (!modelsReady) return
-            onDrillChannel(channelId)
-          }}
+          onDrillChannel={onDrillChannel}
         />
       )}
     </div>
@@ -704,7 +780,7 @@ function ModelChannelDetail({
   healthWindow?: ModelPerformanceResponse['health_window']
   refreshKey: number
   onClose: () => void
-  onDrillChannel: (channelId: number) => void
+  onDrillChannel: ChannelDrill
 }) {
   const { t } = useTranslation()
   const trendBaseParams = useMemo(() => {
@@ -743,6 +819,11 @@ function ModelChannelDetail({
     setTrendPage(1)
     setTrendError('')
     setTrendLoading(true)
+    if (!model.group || !model.model_hash || !channel.channel_id) {
+      setTrendError(t('Unknown identity'))
+      setTrendLoading(false)
+      return
+    }
     const params = new URLSearchParams(trendBaseParams)
     params.set('page', '1')
     params.set('page_size', '100')
@@ -767,7 +848,15 @@ function ModelChannelDetail({
         if (!controller.signal.aborted) setTrendLoading(false)
       })
     return () => controller.abort()
-  }, [channel.channel_id, channel.stream, refreshKey, t, trendBaseParams])
+  }, [
+    channel.channel_id,
+    channel.stream,
+    model.group,
+    model.model_hash,
+    refreshKey,
+    t,
+    trendBaseParams,
+  ])
 
   const loadMoreTrend = async () => {
     const nextPage = trendPage + 1
@@ -792,7 +881,9 @@ function ModelChannelDetail({
       setTrendPage(nextPage)
       setTrendTotal(data.total ?? trendTotal)
     } catch (error) {
-      setTrendError(error instanceof Error ? error.message : t('Request failed'))
+      setTrendError(
+        error instanceof Error ? error.message : t('Request failed')
+      )
     } finally {
       setTrendLoading(false)
     }
@@ -830,7 +921,16 @@ function ModelChannelDetail({
             <Button
               variant='outline'
               size='sm'
-              onClick={() => onDrillChannel(channel.channel_id)}
+              onClick={() =>
+                onDrillChannel(channel.channel_id, {
+                  group: model.group,
+                  modelHash: model.model_hash,
+                  dimension,
+                  stream: channel.stream,
+                  start: filters.customStart,
+                  end: filters.customEnd,
+                })
+              }
             >
               {t('View failure records')}
             </Button>
@@ -845,7 +945,11 @@ function ModelChannelDetail({
           </div>
           <div>
             <span>{t('Baseline before the health window')}</span>
-            <strong>{baseline === null || baseline === undefined ? '—' : `${formatTps(baseline)} t/s`}</strong>
+            <strong>
+              {baseline === null || baseline === undefined
+                ? '—'
+                : `${formatTps(baseline)} t/s`}
+            </strong>
           </div>
           <div>
             <span>{t('Paired speed samples')}</span>
@@ -891,7 +995,9 @@ function ModelChannelDetail({
             {t('Speed trend in the selected window')}
           </h4>
           {trendLoading && series.length === 0 && (
-            <p className='text-muted-foreground text-sm'>{t('Loading trend…')}</p>
+            <p className='text-muted-foreground text-sm'>
+              {t('Loading trend…')}
+            </p>
           )}
           {!trendLoading && trendError && (
             <p className='text-destructive text-sm'>{trendError}</p>

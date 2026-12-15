@@ -1,5 +1,19 @@
 # 渠道可观测性统计口径
 
+缓存用量按渠道尝试成功结算后的用量采集。新增配对桶字段只累计同一条记录中有效的输入总量与缓存读取，并独立统计已知写入；无字段、矛盾或历史桶不推断比例。读取占比为配对读取量除以配对输入量，写入独立展示。Anthropic 分离口径以未缓存输入、读取和规范化写入相加，普通口径使用已包含读取的输入总量。发布需迁移日志库新增列，旧实例写入期间的配对覆盖可能不完整；回滚保留新增列。静态核对零读取、仅写入、部分覆盖、跨组同名及 25,600/34,766 场景。
+
+## 分组影响（事项 327）
+
+`GET /api/channel-analytics/impact` 复用管理员 ChannelRead，闭合半开桶，按 `view=groups|models|channels|errors|error_series|series|windows|samples` 查询。沿用流量筛选；`group_key` 是返回的稳定 ID 或完整哈希，模型按 `model_dimension` 和对应哈希，渠道按正 ID。查询只读，缓存用量采集依赖上文的日志库迁移。速度视图 `monitor=1` 叠加持久化范围；不写配置。
+
+质量合格尝试为分母，重试独立。全部故障取合格数减合格成功数；类型和指纹只筛选分子，须对账后才显示比率；客户端等非合格事件只作记录。贡献除以上级全量故障数。真实流式首字及生成速度分别累加毫秒/样本及配对 token/毫秒。静态核对 10/100 与 9/900 合计 1.90%，前者贡献 52.63%；检查跨组同名、别名、低覆盖、过期和空页。固定窗口不是跨请求事务快照。
+
+- 示例：`GET /api/channel-analytics/impact?view=groups&minutes=60&breakdown=1&issue_type=timeout&page=1&page_size=30`。`items`、`total`、`page`、`page_size` 是实体分页，`summary` 为整窗；`calls` 是质量合格尝试，`failures` 是所选合格故障，`records` 为已记录事件（可含不可归因事件）。`rate`、`share` 是 0–1 或 null。`first`、`generated` 分别是有效样本数，`ttft` 为秒，`speed` 为 token/s。类型构成、指纹用 `coverage.reasons` 解释缺口。`samples` 同一快照返回事件页、保留期提示和当前筛选的状态分布 `statuses`，`status_scope=client|upstream` 指定统计来源。
+- 下钻用 `locked=1`、`start_timestamp`、`end_timestamp` 代替 `minutes`，保留父筛选和 `model_dimension`，追加 `group_key`、相应的 `requested_model_hashes` 或 `upstream_model_hashes`、`channel_ids`。按 `sort_by=count|rate|calls|ttft|speed|recent` 排序。`errors` 用 `channel_page/channel_page_size` 翻列，`axis=models|channels` 切换列维度。`windows` 默认分组、`by_channel=1` 展开组内渠道；`series` 仅限具体组合，最多 12 个不重叠区间。
+- 详情用 `detail=1` 标明需要 `group_key`、模型维度和锁定起止；无组分页只传 `locked=1` 和起止。`error_series` 按同一事件筛选返回实际观测点。历史事件早于分组或别名创建时刻、身份冲突时归未知；精确筛选排除旧身份。指标以创建桶为界，无法区分桶内先后。单次查询最多处理 400 个需要按创建时刻拆分的历史标识。
+- `windows` 固定 15、60、360、1440、10080 分钟，排序、分页和展开仅用 `lock_end=1` 与 `end_timestamp` 冻结终点。超过保留边界的列标记不可用；实际可查起点向上对齐完整桶。点格后用该列起止查询明细。模型表现接口可用 `closed=1` 让榜单和详情使用同一闭合窗口。
+- `monitor=1` 限实时中转，应用当前监控范围与模型维度，冻结后另带 `revision`；单独的 `/speed-monitor` 可传闭合的 `window_end` 固定分页。历史缺少分类、超过保留期、覆盖不足、无效范围均不可外推。单个指标或错误聚合超过 50,000 个基础组合时拒绝并要求缩小范围。前后端和内置资源一起升级或回退；旧页面仍可使用旧契约。
+
 事项 135 在 `/api/channel-analytics` 增加模型表现、健康、问题和报错查询。管理员与渠道读取权限沿用旧接口。Default、Classic 和渠道可观测扩展共用后端契约。采集与诊断独立于路由、结算和治理。
 
 ## API

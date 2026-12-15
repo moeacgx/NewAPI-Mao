@@ -17,7 +17,6 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 
-import React, { useEffect, useMemo, useState } from 'react';
 import {
   Banner,
   Button,
@@ -31,7 +30,9 @@ import {
   Typography,
 } from '@douyinfe/semi-ui';
 import { Play, Search } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+
 import { API } from '../../helpers';
 import {
   CHANNEL_TYPES,
@@ -59,6 +60,7 @@ const normalizeProbeChannel = (row) => {
     type,
     typeName: CHANNEL_TYPES[type] || `类型 ${type}`,
     status: Number(row.status || 0),
+    groups: row.group_details || [],
     models,
     responseTime: Number(row.response_time ?? Number.NaN),
     testTime: normalizeTimestamp(row.test_time),
@@ -72,7 +74,13 @@ const probeStatus = (status, t) => {
   return { label: t('已禁用'), color: 'grey' };
 };
 
+function probeLabel(result, tested) {
+  if (!result) return tested ? 'Unknown' : 'Untested';
+  return result.success ? 'Available' : 'Abnormal';
+}
+
 const ProbeView = ({
+  group,
   refreshKey,
   onStatus,
   channelId,
@@ -82,6 +90,7 @@ const ProbeView = ({
   const { t } = useTranslation();
   const [channels, setChannels] = useState([]);
   const [keyword, setKeyword] = useState('');
+  const [probeFilter, setProbeFilter] = useState('All');
   const [selectedModels, setSelectedModels] = useState(new Map());
   const [results, setResults] = useState(new Map());
   const [testing, setTesting] = useState(new Set());
@@ -102,7 +111,7 @@ const ProbeView = ({
           const response = await API.get('/api/channel/search', {
             params: {
               keyword: '',
-              group: '',
+              group,
               model: '',
               id_sort: true,
               tag_mode: false,
@@ -117,8 +126,12 @@ const ProbeView = ({
           total = Number(payload.total || rows.length);
           all.push(...rows);
           page += 1;
-          if (!rows.length) break;
-        } while (all.length < total && page <= 101);
+          if (response.data?.success !== true)
+            throw new Error(t('Request failed'));
+          if (!rows.length && all.length < total)
+            throw new Error(t('Incomplete channel list'));
+        } while (all.length < total);
+        if (controller.signal.aborted) return;
         const normalized = all.map(normalizeProbeChannel);
         setChannels(normalized);
         setSelectedModels((current) => {
@@ -148,11 +161,17 @@ const ProbeView = ({
     };
     load();
     return () => controller.abort();
-  }, [onStatus, refreshKey, t]);
+  }, [group, onStatus, refreshKey, t]);
 
   const filtered = useMemo(() => {
     const normalizedKeyword = keyword.trim().toLocaleLowerCase('zh-CN');
     return channels.filter((channel) => {
+      if (
+        group &&
+        channel.groups.length &&
+        !channel.groups.some((g) => g.code === group)
+      )
+        return false;
       if (channelId && String(channel.id) !== String(channelId)) return false;
       if (channelType && String(channel.type) !== String(channelType))
         return false;
@@ -163,8 +182,14 @@ const ProbeView = ({
         .toLocaleLowerCase('zh-CN')
         .includes(normalizedKeyword);
     });
-  }, [channelId, channelType, channels, keyword, requestedModel]);
+  }, [channelId, channelType, channels, keyword, requestedModel, group]);
 
+  const resultFor = (row) => {
+    const selected = selectedModels.get(row.id) || row.models[0];
+    const result = results.get(row.id);
+    return result?.model === selected ? result : undefined;
+  };
+  const labelFor = (row) => probeLabel(resultFor(row), row.testTime);
   const testChannel = async (channelIdValue) => {
     const model = selectedModels.get(channelIdValue);
     if (!model || testing.has(channelIdValue)) return;
@@ -180,15 +205,19 @@ const ProbeView = ({
         `/api/channel/test/${encodeURIComponent(channelIdValue)}`,
         { params: { model }, skipErrorHandler: true },
       );
-      if (response.data?.success === false) {
+      if (response.data?.success !== true) {
         throw new Error(response.data?.message || t('探测失败'));
       }
-      const payload = response.data?.data || {};
-      const duration = Number.isFinite(Number(payload.time))
-        ? Number(payload.time) * 1000
+      const duration = Number.isFinite(Number(response.data?.time))
+        ? Number(response.data.time) * 1000
         : performance.now() - startedAt;
       setResults((current) =>
-        new Map(current).set(channelIdValue, { success: true, duration }),
+        new Map(current).set(channelIdValue, {
+          success: true,
+          duration,
+          model,
+          testedAt: Date.now(),
+        }),
       );
       Toast.success({
         content: t('渠道 #{{id}} 探测成功，耗时 {{duration}}', {
@@ -199,7 +228,12 @@ const ProbeView = ({
     } catch (requestError) {
       const message = getErrorMessage(requestError, t('探测失败'));
       setResults((current) =>
-        new Map(current).set(channelIdValue, { success: false, message }),
+        new Map(current).set(channelIdValue, {
+          success: false,
+          message,
+          model,
+          testedAt: Date.now(),
+        }),
       );
       Toast.error({
         content: t('渠道 #{{id}} 探测失败：{{message}}', {
@@ -226,6 +260,8 @@ const ProbeView = ({
           <div>
             <Text type='tertiary' size='small'>
               #{record.id}
+              {' · '}
+              {record.groups.map((g) => g.name).join(', ') || t('Unknown')}
             </Text>
           </div>
         </div>
@@ -263,13 +299,18 @@ const ProbeView = ({
     {
       title: t('最近测试'),
       width: 120,
-      render: (_, record) => formatRelativeTime(record.testTime),
+      render: (_, record) =>
+        formatRelativeTime(
+          resultFor(record)?.testedAt
+            ? Math.floor(resultFor(record).testedAt / 1000)
+            : record.testTime,
+        ),
     },
     {
       title: t('耗时 / 结果'),
       width: 240,
       render: (_, record) => {
-        const result = results.get(record.id);
+        const result = resultFor(record);
         if (result?.success) {
           return <Tag color='green'>{formatDuration(result.duration)}</Tag>;
         }
@@ -280,8 +321,10 @@ const ProbeView = ({
             </Text>
           );
         }
-        return Number.isFinite(record.responseTime) ? (
-          formatDuration(record.responseTime)
+        return record.testTime && Number.isFinite(record.responseTime) ? (
+          <>
+            {t('Unknown')} · {formatDuration(record.responseTime)}
+          </>
         ) : (
           <Text type='tertiary'>{t('未测试')}</Text>
         );
@@ -313,6 +356,11 @@ const ProbeView = ({
         )}
       />
       <Card title={t('渠道主动探测')}>
+        <small>
+          {t(
+            'Unknown probe outcome: only the check time and latency were saved.',
+          )}
+        </small>
         {error ? (
           <Banner type='danger' description={error} />
         ) : (
@@ -327,13 +375,46 @@ const ProbeView = ({
                 style={{ width: 'min(260px, 100%)' }}
               />
             </div>
+            <div className='ci-line'>
+              {['All', 'Available', 'Abnormal', 'Untested', 'Unknown'].map(
+                (label) => (
+                  <Button
+                    key={label}
+                    aria-pressed={probeFilter === label}
+                    onClick={() => setProbeFilter(label)}
+                  >
+                    {t(label)}{' '}
+                    {
+                      filtered.filter(
+                        (row) => label === 'All' || label === labelFor(row),
+                      ).length
+                    }
+                  </Button>
+                ),
+              )}
+            </div>
             <Table
+              key={JSON.stringify([
+                probeFilter,
+                group,
+                keyword,
+                channelId,
+                channelType,
+                requestedModel,
+              ])}
               size='small'
               columns={columns}
-              dataSource={filtered}
+              dataSource={
+                loading
+                  ? []
+                  : filtered.filter(
+                      (row) =>
+                        probeFilter === 'All' || probeFilter === labelFor(row),
+                    )
+              }
               rowKey='id'
               loading={loading}
-              pagination={false}
+              pagination={{ pageSize: 30 }}
               scroll={{ x: 1230 }}
               empty={<Empty description={t('没有匹配的渠道')} />}
             />

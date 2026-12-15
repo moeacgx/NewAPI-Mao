@@ -90,6 +90,15 @@ type ChannelMetricBucket struct {
 	OutputTokens             int64 `json:"output_tokens" gorm:"not null;default:0"`
 	CacheReadTokens          int64 `json:"cache_read_tokens" gorm:"not null;default:0"`
 	CacheWriteTokens         int64 `json:"cache_write_tokens" gorm:"not null;default:0"`
+	CacheUsageInput          int64 `gorm:"not null;default:0"`
+	CacheUsageOutput         int64 `gorm:"not null;default:0"`
+	CacheUsageWrite          int64 `gorm:"not null;default:0"`
+	CacheUsagePairedInput    int64 `gorm:"not null;default:0"`
+	CacheUsagePairedRead     int64 `gorm:"not null;default:0"`
+	CacheUsageInputCount     int64 `gorm:"not null;default:0"`
+	CacheUsageOutputCount    int64 `gorm:"not null;default:0"`
+	CacheUsageWriteCount     int64 `gorm:"not null;default:0"`
+	CacheUsagePairCount      int64 `gorm:"not null;default:0"`
 	ChargedQuota             int64 `json:"charged_quota" gorm:"not null;default:0"`
 	ChargedMicroUsd          int64 `json:"charged_micro_usd" gorm:"not null;default:0"`
 	LatencySumMs             int64 `json:"latency_sum_ms" gorm:"not null;default:0"`
@@ -570,6 +579,9 @@ func channelMetricIncrementAssignments(bucket *ChannelMetricBucket) map[string]i
 		"cache_hit_request_count": bucket.CacheHitRequestCount, "input_tokens_total": bucket.InputTokensTotal,
 		"uncached_input_tokens": bucket.UncachedInputTokens, "output_tokens": bucket.OutputTokens,
 		"cache_read_tokens": bucket.CacheReadTokens, "cache_write_tokens": bucket.CacheWriteTokens,
+		"cache_usage_input": bucket.CacheUsageInput, "cache_usage_output": bucket.CacheUsageOutput, "cache_usage_write": bucket.CacheUsageWrite,
+		"cache_usage_paired_input": bucket.CacheUsagePairedInput, "cache_usage_paired_read": bucket.CacheUsagePairedRead,
+		"cache_usage_input_count": bucket.CacheUsageInputCount, "cache_usage_output_count": bucket.CacheUsageOutputCount, "cache_usage_write_count": bucket.CacheUsageWriteCount, "cache_usage_pair_count": bucket.CacheUsagePairCount,
 		"charged_quota": bucket.ChargedQuota, "charged_micro_usd": bucket.ChargedMicroUsd,
 		"latency_sum_ms": bucket.LatencySumMs, "latency_count": bucket.LatencyCount,
 		"ttft_sum_ms": bucket.TtftSumMs, "ttft_count": bucket.TtftCount,
@@ -609,6 +621,7 @@ var channelMetricOverwriteColumns = []string{
 	"event_count", "success_count", "non_first_attempt_count", "retry_planned_count", "quality_eligible_count", "quality_success_count",
 	"partial_response_count", "usage_sample_count", "cache_hit_request_count", "input_tokens_total", "uncached_input_tokens", "output_tokens",
 	"cache_read_tokens", "cache_write_tokens", "charged_quota", "charged_micro_usd", "latency_sum_ms", "latency_count", "ttft_sum_ms", "ttft_count",
+	"cache_usage_input", "cache_usage_output", "cache_usage_write", "cache_usage_paired_input", "cache_usage_paired_read", "cache_usage_input_count", "cache_usage_output_count", "cache_usage_write_count", "cache_usage_pair_count",
 	"observability_v2_count", "real_ttft_count", "real_ttft_sum_ms", "generation_candidate_count", "generation_sample_count", "generation_output_tokens", "generation_duration_ms",
 	"dimension_overflow_count", "dropped_metric_event_count", "dropped_failure_event_count",
 	"latency_bucket_100_ms", "latency_bucket_250_ms", "latency_bucket_500_ms", "latency_bucket_1s", "latency_bucket_2s", "latency_bucket_4s",

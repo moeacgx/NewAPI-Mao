@@ -64,6 +64,11 @@ function channelModels(channel: ProbeChannel) {
         .filter(Boolean)
 }
 
+function probeLabel(result: ProbeResult | undefined, tested?: number) {
+  if (!result) return tested ? 'Unknown' : 'Untested'
+  return result.success ? 'Available' : 'Abnormal'
+}
+
 function statusLabel(status: number, t: (key: string) => string) {
   if (status === 1) return { label: t('Enabled'), variant: 'default' as const }
   if (status === 2) {
@@ -87,6 +92,7 @@ export function ProbeView({
 }) {
   const { t } = useTranslation()
   const [keyword, setKeyword] = useState('')
+  const [probeFilter, setProbeFilter] = useState('All')
   const [page, setPage] = useState(1)
   const [selectedModels, setSelectedModels] = useState<Record<number, string>>(
     {}
@@ -94,14 +100,26 @@ export function ProbeView({
   const [testing, setTesting] = useState<Set<number>>(new Set())
   const [results, setResults] = useState<Record<number, ProbeResult>>({})
   const query = useQuery({
-    queryKey: ['channel-observability', 'probe-channels', refreshKey],
-    queryFn: getProbeChannels,
+    queryKey: [
+      'channel-observability',
+      'probe-channels',
+      filters.group,
+      refreshKey,
+    ],
+    queryFn: () => getProbeChannels(filters.group),
     staleTime: 30_000,
   })
 
   const filtered = useMemo(() => {
     const needle = keyword.trim().toLocaleLowerCase()
     return (query.data ?? []).filter((channel) => {
+      if (
+        filters.group &&
+        channel.group_details?.length &&
+        !channel.group_details.some((g) => g.code === filters.group)
+      ) {
+        return false
+      }
       const models = channelModels(channel)
       if (filters.channelId && String(channel.id) !== filters.channelId) {
         return false
@@ -121,14 +139,33 @@ export function ProbeView({
     filters.channelId,
     filters.channelType,
     filters.requestedModel,
+    filters.group,
     keyword,
     query.data,
   ])
-  const pageItems = filtered.slice((page - 1) * 30, page * 30)
+  const resultFor = (channel: ProbeChannel) => {
+    const selected = selectedModels[channel.id] || channelModels(channel)[0]
+    const result = results[channel.id]
+    return result?.model === selected ? result : undefined
+  }
+  const visible = filtered.filter(
+    (row) =>
+      probeFilter === 'All' ||
+      probeFilter === probeLabel(resultFor(row), row.test_time)
+  )
+  const pageItems = visible.slice((page - 1) * 30, page * 30)
 
   useEffect(
     () => setPage(1),
-    [filters.channelId, filters.channelType, filters.requestedModel, keyword]
+    [
+      filters.channelId,
+      filters.channelType,
+      filters.requestedModel,
+      filters.group,
+      keyword,
+      probeFilter,
+      selectedModels,
+    ]
   )
 
   const runProbe = async (channel: ProbeChannel) => {
@@ -145,7 +182,7 @@ export function ProbeView({
       const duration = await testProbeChannel(channel.id, model)
       setResults((current) => ({
         ...current,
-        [channel.id]: { success: true, duration },
+        [channel.id]: { success: true, duration, model, testedAt: Date.now() },
       }))
       toast.success(
         t('Channel #{{id}} probe succeeded in {{duration}}', {
@@ -157,7 +194,7 @@ export function ProbeView({
       const message = error instanceof Error ? error.message : t('Probe failed')
       setResults((current) => ({
         ...current,
-        [channel.id]: { success: false, message },
+        [channel.id]: { success: false, message, model, testedAt: Date.now() },
       }))
       toast.error(
         t('Channel #{{id}} probe failed: {{message}}', {
@@ -177,7 +214,15 @@ export function ProbeView({
   if (query.isLoading) return <ViewSkeleton />
   if (query.error) {
     return (
-      <ViewError error={query.error} retry={() => void query.refetch()} t={t} />
+      <ViewError
+        error={
+          query.error.message === 'Incomplete channel list'
+            ? new Error(t('Incomplete channel list'))
+            : query.error
+        }
+        retry={() => void query.refetch()}
+        t={t}
+      />
     )
   }
 
@@ -216,6 +261,32 @@ export function ProbeView({
           </InputGroup>
         </CardHeader>
         <CardContent className='p-0'>
+          <small className='ci-line'>
+            {t(
+              'Unknown probe outcome: only the check time and latency were saved.'
+            )}
+          </small>
+          <div className='ci-line'>
+            {['All', 'Available', 'Abnormal', 'Untested', 'Unknown'].map(
+              (label) => (
+                <Button
+                  key={label}
+                  variant='outline'
+                  aria-pressed={probeFilter === label}
+                  onClick={() => setProbeFilter(label)}
+                >
+                  {t(label)}{' '}
+                  {
+                    filtered.filter(
+                      (row) =>
+                        label === 'All' ||
+                        label === probeLabel(resultFor(row), row.test_time)
+                    ).length
+                  }
+                </Button>
+              )
+            )}
+          </div>
           <Table className='min-w-[760px]'>
             <TableHeader>
               <TableRow className='bg-muted/20 hover:bg-muted/20'>
@@ -233,7 +304,7 @@ export function ProbeView({
                 pageItems.map((channel) => {
                   const models = channelModels(channel)
                   const selected = selectedModels[channel.id] || models[0] || ''
-                  const result = results[channel.id]
+                  const result = resultFor(channel)
                   const isTesting = testing.has(channel.id)
                   const status = statusLabel(channel.status, t)
                   const items = models.map((model) => ({
@@ -251,6 +322,10 @@ export function ProbeView({
                         </div>
                         <div className='text-muted-foreground text-xs'>
                           #{channel.id}
+                          {' · '}
+                          {channel.group_details
+                            ?.map((g) => g.name)
+                            .join(', ') || t('Unknown')}
                         </div>
                       </TableCell>
                       <TableCell>
@@ -291,7 +366,13 @@ export function ProbeView({
                           </span>
                         )}
                       </TableCell>
-                      <TableCell>{formatDateTime(channel.test_time)}</TableCell>
+                      <TableCell>
+                        {formatDateTime(
+                          result?.testedAt
+                            ? Math.floor(result.testedAt / 1000)
+                            : channel.test_time
+                        )}
+                      </TableCell>
                       <TableCell>
                         {result && (
                           <Badge
@@ -303,9 +384,19 @@ export function ProbeView({
                               : result.message}
                           </Badge>
                         )}
+                        {!result && (
+                          <small>
+                            {t(
+                              result
+                                ? probeLabel(result)
+                                : probeLabel(undefined, channel.test_time)
+                            )}{' '}
+                          </small>
+                        )}
                         {!result &&
+                          !!channel.test_time &&
                           channel.response_time !== undefined &&
-                          formatDuration(channel.response_time * 1000)}
+                          formatDuration(channel.response_time)}
                         {!result && channel.response_time === undefined && (
                           <span className='text-muted-foreground'>
                             {t('Not tested')}
@@ -345,7 +436,7 @@ export function ProbeView({
           </Table>
           <PageControls
             page={page}
-            total={filtered.length}
+            total={visible.length}
             onPage={setPage}
             t={t}
           />

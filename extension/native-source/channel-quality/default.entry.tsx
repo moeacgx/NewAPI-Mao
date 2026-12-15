@@ -70,7 +70,7 @@ function Root() {
   }
   return createElement(
     'div',
-    { className: 'channel-quality-native' },
+    { className: 'channel-quality-native cq-default-root' },
     createElement(ChannelObservability)
   )
 }

@@ -6,13 +6,17 @@ it under the terms of the GNU Affero General Public License as
 published by the Free Software Foundation, either version 3 of the
 License, or (at your option) any later version.
 
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
 You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Button,
   ButtonGroup,
@@ -25,7 +29,9 @@ import {
   Tag,
   Typography,
 } from '@douyinfe/semi-ui';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+
 import { Notice, Sparkline } from './insight-visuals';
 import {
   captureWindow,
@@ -70,7 +76,7 @@ const ModelsView = ({
   );
   const [page, setPage] = useState(1);
   const [sort, setSort] = useState('health');
-  const [healthFilter, setHealthFilter] = useState('');
+  const [healthFilter, setHealthFilter] = useState(healthPreset || '');
   const [dimension, setDimension] = useState('requested');
   const [columns, setColumns] = useState(2);
   const [search, setSearch] = useState('');
@@ -101,19 +107,11 @@ const ModelsView = ({
 
   useEffect(
     () => () => {
-      loadedMoreControllers.current.forEach((controller) =>
-        controller.abort(),
-      );
+      loadedMoreControllers.current.forEach((controller) => controller.abort());
       loadedMoreControllers.current.clear();
     },
     [channelScope],
   );
-
-  useEffect(() => {
-    if (healthPreset && healthPreset.version) {
-      setHealthFilter(healthPreset.value || '');
-    }
-  }, [healthPreset]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => setQuery(search.trim()), 260);
@@ -218,6 +216,10 @@ const ModelsView = ({
   const loadMoreChannels = async (model) => {
     if (!modelsReady) return;
     const key = channelKey(model);
+    if (!modelGroup(model) || !model.model_hash) {
+      setError(t('Unknown identity'));
+      return;
+    }
     const entry = extraEntry(model);
     if (entry?.loading) return;
     const scope = channelScope;
@@ -298,8 +300,7 @@ const ModelsView = ({
           existing.map((channel) => `${channel.channel_id}-${channel.stream}`),
         );
         const appended = incoming.filter(
-          (channel) =>
-            !seen.has(`${channel.channel_id}-${channel.stream}`),
+          (channel) => !seen.has(`${channel.channel_id}-${channel.stream}`),
         );
         return {
           scope,
@@ -334,6 +335,26 @@ const ModelsView = ({
       seen.add(key);
       return true;
     });
+  };
+  const sortChannels = (rows) => {
+    const list = [...rows];
+    if (sort === 'speed')
+      return list.sort(
+        (a, b) =>
+          ((b.stream ? b.stream_tps : b.nonstream_tps) ?? -1) -
+          ((a.stream ? a.stream_tps : a.nonstream_tps) ?? -1),
+      );
+    if (sort === 'health')
+      return list.sort(
+        (a, b) => healthRank(a.health_level) - healthRank(b.health_level),
+      );
+    if (sort === 'volume')
+      return list.sort(
+        (a, b) => (b.output_tokens || 0) - (a.output_tokens || 0),
+      );
+    return list.sort((a, b) =>
+      (a.channel_name || '').localeCompare(b.channel_name || ''),
+    );
   };
 
   if (mainLoading && !models.length) {
@@ -431,6 +452,8 @@ const ModelsView = ({
               ['', t('全部健康状态')],
               ['attention', t('需关注')],
               ['abnormal', t('异常')],
+              ['normal', t(healthMeta('normal').label)],
+              ['insufficient_data', t(healthMeta('insufficient_data').label)],
             ].map(([value, label]) => (
               <Button
                 key={value}
@@ -471,15 +494,19 @@ const ModelsView = ({
               <strong>{formatInteger(total)}</strong> {t('个模型')}
             </span>
             <span>
-              <strong>{formatInteger(totalChannels)}</strong> {t('条渠道')}
+              <strong>{formatInteger(totalChannels)}</strong>{' '}
+              {t('Channel rows on this page')}
             </span>
             <span>
               <strong>{formatInteger(issueCombos)}</strong>{' '}
-              {t('个组合需关注')}
+              {t('Needs attention in initial rows')}
             </span>
           </div>
         </div>
-        <p className='text-xs text-[var(--semi-color-text-2)]' style={{ marginTop: 8 }}>
+        <p
+          className='text-xs text-[var(--semi-color-text-2)]'
+          style={{ marginTop: 8 }}
+        >
           {t(
             '输出速度＝配对样本的输出 Token 总和 ÷ 生成时长总和，不含首字等待；未达样本门槛的行保留但不参与排名。',
           )}
@@ -494,8 +521,8 @@ const ModelsView = ({
 
       <div className={`cq-cards ${columns === 3 ? 'cq-cards-three' : ''}`}>
         {models.map((model) => {
-          const channels = mergedChannels(model);
-          const allChannels = model.channels || [];
+          const channels = sortChannels(mergedChannels(model));
+          const allChannels = channels;
           const maxSpeed = Math.max(
             1,
             ...allChannels.map((channel) => channelTps(channel) || 0),
@@ -534,6 +561,12 @@ const ModelsView = ({
                 </span>
               </div>
               <div className='cq-card-total'>
+                <span>
+                  {t('Showing {{shown}} of {{total}} channels', {
+                    shown: channels.length,
+                    total: model.channel_total || 0,
+                  })}
+                </span>
                 <span>
                   {t('输出合计')} <b>{formatCompact(outputTotal)}</b>{' '}
                   {t('Token')}
@@ -651,7 +684,9 @@ const ModelsView = ({
                   </span>
                   <Button
                     size='small'
-                    disabled={!modelsReady || Boolean(extraEntry(model)?.loading)}
+                    disabled={
+                      !modelsReady || Boolean(extraEntry(model)?.loading)
+                    }
                     onClick={() => loadMoreChannels(model)}
                   >
                     {t('加载更多渠道')}
@@ -659,7 +694,9 @@ const ModelsView = ({
                 </div>
               ) : (
                 <div className='cq-card-foot'>
-                  {t('速度不含首字等待；健康结论使用近 30 分钟对比此前 24 小时。')}
+                  {t(
+                    '速度不含首字等待；健康结论使用近 30 分钟对比此前 24 小时。',
+                  )}
                 </div>
               )}
             </article>
@@ -679,6 +716,12 @@ const ModelsView = ({
 
       {activeDetail ? (
         <ModelDetail
+          key={JSON.stringify([
+            activeDetail.model.group,
+            activeDetail.model.model_hash,
+            activeDetail.channel.channel_id,
+            activeDetail.channel.stream,
+          ])}
           detail={activeDetail}
           makeParams={makeParams}
           range={range}
@@ -705,6 +748,8 @@ const ModelDetail = ({
   const { model, channel } = detail;
   const detailDimension = detail.dimension || 'requested';
   const [points, setPoints] = useState([]);
+  const [trendPage, setTrendPage] = useState(1);
+  const [trendTotal, setTrendTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
@@ -714,14 +759,18 @@ const ModelDetail = ({
       setLoading(true);
       setError('');
       try {
+        if (!model.group || !model.model_hash || !channel.channel_id)
+          throw new Error(t('Unknown identity'));
         const params = makeParams(
           {
+            page: trendPage,
+            page_size: 100,
             requested_model_hashes:
-              detailDimension === 'requested' && model.model_hash && model.model
+              detailDimension === 'requested' && model.model_hash
                 ? model.model_hash
                 : undefined,
             upstream_model_hashes:
-              detailDimension === 'upstream' && model.model_hash && model.model
+              detailDimension === 'upstream' && model.model_hash
                 ? model.model_hash
                 : undefined,
             model_dimension: detailDimension,
@@ -741,7 +790,9 @@ const ModelDetail = ({
           params,
           controller.signal,
         );
+        if (controller.signal.aborted) return;
         setPoints(data.points || []);
+        setTrendTotal(data.total);
       } catch (loadError) {
         if (!controller.signal.aborted) {
           setError(getErrorMessage(loadError, t('加载失败')));
@@ -755,6 +806,7 @@ const ModelDetail = ({
   }, [
     channel,
     detailDimension,
+    trendPage,
     makeParams,
     model,
     range,
@@ -769,9 +821,7 @@ const ModelDetail = ({
         point.channel_id === channel.channel_id &&
         Boolean(point.stream) === Boolean(channel.stream),
     )
-    .map((point) =>
-      channel.stream ? point.stream_tps : point.nonstream_tps,
-    );
+    .map((point) => (channel.stream ? point.stream_tps : point.nonstream_tps));
   const baseline = (channel.health_reasons || []).find(
     (reason) => reason.code === 'stream_speed_decline',
   )?.baseline_value;
@@ -796,7 +846,16 @@ const ModelDetail = ({
           <Button
             size='small'
             type='primary'
-            onClick={() => onDrillChannel(channel.channel_id)}
+            onClick={() =>
+              onDrillChannel(channel.channel_id, {
+                group: model.group,
+                modelHash: model.model_hash,
+                dimension: detailDimension,
+                stream: channel.stream,
+                start: insightWindow?.start,
+                end: insightWindow?.end,
+              })
+            }
           >
             {t('查看失败记录')}
           </Button>
@@ -828,12 +887,19 @@ const ModelDetail = ({
         </div>
       </div>
       <p className='cq-guidance' style={{ marginTop: 10 }}>
-        {t(
-          '该结论只针对当前模型与渠道；同一渠道在其他模型下的表现独立判断。',
-        )}
+        {t('该结论只针对当前模型与渠道；同一渠道在其他模型下的表现独立判断。')}
       </p>
       <div style={{ marginTop: 10 }}>
         <Text strong>{t('当前窗口速度趋势')}</Text>
+        {trendTotal > 100 && (
+          <Pagination
+            currentPage={trendPage}
+            total={trendTotal}
+            pageSize={100}
+            onPageChange={setTrendPage}
+            showSizeChanger={false}
+          />
+        )}
         {loading && (
           <div>
             <Spin />

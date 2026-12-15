@@ -51,6 +51,11 @@ const STAGE_LABELS: Record<string, string> = {
   connect: 'Upstream connection',
   upstream_response: 'Upstream response',
   stream: 'Streaming',
+  channel_select: 'Channel selection',
+  stream_transfer: 'Streaming',
+  parse: 'Protocol parsing',
+  settlement: 'Settlement',
+  unfinalized_call: 'Unfinalized call',
   local: 'Local processing',
 }
 
@@ -79,13 +84,11 @@ export function FailuresView({
     return params.toString()
   }, [base, scope])
   const failureParams = useMemo(() => {
-    const params = createAnalyticsParams(
-      filters,
-      { page, page_size: 30 },
-      { statusScope: scope, includeStream: false }
-    )
+    const params = new URLSearchParams(base)
+    params.set('page', String(page))
+    params.set('page_size', '30')
     return params.toString()
-  }, [filters, page, scope])
+  }, [base, page])
   const statusQuery = useQuery({
     queryKey: [
       'channel-observability',
@@ -98,7 +101,6 @@ export function FailuresView({
   const failuresQuery = useQuery({
     queryKey: ['channel-observability', 'failures', failureParams, refreshKey],
     queryFn: () => getFailures(new URLSearchParams(failureParams)),
-    placeholderData: (previous) => previous,
   })
 
   useEffect(() => setPage(1), [filters, scope])
@@ -310,7 +312,7 @@ function FailureCard({
             {t('Request ID')}: {failure.request_id}
           </Badge>
         )}
-        <Badge variant='secondary'>{failure.outcome}</Badge>
+        <Badge variant='secondary'>{t(failure.outcome)}</Badge>
         <Badge variant='outline'>
           {t(STAGE_LABELS[failure.error_stage] ?? failure.error_stage)}
         </Badge>

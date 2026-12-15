@@ -102,6 +102,7 @@ export const STAGE_LABELS = {
   authentication: '鉴权',
   dispatch: '选渠与派发',
   channel_selection: '选渠',
+  channel_select: '选渠',
   pre_upstream: '上游请求前',
   connect: '连接上游',
   upstream_response: '上游响应',
@@ -215,6 +216,7 @@ export const resolveRange = (range, customRange) => {
     new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() / 1000,
   );
   if (range === '1h') return [end - 3600, end];
+  if (range === '6h') return [end - 21600, end];
   if (range === '24h') return [end - 86400, end];
   if (range === 'yesterday') return [today - 86400, today];
   if (range === '7d') return [end - 7 * 86400, end];

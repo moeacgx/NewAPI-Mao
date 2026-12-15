@@ -64,10 +64,7 @@ export function formatRatio(value: number | null | undefined, digits = 2) {
   return `${(value * 100).toFixed(digits)}%`
 }
 
-export function formatRatioValue(
-  value: number | null | undefined,
-  digits = 2
-) {
+export function formatRatioValue(value: number | null | undefined, digits = 2) {
   if (value === null || value === undefined || !Number.isFinite(value)) {
     return '—'
   }
@@ -90,7 +87,11 @@ export function statusSemantics(
   present: boolean | undefined,
   code: number | undefined,
   t: TFunction
-): { label: string; explanation: string; tone: 'good' | 'warn' | 'bad' | 'muted' } {
+): {
+  label: string
+  explanation: string
+  tone: 'good' | 'warn' | 'bad' | 'muted'
+} {
   if (present === false) {
     return {
       label: t('Status unknown'),
@@ -217,6 +218,7 @@ const STAGE_LABELS: Record<string, string> = {
   authentication: 'Authentication',
   dispatch: 'Dispatch',
   channel_selection: 'Channel selection',
+  channel_select: 'Channel selection',
   pre_upstream: 'Before upstream request',
   connect: 'Upstream connection',
   upstream_response: 'Upstream response',
@@ -261,8 +263,7 @@ export function healthReasonText(reason: HealthReason, t: TFunction) {
           count: reason.minimum_baseline_samples,
         })
       : '',
-    reason.minimum_coverage !== null &&
-    reason.minimum_coverage !== undefined
+    reason.minimum_coverage !== null && reason.minimum_coverage !== undefined
       ? t('coverage ≥ {{value}}', {
           value: formatRatio(reason.minimum_coverage),
         })
@@ -297,8 +298,7 @@ export function healthReasonText(reason: HealthReason, t: TFunction) {
         ) + suffix
       )
     case 'ttft_increase': {
-      const threshold =
-        reason.minimum_current_value ?? reason.threshold ?? null
+      const threshold = reason.minimum_current_value ?? reason.threshold ?? null
       return (
         t(
           'First-token wait rose from {{baseline}} ms to {{value}} ms for {{model}} ({{stream}}){{threshold}}.',
@@ -319,10 +319,10 @@ export function healthReasonText(reason: HealthReason, t: TFunction) {
     }
     case 'insufficient_data':
       return (
-        t(
-          'Not enough valid samples to judge {{model}} ({{stream}}).',
-          { model: reason.model || t('this model'), stream }
-        ) + suffix
+        t('Not enough valid samples to judge {{model}} ({{stream}}).', {
+          model: reason.model || t('this model'),
+          stream,
+        }) + suffix
       )
     default:
       return t('Health rule {{code}} was triggered.', { code: reason.code })
@@ -344,7 +344,9 @@ export function coverageMeta(coverage: Coverage | undefined, t: TFunction) {
     return {
       tone: 'muted' as const,
       label: t('Coverage unknown'),
-      detail: t('This response does not report how complete the error records are.'),
+      detail: t(
+        'This response does not report how complete the error records are.'
+      ),
     }
   }
   if (coverage.complete) {
@@ -371,7 +373,7 @@ export function coverageReasonText(reason: string, t: TFunction) {
       'Some errors are not classified yet, so the per-error distribution may be incomplete. The limit applies to distinct error fingerprints per node per hour, not to the number of error occurrences.'
     )
   }
-  return reason
+  return t(reason)
 }
 
 export function coverageNotes(coverage: Coverage | undefined, t: TFunction) {
@@ -383,9 +385,12 @@ export function coverageNotes(coverage: Coverage | undefined, t: TFunction) {
     coverage.unclassified_failure_count > 0
   ) {
     notes.push(
-      t('{{count}} recorded failures are unclassified and are listed separately.', {
-        count: coverage.unclassified_failure_count,
-      })
+      t(
+        '{{count}} recorded failures are unclassified and are listed separately.',
+        {
+          count: coverage.unclassified_failure_count,
+        }
+      )
     )
   }
   for (const reason of coverage.reasons ?? []) {

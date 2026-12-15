@@ -73,44 +73,47 @@ type ChannelPerformanceIdentity struct {
 }
 
 type ChannelPerformanceRow struct {
+	FirstBucket int64
 	ChannelPerformanceIdentity
-	ChannelID                  int
-	ChannelType                int
-	ChannelName                string
-	Stream                     bool
-	BucketTs                   int64
-	Attempts                   int64
-	Successes                  int64
-	QualityEligible            int64
-	QualitySuccess             int64
-	UsageSamples               int64
-	OutputTokens               int64
-	V2Attempts                 int64
-	Candidates                 int64
-	GenerationSamples          int64
-	GenerationTokens           int64
-	GenerationMs               int64
-	RealTtftSamples            int64
-	RealTtftMs                 int64
-	HealthLevel                int
-	QualityLevel               int
-	SpeedLevel                 int
-	TtftLevel                  int
-	HealthAttempts             int64
-	HealthQualityEligible      int64
-	HealthQualityRate          *float64
-	HealthSpeed                *float64
-	HealthGenerationSamples    int64
-	HealthGenerationCoverage   *float64
-	HealthTtft                 *float64
-	HealthTtftSamples          int64
-	HealthTtftCoverage         *float64
-	BaselineSpeed              *float64
-	BaselineGenerationSamples  int64
-	BaselineGenerationCoverage *float64
-	BaselineTtft               *float64
-	BaselineTtftSamples        int64
-	BaselineTtftCoverage       *float64
+	ChannelID                                                                                       int
+	ChannelType                                                                                     int
+	ChannelName                                                                                     string
+	Stream                                                                                          bool
+	BucketTs                                                                                        int64
+	Attempts                                                                                        int64
+	Successes                                                                                       int64
+	QualityEligible                                                                                 int64
+	QualitySuccess                                                                                  int64
+	UsageSamples                                                                                    int64
+	CacheUsageInput, CacheUsageOutput, CacheUsageWrite, CacheUsagePairedInput, CacheUsagePairedRead int64
+	CacheUsageInputCount, CacheUsageOutputCount, CacheUsageWriteCount, CacheUsagePairCount          int64
+	OutputTokens                                                                                    int64
+	V2Attempts                                                                                      int64
+	Candidates                                                                                      int64
+	GenerationSamples                                                                               int64
+	GenerationTokens                                                                                int64
+	GenerationMs                                                                                    int64
+	RealTtftSamples                                                                                 int64
+	RealTtftMs                                                                                      int64
+	HealthLevel                                                                                     int
+	QualityLevel                                                                                    int
+	SpeedLevel                                                                                      int
+	TtftLevel                                                                                       int
+	HealthAttempts                                                                                  int64
+	HealthQualityEligible                                                                           int64
+	HealthQualityRate                                                                               *float64
+	HealthSpeed                                                                                     *float64
+	HealthGenerationSamples                                                                         int64
+	HealthGenerationCoverage                                                                        *float64
+	HealthTtft                                                                                      *float64
+	HealthTtftSamples                                                                               int64
+	HealthTtftCoverage                                                                              *float64
+	BaselineSpeed                                                                                   *float64
+	BaselineGenerationSamples                                                                       int64
+	BaselineGenerationCoverage                                                                      *float64
+	BaselineTtft                                                                                    *float64
+	BaselineTtftSamples                                                                             int64
+	BaselineTtftCoverage                                                                            *float64
 }
 
 type ChannelHealthOverviewRow struct {

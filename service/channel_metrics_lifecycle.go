@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"strings"
 	"sync"
@@ -26,16 +27,18 @@ const (
 )
 
 type ChannelMetricUsage struct {
-	InputTokensTotal    int64
-	UncachedInputTokens int64
-	OutputTokens        int64
-	CacheReadTokens     int64
-	CacheWriteTokens    int64
-	ChargedQuota        int64
-	NonTextOutput       bool
+	InputTokensTotal                                                                                int64
+	UncachedInputTokens                                                                             int64
+	OutputTokens                                                                                    int64
+	CacheReadTokens                                                                                 int64
+	CacheWriteTokens                                                                                int64
+	ChargedQuota                                                                                    int64
+	NonTextOutput                                                                                   bool
+	CacheUsageInput, CacheUsageOutput, CacheUsageWrite, CacheUsagePairedInput, CacheUsagePairedRead int64
+	CacheUsageInputKnown, CacheUsageOutputKnown, CacheUsageWriteKnown, CacheUsagePairKnown          bool
 }
 
-func channelMetricUsageFromDTO(usage *dto.Usage) ChannelMetricUsage {
+func channelMetricUsageFromDTO(usage *dto.Usage, semantic ...string) ChannelMetricUsage {
 	if usage == nil {
 		return ChannelMetricUsage{}
 	}
@@ -57,7 +60,7 @@ func channelMetricUsageFromDTO(usage *dto.Usage) ChannelMetricUsage {
 			cacheWriteTokens = value
 		}
 	}
-	return ChannelMetricUsage{
+	result := ChannelMetricUsage{
 		InputTokensTotal: int64(inputTokens),
 		OutputTokens:     int64(outputTokens),
 		CacheReadTokens:  int64(cacheReadTokens),
@@ -65,6 +68,64 @@ func channelMetricUsageFromDTO(usage *dto.Usage) ChannelMetricUsage {
 		NonTextOutput: usage.CompletionTokenDetails.AudioTokens > 0 || usage.CompletionTokenDetails.ImageTokens > 0 ||
 			(usage.OutputTokensDetails != nil && (usage.OutputTokensDetails.AudioTokens > 0 || usage.OutputTokensDetails.ImageTokens > 0)),
 	}
+	// 单独记录原始字段是否存在，区分未上报和明确的零值。
+	inputKnown := usage.HasPromptTokens || usage.HasInputTokens || inputTokens != 0
+	outputKnown := usage.HasCompletionTokens || usage.HasOutputTokens || outputTokens != 0
+	readKnown := usage.PromptTokensDetails.HasCachedTokens || usage.PromptTokensDetails.CachedTokens != 0
+	read := usage.PromptTokensDetails.CachedTokens
+	if usage.InputTokensDetails != nil && (usage.InputTokensDetails.HasCachedTokens || usage.InputTokensDetails.CachedTokens != 0) {
+		read = usage.InputTokensDetails.CachedTokens
+		readKnown = true
+	}
+	write, writeKnown := usage.GetCacheCreationTokensWithPresence()
+	if !writeKnown && (usage.ClaudeCacheCreation5mTokens != 0 || usage.ClaudeCacheCreation1hTokens != 0) {
+		if usage.ClaudeCacheCreation5mTokens < 0 || usage.ClaudeCacheCreation1hTokens < 0 || int64(usage.ClaudeCacheCreation5mTokens) > math.MaxInt64-int64(usage.ClaudeCacheCreation1hTokens) {
+			write = -1
+		} else {
+			write = usage.ClaudeCacheCreation5mTokens + usage.ClaudeCacheCreation1hTokens
+		}
+		writeKnown = true
+	}
+	valid := inputTokens >= 0 && read >= 0 && write >= 0 && usage.PromptTokens >= 0 && usage.InputTokens >= 0 && usage.ClaudeCacheCreation5mTokens >= 0 && usage.ClaudeCacheCreation1hTokens >= 0
+	if usage.HasPromptTokens && usage.HasInputTokens && usage.PromptTokens != usage.InputTokens {
+		valid = false
+	}
+	if usage.PromptTokensDetails.HasCachedTokens && usage.InputTokensDetails != nil && usage.InputTokensDetails.HasCachedTokens && usage.PromptTokensDetails.CachedTokens != usage.InputTokensDetails.CachedTokens {
+		valid = false
+	}
+	mode := usage.UsageSemantic
+	if len(semantic) > 0 && mode == "" {
+		mode = semantic[0]
+	}
+	if mode != "anthropic" && mode != "openai" {
+		valid = false
+	}
+	total := int64(inputTokens)
+	if mode == "anthropic" && valid && inputKnown {
+		if int64(read) > math.MaxInt64-total || int64(write) > math.MaxInt64-total-int64(read) {
+			valid = false
+		} else {
+			total += int64(read) + int64(write)
+		}
+	}
+	if valid && inputKnown && (!readKnown || int64(read) <= total) && (!writeKnown || int64(write) <= total) {
+		result.CacheUsageInputKnown = true
+		result.CacheUsageInput = total
+	}
+	if outputKnown && outputTokens >= 0 {
+		result.CacheUsageOutputKnown = true
+		result.CacheUsageOutput = int64(outputTokens)
+	}
+	if writeKnown && write >= 0 {
+		result.CacheUsageWriteKnown = true
+		result.CacheUsageWrite = int64(write)
+	}
+	if result.CacheUsageInputKnown && readKnown && read >= 0 && total > 0 && int64(read) <= total {
+		result.CacheUsagePairKnown = true
+		result.CacheUsagePairedInput = total
+		result.CacheUsagePairedRead = int64(read)
+	}
+	return result
 }
 
 func channelMetricUsageFromRealtime(usage *dto.RealtimeUsage) ChannelMetricUsage {
@@ -874,6 +935,15 @@ func applyChannelMetricUsage(sample *channelmetrics.Sample, usage ChannelMetricU
 	sample.OutputTokens = usage.OutputTokens
 	sample.CacheReadTokens = usage.CacheReadTokens
 	sample.CacheWriteTokens = usage.CacheWriteTokens
+	sample.CacheUsageInput = usage.CacheUsageInput
+	sample.CacheUsageOutput = usage.CacheUsageOutput
+	sample.CacheUsageWrite = usage.CacheUsageWrite
+	sample.CacheUsagePairedInput = usage.CacheUsagePairedInput
+	sample.CacheUsagePairedRead = usage.CacheUsagePairedRead
+	sample.CacheUsageInputKnown = usage.CacheUsageInputKnown
+	sample.CacheUsageOutputKnown = usage.CacheUsageOutputKnown
+	sample.CacheUsageWriteKnown = usage.CacheUsageWriteKnown
+	sample.CacheUsagePairKnown = usage.CacheUsagePairKnown
 	sample.ChargedQuota = usage.ChargedQuota
 	if common.QuotaPerUnit > 0 {
 		sample.ChargedMicroUSD = int64(float64(usage.ChargedQuota)/common.QuotaPerUnit*1_000_000 + 0.5)

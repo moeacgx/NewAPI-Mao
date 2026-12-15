@@ -1,5 +1,6 @@
 import { defineConfig } from 'vitest/config';
 export default defineConfig({
+  resolve: { dedupe: ['react', 'react-dom', 'react-i18next'] },
   esbuild: { jsx: 'automatic' },
   test: {
     environment: 'jsdom',

@@ -23,20 +23,18 @@ import { SectionPageLayout } from '@/components/layout'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { api } from '@/lib/api'
 
-import { getAnalyticsFilters } from './api'
-import { ErrorsView } from './errors-view'
-import { FailuresView } from './failures-view'
+import { ImpactExplorer } from '../../../shared/channel-impact'
+import { createAnalyticsParams, getAnalyticsFilters } from './api'
 import { FilterBar } from './filter-bar'
 import { HealthSummary, ModelRankings } from './health-summary'
 import { defaultFilters } from './insight-window'
-import { IssuesView } from './issues-view'
 import { ModelsView, type HealthFilter } from './models-view'
 import { OverviewView } from './overview-view'
 import { ProbeView } from './probe-view'
-import { StabilityView } from './stability-view'
 import { SpeedMonitorView } from './speed-monitor-view'
-import type { AnalyticsFilters, HealthLevel } from './types'
+import type { AnalyticsFilters, ChannelDrill, HealthLevel } from './types'
 import { formatDateTime } from './utils'
 
 type View =
@@ -49,9 +47,28 @@ type View =
   | 'probe'
   | 'speed'
 
-function healthFilterForLevel(level: HealthLevel): HealthFilter {
-  if (level === 'abnormal' || level === 'attention') return level
-  return ''
+function sourceScrollState() {
+  let node = document.activeElement?.parentElement as HTMLElement | null
+  while (node && node !== document.body) {
+    const style = getComputedStyle(node)
+    if (
+      node.scrollHeight > node.clientHeight &&
+      /(auto|scroll)/.test(style.overflowY)
+    ) {
+      return { node, top: node.scrollTop }
+    }
+    node = node.parentElement
+  }
+  return { node: null, top: window.scrollY }
+}
+
+async function loadImpact(url: string, signal: AbortSignal) {
+  const response = await api.get(url, {
+    signal,
+    disableDuplicate: true,
+    skipErrorHandler: true,
+  })
+  return response.data
 }
 
 export function ChannelObservability() {
@@ -60,17 +77,70 @@ export function ChannelObservability() {
   const [filters, setFilters] = useState<AnalyticsFilters>(defaultFilters)
   const [modelsHealth, setModelsHealth] = useState<HealthFilter>('')
   const [refreshKey, setRefreshKey] = useState(0)
+  const [returnContext, setReturnContext] = useState<{
+    view: View
+    filters: AnalyticsFilters
+    dimension: string
+    scroll: { node: HTMLElement | null; top: number }
+    focus: HTMLElement | null
+  } | null>(null)
   const filtersQuery = useQuery({
     queryKey: ['channel-observability', 'filters', refreshKey],
     queryFn: getAnalyticsFilters,
     staleTime: 30_000,
   })
   const reset = () => setFilters(defaultFilters())
+  const refresh = () => {
+    setFilters((current) => ({ ...current }))
+    setRefreshKey((value) => value + 1)
+  }
+  const sourceFilters = returnContext?.filters ?? filters
   const groupName =
-    filtersQuery.data?.groups.find((group) => group.code === filters.group)
-      ?.name ?? ''
-  const timeZone =
-    Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
+    filtersQuery.data?.groups.find(
+      (group) => group.code === sourceFilters.group
+    )?.name ?? ''
+  const drillChannel: ChannelDrill = (channelId, context) => {
+    if (!channelId || !context.group || !context.modelHash) return
+    const scroll = sourceScrollState()
+    setReturnContext({
+      view,
+      filters,
+      dimension: context.dimension,
+      scroll,
+      focus: document.activeElement as HTMLElement | null,
+    })
+    setFilters((current) => ({
+      ...current,
+      channelId: String(channelId),
+      group: context?.group || current.group,
+      [`${context.dimension}ModelHash`]: context.modelHash,
+      stream: String(context.stream),
+      ...(context.start &&
+        context.end && {
+          range: 'custom' as const,
+          customStart: context.start,
+          customEnd: context.end,
+        }),
+    }))
+    setView('failures')
+  }
+  const returnToSource = () => {
+    if (!returnContext) return
+    setFilters(returnContext.filters)
+    setView(returnContext.view)
+    requestAnimationFrame(() => {
+      if (returnContext.scroll.node?.isConnected) {
+        returnContext.scroll.node.scrollTop = returnContext.scroll.top
+      } else window.scrollTo(0, returnContext.scroll.top)
+      returnContext.focus?.focus({ preventScroll: true })
+    })
+    setReturnContext(null)
+  }
+  const openHealth = (level: HealthLevel) => {
+    setModelsHealth(level)
+    setView('models')
+  }
+  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
   const tabs: Array<{
     value: View
     label: string
@@ -98,15 +168,6 @@ export function ChannelObservability() {
     { value: 'speed', label: t('Speed monitor'), icon: Router01Icon },
   ]
 
-  const drillChannel = (channelId: number) => {
-    setFilters((current) => ({ ...current, channelId: String(channelId) }))
-    setView('errors')
-  }
-  const openHealth = (level: HealthLevel) => {
-    setModelsHealth(healthFilterForLevel(level))
-    setView('models')
-  }
-
   return (
     <SectionPageLayout>
       <SectionPageLayout.Title>
@@ -123,11 +184,7 @@ export function ChannelObservability() {
         <Badge variant='outline' className='text-xs'>
           {t('Display timezone: {{zone}}', { zone: timeZone })}
         </Badge>
-        <Button
-          variant='outline'
-          size='sm'
-          onClick={() => setRefreshKey((value) => value + 1)}
-        >
+        <Button variant='outline' size='sm' onClick={refresh}>
           <HugeiconsIcon
             icon={RefreshIcon}
             strokeWidth={2}
@@ -139,7 +196,10 @@ export function ChannelObservability() {
       <SectionPageLayout.Content>
         <Tabs
           value={view}
-          onValueChange={(value) => setView(value as View)}
+          onValueChange={(value) => {
+            setReturnContext(null)
+            setView(value as View)
+          }}
           className='min-w-0'
         >
           <div className='flex min-w-0 flex-col gap-3 sm:gap-4'>
@@ -163,28 +223,60 @@ export function ChannelObservability() {
               onChange={setFilters}
               onReset={reset}
             />
-            <TabsContent value='overview'>
+            {view === 'failures' && returnContext && (
+              <Button variant='outline' onClick={returnToSource}>
+                {t('Back to source view')}
+              </Button>
+            )}
+            {view !== 'probe' && (
+              <ImpactExplorer
+                key={JSON.stringify([view, filters, refreshKey])}
+                tab={view}
+                range={filters.range}
+                Button={Button}
+                load={loadImpact}
+                params={createAnalyticsParams(
+                  filters,
+                  {
+                    model_dimension:
+                      returnContext?.dimension ||
+                      (filters.upstreamModelHash ? 'upstream' : 'requested'),
+                  },
+                  {
+                    includeStatus: view === 'failures',
+                    includeOutcome: view === 'failures',
+                  }
+                )}
+              />
+            )}
+            <TabsContent
+              value='overview'
+              keepMounted={returnContext?.view === 'overview'}
+            >
               <div className='flex flex-col gap-3 sm:gap-4'>
                 <HealthSummary
-                  filters={filters}
+                  filters={sourceFilters}
                   refreshKey={refreshKey}
                   onOpenHealth={openHealth}
                 />
                 <OverviewView
-                  filters={filters}
+                  filters={sourceFilters}
                   refreshKey={refreshKey}
                   onReset={reset}
                 />
                 <ModelRankings
-                  filters={filters}
+                  filters={sourceFilters}
                   refreshKey={refreshKey}
                   onDrillChannel={drillChannel}
                 />
               </div>
             </TabsContent>
-            <TabsContent value='models'>
+            <TabsContent
+              value='models'
+              keepMounted={returnContext?.view === 'models'}
+            >
               <ModelsView
-                filters={filters}
+                filters={sourceFilters}
                 refreshKey={refreshKey}
                 groupName={groupName}
                 healthFilter={modelsHealth}
@@ -193,45 +285,18 @@ export function ChannelObservability() {
                 onDrillChannel={drillChannel}
               />
             </TabsContent>
-            <TabsContent value='issues'>
-              <IssuesView
-                filters={filters}
-                refreshKey={refreshKey}
-                groupName={groupName}
-                onReset={reset}
-                onDrillChannel={drillChannel}
-              />
-            </TabsContent>
-            <TabsContent value='errors'>
-              <ErrorsView
-                filters={filters}
-                refreshKey={refreshKey}
-                groupName={groupName}
-                onReset={reset}
-                onDrillChannel={drillChannel}
-              />
-            </TabsContent>
-            <TabsContent value='failures'>
-              <FailuresView
-                filters={filters}
-                refreshKey={refreshKey}
-                onReset={reset}
-              />
-            </TabsContent>
-            <TabsContent value='operations'>
-              <StabilityView
-                filters={filters}
-                refreshKey={refreshKey}
-                retentionDays={filtersQuery.data?.meta.retention_days}
-                initialDimension='group_channel_model'
-                onReset={reset}
-              />
-            </TabsContent>
+            <TabsContent value='issues' />
+            <TabsContent value='errors' />
+            <TabsContent value='failures' />
+            <TabsContent value='operations' />
             <TabsContent value='probe'>
               <ProbeView filters={filters} refreshKey={refreshKey} />
             </TabsContent>
             <TabsContent value='speed'>
-              <SpeedMonitorView key={refreshKey} />
+              <SpeedMonitorView
+                key={refreshKey}
+                onConfigSaved={() => setRefreshKey((value) => value + 1)}
+              />
             </TabsContent>
           </div>
         </Tabs>

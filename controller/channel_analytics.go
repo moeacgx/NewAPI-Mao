@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -59,6 +60,14 @@ func GetChannelSpeedMonitor(c *gin.Context) {
 		return
 	}
 	filter := dto.ChannelSpeedMonitorFilter{Dimension: c.Query("model_dimension"), ModelHash: c.Query("model_hash"), Search: strings.TrimSpace(c.Query("q"))}
+	if raw, ok := c.GetQuery("window_end"); ok {
+		end, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || end <= 0 {
+			writeChannelAnalyticsError(c, http.StatusBadRequest, service.ErrInvalidChannelAnalyticsQuery.Error())
+			return
+		}
+		filter.WindowEnd = end
+	}
 	if raw := c.Query("group_id"); raw != "" {
 		groupID, err := parseOptionalPositiveInt(raw, "group_id")
 		if err != nil {
@@ -195,7 +204,16 @@ func GetChannelAnalyticsFilterModels(c *gin.Context) {
 
 func ChannelObservabilityHandler(endpoint string) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		query, err := service.ParseChannelObservabilityQuery(c.Request.URL.Query(), endpoint)
+		values := c.Request.URL.Query()
+		if endpoint == service.ChannelObservabilityImpact {
+			parsed, parseErr := url.ParseQuery(c.Request.URL.RawQuery)
+			if parseErr != nil {
+				writeChannelAnalyticsError(c, http.StatusBadRequest, service.ErrInvalidChannelAnalyticsQuery.Error())
+				return
+			}
+			values = parsed
+		}
+		query, err := service.ParseChannelObservabilityQuery(values, endpoint)
 		if err != nil {
 			writeChannelAnalyticsError(c, http.StatusBadRequest, err.Error())
 			return
@@ -205,6 +223,8 @@ func ChannelObservabilityHandler(endpoint string) gin.HandlerFunc {
 		query.Context = queryContext
 		var data any
 		switch endpoint {
+		case service.ChannelObservabilityImpact:
+			data, err = service.GetChannelImpact(query)
 		case service.ChannelObservabilityModels:
 			data, err = service.GetChannelModelPerformance(query)
 		case service.ChannelObservabilityTrend:

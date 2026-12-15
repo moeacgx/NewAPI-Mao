@@ -352,11 +352,12 @@ function scopeNodes(nodes, defaults, lines) {
   }
 }
 
-function scopeStylesheet(source) {
+function scopeStylesheet(source, target) {
   const defaults = []
   const lines = []
   scopeNodes(parse(source.replace(/\/\*[\s\S]*?\*\//g, '')), defaults, lines)
   const head = [`${scope} {\n  min-width: 0;\n}`]
+  if (target === 'default') head.push(`${scope}.cq-default-root { display:flex; flex-direction:column; flex:1 1 0%; min-height:0; }`)
   if (defaults.length)
     head.push(
       `@layer properties {\n:where(${scope}), :where(${scope}) *, :where(${scope}) ::before, :where(${scope}) ::after {\n${defaults.join('\n')}\n}\n}`
@@ -388,7 +389,7 @@ for (const target of TARGETS) {
   )
   await fs.writeFile(
     path.join(outputDirectory, `${target.name}.css`),
-    scopeStylesheet(`${utilities}\n${insightsCss}`),
+    scopeStylesheet(`${utilities}\n${insightsCss}`, target.name),
     'utf8'
   )
 }
