@@ -6,17 +6,21 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/relay/channel/openai"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
 )
 
 func TestGeminiChatHandlerCompletionTokensExcludeToolUsePromptTokens(t *testing.T) {
@@ -565,6 +569,102 @@ func TestGeminiStreamMergesPromptUsageSnapshotsAndCachePresence(t *testing.T) {
 	}
 }
 
+func TestGeminiStreamModalityDetailsOnlyReachClient(t *testing.T) {
+	const stream = `data: {"candidates":[{"content":{"parts":[{"text":"hello"}]}}],"usageMetadata":{"promptTokensDetails":[{"modality":"AUDIO","tokenCount":20}],"toolUsePromptTokensDetails":[{"modality":"IMAGE","tokenCount":12}],"candidatesTokensDetails":[{"modality":"AUDIO","tokenCount":3}]}}
+
+data: {"candidates":[{"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":100,"candidatesTokenCount":5,"totalTokenCount":105,"candidatesTokensDetails":[{"modality":"TEXT","tokenCount":5}]}}
+
+data: [DONE]
+
+`
+	for _, tc := range []struct {
+		path         string
+		format       types.RelayFormat
+		usagePath    string
+		inputDetails string
+	}{
+		{"/v1/chat/completions", types.RelayFormatOpenAI, "usage", "prompt_tokens_details"},
+		{"/v1/responses", types.RelayFormatOpenAIResponses, "response.usage", "input_tokens_details"},
+		{"/v1/messages", types.RelayFormatClaude, "usage.billing_usage.openai_usage", "prompt_tokens_details"},
+	} {
+		t.Run(string(tc.format), func(t *testing.T) {
+			recorder := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(recorder)
+			c.Request = httptest.NewRequest(http.MethodPost, tc.path, nil)
+			info := &relaycommon.RelayInfo{
+				IsStream:           true,
+				RelayFormat:        tc.format,
+				RelayMode:          relayconstant.Path2RelayMode(tc.path),
+				RequestURLPath:     tc.path,
+				ShouldIncludeUsage: true,
+				ChannelMeta:        &relaycommon.ChannelMeta{UpstreamModelName: "gemini-test"},
+			}
+			if tc.format == types.RelayFormatClaude {
+				info.EnsureClaudeConvertInfo()
+			}
+			result, err := (&Adaptor{}).DoResponse(c, &http.Response{Body: io.NopCloser(strings.NewReader(stream))}, info)
+			require.Nil(t, err)
+			usage := result.(*dto.Usage)
+			assert.Equal(t, 100, usage.PromptTokensDetails.TextTokens)
+			assert.Zero(t, usage.PromptTokensDetails.AudioTokens)
+			assert.Zero(t, usage.PromptTokensDetails.ImageTokens)
+			assert.Zero(t, usage.CompletionTokenDetails.AudioTokens)
+			assert.Equal(t, 5, usage.CompletionTokenDetails.TextTokens)
+			require.NotNil(t, usage.BillingUsage)
+			metadata := usage.BillingUsage.GeminiUsageMetadata
+			require.NotNil(t, metadata)
+			assert.Empty(t, metadata.PromptTokensDetails)
+			assert.Empty(t, metadata.ToolUsePromptTokensDetails)
+			assert.Equal(t, []dto.GeminiPromptTokensDetails{{Modality: "TEXT", TokenCount: 5}}, metadata.CandidatesTokensDetails)
+
+			var clientUsage gjson.Result
+			for line := range strings.SplitSeq(recorder.Body.String(), "\n") {
+				if u := gjson.Get(strings.TrimPrefix(line, "data: "), tc.usagePath); u.IsObject() {
+					clientUsage = u
+				}
+			}
+			require.True(t, clientUsage.Exists())
+			assert.EqualValues(t, 20, clientUsage.Get(tc.inputDetails+".audio_tokens").Int())
+			assert.EqualValues(t, 12, clientUsage.Get(tc.inputDetails+".image_tokens").Int())
+			assert.EqualValues(t, 3, clientUsage.Get("completion_tokens_details.audio_tokens").Int())
+			if tc.format == types.RelayFormatClaude {
+				// Claude 转换状态保留客户端用量，后续修改不能污染结算明细。
+				client := info.ClaudeConvertInfo.Usage
+				require.NotNil(t, client)
+				client.PromptTokensDetails.AudioTokens = 99
+				client.BillingUsage.GeminiUsageMetadata.CandidatesTokensDetails[0].TokenCount = 99
+				assert.Zero(t, usage.PromptTokensDetails.AudioTokens)
+				assert.Equal(t, 5, metadata.CandidatesTokensDetails[0].TokenCount)
+			}
+		})
+	}
+}
+
+func TestChatToGeminiStandaloneUsageStreamCacheJSON(t *testing.T) {
+	for _, tc := range []struct {
+		name, details, want string
+	}{
+		{"未上报", ``, ""},
+		{"明确为零", `,"prompt_tokens_details":{"cached_tokens":0}`, "0"},
+		{"正数", `,"prompt_tokens_details":{"cached_tokens":60}`, "60"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			recorder := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(recorder)
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1beta/models/gemini-test:streamGenerateContent", nil)
+			info := &relaycommon.RelayInfo{IsStream: true, RelayFormat: types.RelayFormatGemini, ChannelMeta: &relaycommon.ChannelMeta{UpstreamModelName: "test"}}
+			body := `data: {"choices":[],"usage":{"prompt_tokens":100,"completion_tokens":5,"total_tokens":105` + tc.details + "}}\n\ndata: [DONE]\n\n"
+			_, err := openai.OaiStreamHandler(c, info, &http.Response{Body: io.NopCloser(strings.NewReader(body))})
+			require.Nil(t, err)
+			data := strings.TrimPrefix(strings.TrimSpace(recorder.Body.String()), "data: ")
+			require.True(t, gjson.Valid(data), data)
+			metadata := gjson.Get(data, "usageMetadata")
+			assert.EqualValues(t, 100, metadata.Get("promptTokenCount").Int())
+			assert.Equal(t, tc.want, metadata.Get("cachedContentTokenCount").Raw)
+		})
+	}
+}
+
 func TestGeminiStreamBillingUsesLastBillableFrame(t *testing.T) {
 	oldTimeout := constant.StreamingTimeout
 	constant.StreamingTimeout = 300
@@ -707,6 +807,31 @@ func TestGeminiStreamHandlerEmptyUsageMetadataBuildsEstimatedBillingUsage(t *tes
 	require.Equal(t, usage.PromptTokens, usage.BillingUsage.GeminiUsageMetadata.PromptTokenCount)
 	require.Equal(t, usage.CompletionTokens, usage.BillingUsage.GeminiUsageMetadata.CandidatesTokenCount)
 	require.True(t, common.GetContextKeyBool(c, constant.ContextKeyLocalCountTokens))
+}
+
+func TestGeminiImageFallbackDiffersBetweenNativeAndConvertedStreams(t *testing.T) {
+	oldTimeout := constant.StreamingTimeout
+	constant.StreamingTimeout = 300
+	t.Cleanup(func() { constant.StreamingTimeout = oldTimeout })
+	for _, tc := range []struct {
+		name        string
+		relayFormat types.RelayFormat
+		wantOutput  int
+	}{
+		{name: "native image fallback", relayFormat: types.RelayFormatGemini, wantOutput: 1400},
+		{name: "converted stream image", relayFormat: types.RelayFormatOpenAI, wantOutput: 1400},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+			info := &relaycommon.RelayInfo{RelayFormat: tc.relayFormat, ChannelMeta: &relaycommon.ChannelMeta{UpstreamModelName: "gemini-3-flash-preview"}}
+			body := `data: {"candidates":[{"content":{"parts":[{"inlineData":{"mimeType":"image/png","data":"aW1hZ2U="}}]}}]}` + "\n" + "data: [DONE]\n"
+			usage, err := geminiStreamHandler(c, info, &http.Response{Body: io.NopCloser(bytes.NewBufferString(body))}, func(string, *dto.GeminiChatResponse) bool { return true })
+			require.Nil(t, err)
+			require.NotNil(t, usage)
+			assert.Equal(t, tc.wantOutput, usage.CompletionTokens)
+		})
+	}
 }
 
 func TestGeminiStreamHandlerPromptBlockReturnsUpstreamError(t *testing.T) {
