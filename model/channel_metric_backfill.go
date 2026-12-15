@@ -193,14 +193,8 @@ func ApplyChannelMetricBackfillBatch(db *gorm.DB, expectedCursor int64, job *Cha
 			return ErrChannelMetricBackfillStaleCursor
 		}
 
-		for i := range buckets {
-			bucket := buckets[i]
-			if err := normalizeAndVerifyChannelMetricBucket(tx, &bucket); err != nil {
-				return fmt.Errorf("channel metric backfill bucket %d: %w", i, err)
-			}
-			if err := upsertChannelMetricBucketIncrement(tx, &bucket); err != nil {
-				return err
-			}
+		if err := incrementChannelMetricBuckets(tx, buckets); err != nil {
+			return err
 		}
 		return InsertChannelFailureEvents(tx, failures)
 	})

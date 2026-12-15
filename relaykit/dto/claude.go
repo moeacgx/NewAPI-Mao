@@ -554,16 +554,52 @@ func (c *ClaudeResponse) GetClaudeError() *types.ClaudeError {
 }
 
 type ClaudeUsage struct {
-	InputTokens              int                       `json:"input_tokens"`
-	CacheCreationInputTokens int                       `json:"cache_creation_input_tokens"`
-	CacheReadInputTokens     int                       `json:"cache_read_input_tokens"`
-	OutputTokens             int                       `json:"output_tokens"`
-	CacheCreation            *ClaudeCacheCreationUsage `json:"cache_creation,omitempty"`
+	InputTokens                 int                       `json:"input_tokens"`
+	CacheCreationInputTokens    int                       `json:"cache_creation_input_tokens"`
+	CacheReadInputTokens        int                       `json:"cache_read_input_tokens"`
+	HasInputTokens              bool                      `json:"-"`
+	HasCacheCreationInputTokens bool                      `json:"-"`
+	HasCacheReadInputTokens     bool                      `json:"-"`
+	OutputTokens                int                       `json:"output_tokens"`
+	CacheCreation               *ClaudeCacheCreationUsage `json:"cache_creation,omitempty"`
 	// claude cache 1h
 	ClaudeCacheCreation5mTokens int                  `json:"claude_cache_creation_5_m_tokens"`
 	ClaudeCacheCreation1hTokens int                  `json:"claude_cache_creation_1_h_tokens"`
 	ServerToolUse               *ClaudeServerToolUse `json:"server_tool_use,omitempty"`
 	BillingUsage                *BillingUsage        `json:"billing_usage,omitempty"`
+}
+
+// 用量数值保持原有协议，额外记录上游是否明确上报零值。
+func (u *ClaudeUsage) UnmarshalJSON(data []byte) error {
+	type usageAlias ClaudeUsage
+	var raw struct {
+		usageAlias
+		Input *int `json:"input_tokens"`
+		Write *int `json:"cache_creation_input_tokens"`
+		Read  *int `json:"cache_read_input_tokens"`
+	}
+	if err := kitutil.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	*u = ClaudeUsage(raw.usageAlias)
+	if raw.Input != nil {
+		u.InputTokens, u.HasInputTokens = *raw.Input, true
+	}
+	if raw.Write != nil {
+		u.CacheCreationInputTokens, u.HasCacheCreationInputTokens = *raw.Write, true
+	}
+	if raw.Read != nil {
+		u.CacheReadInputTokens, u.HasCacheReadInputTokens = *raw.Read, true
+	}
+	return nil
+}
+
+// 流式增量可能只带输出量，缺失的字段沿用前序事件的上报状态。
+func (u *ClaudeUsage) MergeInputPresenceInto(usage *Usage) {
+	usage.HasPromptTokens = usage.HasPromptTokens || u.HasInputTokens
+	details := &usage.PromptTokensDetails
+	details.HasCachedTokens = details.HasCachedTokens || u.HasCacheReadInputTokens
+	details.HasCachedCreationTokens = details.HasCachedCreationTokens || u.HasCacheCreationInputTokens
 }
 
 type ClaudeCacheCreationUsage struct {

@@ -134,6 +134,7 @@ func UsageFromChatUsage(src *dto.Usage) *dto.Usage {
 		usage.TotalTokens = usage.InputTokens + usage.OutputTokens
 	}
 	_, cacheCreationPresent := src.GetCacheCreationTokensWithPresence()
+	usage.PromptTokensDetails.HasCachedTokens = src.PromptTokensDetails.HasCachedTokens
 	if src.PromptTokensDetails.CachedTokens != 0 ||
 		src.PromptTokensDetails.ImageTokens != 0 ||
 		src.PromptTokensDetails.AudioTokens != 0 ||

@@ -179,6 +179,7 @@ func UsageFromClaudeAPIUsage(usage *dto.ClaudeUsage) *dto.Usage {
 		semanticUsage.BillingUsage = dto.NewClaudeMessagesBillingUsage(usage)
 	}
 	semanticUsage.PromptTokensDetails.CachedTokens = usage.CacheReadInputTokens
+	usage.MergeInputPresenceInto(semanticUsage)
 	semanticUsage.PromptTokensDetails.CachedCreationTokens = usage.CacheCreationInputTokens
 	semanticUsage.ClaudeCacheCreation5mTokens = usage.GetCacheCreation5mTokens()
 	semanticUsage.ClaudeCacheCreation1hTokens = usage.GetCacheCreation1hTokens()
@@ -237,6 +238,9 @@ func BuildMessageDeltaPatchUsage(claudeResponse *dto.ClaudeResponse, claudeInfo 
 		return usage
 	}
 
+	usage.HasInputTokens = usage.HasInputTokens || claudeInfo.Usage.HasPromptTokens
+	usage.HasCacheReadInputTokens = usage.HasCacheReadInputTokens || claudeInfo.Usage.PromptTokensDetails.HasCachedTokens
+	usage.HasCacheCreationInputTokens = usage.HasCacheCreationInputTokens || claudeInfo.Usage.PromptTokensDetails.HasCachedCreationTokens
 	if usage.InputTokens == 0 && claudeInfo.Usage.PromptTokens > 0 {
 		usage.InputTokens = claudeInfo.Usage.PromptTokens
 	}
@@ -281,10 +285,13 @@ func claudeBillingUsageFromSemanticUsage(usage *dto.Usage) *dto.BillingUsage {
 		usage.ClaudeCacheCreation1hTokens,
 	)
 	claudeUsage := &dto.ClaudeUsage{
-		InputTokens:              usage.PromptTokens,
-		CacheCreationInputTokens: cacheCreationTokens,
-		CacheReadInputTokens:     usage.PromptTokensDetails.CachedTokens,
-		OutputTokens:             usage.CompletionTokens,
+		InputTokens:                 usage.PromptTokens,
+		HasInputTokens:              usage.HasPromptTokens,
+		HasCacheReadInputTokens:     usage.PromptTokensDetails.HasCachedTokens,
+		HasCacheCreationInputTokens: usage.PromptTokensDetails.HasCachedCreationTokens,
+		CacheCreationInputTokens:    cacheCreationTokens,
+		CacheReadInputTokens:        usage.PromptTokensDetails.CachedTokens,
+		OutputTokens:                usage.CompletionTokens,
 	}
 	if cacheCreation5m > 0 || cacheCreation1h > 0 {
 		claudeUsage.CacheCreation = &dto.ClaudeCacheCreationUsage{
@@ -343,6 +350,7 @@ func FormatClaudeResponseInfo(claudeResponse *dto.ClaudeResponse, oaiResponse *d
 		}
 
 		if claudeResponse.Message != nil && claudeResponse.Message.Usage != nil {
+			claudeResponse.Message.Usage.MergeInputPresenceInto(claudeInfo.Usage)
 			claudeInfo.Usage.PromptTokens = claudeResponse.Message.Usage.InputTokens
 			claudeInfo.Usage.UsageSemantic = "anthropic"
 			claudeInfo.Usage.PromptTokensDetails.CachedTokens = claudeResponse.Message.Usage.CacheReadInputTokens
@@ -363,6 +371,7 @@ func FormatClaudeResponseInfo(claudeResponse *dto.ClaudeResponse, oaiResponse *d
 		}
 	} else if claudeResponse.Type == "message_delta" {
 		if claudeResponse.Usage != nil {
+			claudeResponse.Usage.MergeInputPresenceInto(claudeInfo.Usage)
 			claudeInfo.Usage.UsageSemantic = "anthropic"
 			if claudeResponse.Usage.InputTokens > 0 {
 				claudeInfo.Usage.PromptTokens = claudeResponse.Usage.InputTokens

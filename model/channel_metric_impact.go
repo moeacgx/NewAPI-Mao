@@ -55,6 +55,10 @@ func impactIdentityPartition(q *gorm.DB, column string, dates map[string]int64) 
 }
 
 func ChannelImpactMetrics(db *gorm.DB, options ChannelPerformanceQuery, starts []int64, dates map[string]int64) ([]ChannelPerformanceRow, error) {
+	cacheReady, err := channelMetricCacheColumnsReady(db)
+	if err != nil {
+		return nil, err
+	}
 	q, err := applyChannelMetricBucketFilter(db.Model(&ChannelMetricBucket{}), options.Display)
 	if err != nil {
 		return nil, err
@@ -78,9 +82,12 @@ func ChannelImpactMetrics(db *gorm.DB, options ChannelPerformanceQuery, starts [
  SUM(generation_candidate_count) AS candidates, SUM(generation_sample_count) AS generation_samples,
  SUM(generation_output_tokens) AS generation_tokens, SUM(generation_duration_ms) AS generation_ms,
  SUM(real_ttft_count) AS real_ttft_samples, SUM(real_ttft_sum_ms) AS real_ttft_ms,
- SUM(usage_sample_count) AS usage_samples, SUM(cache_usage_input) AS cache_usage_input, SUM(cache_usage_output) AS cache_usage_output, SUM(cache_usage_write) AS cache_usage_write,
- SUM(cache_usage_paired_input) AS cache_usage_paired_input, SUM(cache_usage_paired_read) AS cache_usage_paired_read,
- SUM(cache_usage_input_count) AS cache_usage_input_count, SUM(cache_usage_output_count) AS cache_usage_output_count, SUM(cache_usage_write_count) AS cache_usage_write_count, SUM(cache_usage_pair_count) AS cache_usage_pair_count`
+ SUM(usage_sample_count) AS usage_samples`
+	if cacheReady {
+		for _, column := range channelMetricCacheColumns {
+			cols += ", SUM(" + column + ") AS " + column
+		}
+	}
 	var rows []ChannelPerformanceRow
 	err = q.Select(cols).Group("group_hash, " + prefix + "_hash, channel_id, stream, " + band + partition).Limit(ImpactLimit + 1).Scan(&rows).Error
 	return rows, err

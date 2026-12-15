@@ -68,64 +68,103 @@ func channelMetricUsageFromDTO(usage *dto.Usage, semantic ...string) ChannelMetr
 		NonTextOutput: usage.CompletionTokenDetails.AudioTokens > 0 || usage.CompletionTokenDetails.ImageTokens > 0 ||
 			(usage.OutputTokensDetails != nil && (usage.OutputTokensDetails.AudioTokens > 0 || usage.OutputTokensDetails.ImageTokens > 0)),
 	}
-	// 单独记录原始字段是否存在，区分未上报和明确的零值。
-	inputKnown := usage.HasPromptTokens || usage.HasInputTokens || inputTokens != 0
-	outputKnown := usage.HasCompletionTokens || usage.HasOutputTokens || outputTokens != 0
-	readKnown := usage.PromptTokensDetails.HasCachedTokens || usage.PromptTokensDetails.CachedTokens != 0
-	read := usage.PromptTokensDetails.CachedTokens
-	if usage.InputTokensDetails != nil && (usage.InputTokensDetails.HasCachedTokens || usage.InputTokensDetails.CachedTokens != 0) {
-		read = usage.InputTokensDetails.CachedTokens
-		readKnown = true
-	}
-	write, writeKnown := usage.GetCacheCreationTokensWithPresence()
-	if !writeKnown && (usage.ClaudeCacheCreation5mTokens != 0 || usage.ClaudeCacheCreation1hTokens != 0) {
-		if usage.ClaudeCacheCreation5mTokens < 0 || usage.ClaudeCacheCreation1hTokens < 0 || int64(usage.ClaudeCacheCreation5mTokens) > math.MaxInt64-int64(usage.ClaudeCacheCreation1hTokens) {
-			write = -1
-		} else {
-			write = usage.ClaudeCacheCreation5mTokens + usage.ClaudeCacheCreation1hTokens
-		}
-		writeKnown = true
-	}
-	valid := inputTokens >= 0 && read >= 0 && write >= 0 && usage.PromptTokens >= 0 && usage.InputTokens >= 0 && usage.ClaudeCacheCreation5mTokens >= 0 && usage.ClaudeCacheCreation1hTokens >= 0
-	if usage.HasPromptTokens && usage.HasInputTokens && usage.PromptTokens != usage.InputTokens {
-		valid = false
-	}
-	if usage.PromptTokensDetails.HasCachedTokens && usage.InputTokensDetails != nil && usage.InputTokensDetails.HasCachedTokens && usage.PromptTokensDetails.CachedTokens != usage.InputTokensDetails.CachedTokens {
-		valid = false
+	if (usage.HasCompletionTokens || usage.HasOutputTokens || outputTokens != 0) && outputTokens >= 0 {
+		result.CacheUsageOutputKnown = true
+		result.CacheUsageOutput = int64(outputTokens)
 	}
 	mode := usage.UsageSemantic
 	if len(semantic) > 0 && mode == "" {
 		mode = semantic[0]
 	}
-	if mode != "anthropic" && mode != "openai" {
-		valid = false
+	result.recordCacheUsage(usage, mode)
+	return result
+}
+
+// 观测用的读写量按协议配对，不修改结算快照或使用旧桶归一化后的估计值。
+func (result *ChannelMetricUsage) recordCacheUsage(usage *dto.Usage, mode string) {
+	prompt := usage.PromptTokensDetails
+	read := int64(prompt.CachedTokens)
+	readKnown := prompt.HasCachedTokens || read != 0
+	readConflict := false
+	if details := usage.InputTokensDetails; details != nil && (details.HasCachedTokens || details.CachedTokens != 0) {
+		readConflict = readKnown && read != int64(details.CachedTokens)
+		read, readKnown = int64(details.CachedTokens), true
 	}
-	total := int64(inputTokens)
-	if mode == "anthropic" && valid && inputKnown {
-		if int64(read) > math.MaxInt64-total || int64(write) > math.MaxInt64-total-int64(read) {
-			valid = false
-		} else {
-			total += int64(read) + int64(write)
+	if !readKnown && promptCacheHitTokensPresent(usage) {
+		read, readKnown = int64(usage.PromptCacheHitTokens), true
+	}
+	canonical, writeKnown := usage.GetCacheCreationTokensWithPresence()
+	write := int64(canonical)
+	short, long := int64(usage.ClaudeCacheCreation5mTokens), int64(usage.ClaudeCacheCreation1hTokens)
+	writeValid := short >= 0 && long >= 0 && short <= math.MaxInt64-long
+	// 计费接口会把负写入归零，观测层不能把这样的零当成上游明确上报。
+	if canonical == 0 && writeKnown {
+		writeValid = writeValid && usage.CacheWriteTokens >= 0 && usage.CacheCreationInputTokens >= 0 &&
+			usage.CacheWriteInputTokens >= 0 && usage.CacheCreationTokens >= 0 &&
+			prompt.CacheWriteTokens >= 0 && prompt.CacheCreationTokens >= 0 && prompt.CachedCreationTokens >= 0
+		if details := usage.InputTokensDetails; details != nil {
+			writeValid = writeValid && details.CacheWriteTokens >= 0 && details.CacheCreationTokens >= 0 && details.CachedCreationTokens >= 0
 		}
 	}
-	if valid && inputKnown && (!readKnown || int64(read) <= total) && (!writeKnown || int64(write) <= total) {
-		result.CacheUsageInputKnown = true
-		result.CacheUsageInput = total
+	if writeValid && short+long > write {
+		write, writeKnown = short+long, true
 	}
-	if outputKnown && outputTokens >= 0 {
-		result.CacheUsageOutputKnown = true
-		result.CacheUsageOutput = int64(outputTokens)
+	input, inputKnown := usagePromptTokensWithPresence(usage)
+	total := int64(input)
+	switch mode {
+	case dto.BillingUsageSemanticAnthropic:
+		// 结算 DTO 的 PromptTokens 是未缓存输入，InputTokens 已经含读写。
+		// 分时写入和写入总量取较大值，避免重复累计同一批写入。
+		total = int64(usage.PromptTokens)
+		inputKnown = usage.HasPromptTokens || usage.PromptTokens != 0
+		if usage.BillingUsage != nil && usage.BillingUsage.ClaudeUsage != nil {
+			raw := usage.BillingUsage.ClaudeUsage
+			total = int64(raw.InputTokens)
+			inputKnown = raw.HasInputTokens || raw.InputTokens != 0
+			writeValid = writeValid && raw.CacheCreationInputTokens >= 0
+		}
+		if writeValid && writeKnown {
+			result.CacheUsageWriteKnown = true
+			result.CacheUsageWrite = write
+		}
+		if !writeValid || readConflict || total < 0 || read < 0 || read > math.MaxInt64-total || write > math.MaxInt64-total-read {
+			return
+		}
+		total += read + write
+	case dto.BillingUsageSemanticGemini:
+		// Gemini 的 promptTokenCount 已含缓存，工具提示另计，不能给缓存读取扩充上限。
+		if usage.BillingUsage != nil && usage.BillingUsage.GeminiUsageMetadata != nil {
+			metadata := usage.BillingUsage.GeminiUsageMetadata
+			promptTokens, toolTokens := int64(metadata.PromptTokenCount), int64(metadata.ToolUsePromptTokenCount)
+			if promptTokens < 0 || toolTokens < 0 || promptTokens > math.MaxInt64-toolTokens {
+				return
+			}
+			total = promptTokens + toolTokens
+			inputKnown = total > 0
+			readKnown = readKnown && read <= promptTokens
+		}
+	case dto.BillingUsageSemanticOpenAI:
+		if usage.HasPromptTokens && usage.HasInputTokens && usage.PromptTokens != usage.InputTokens {
+			return
+		}
+	default:
+		return
 	}
-	if writeKnown && write >= 0 {
+	// 单独越界的写入舍弃。两项各自合法但合计矛盾时，不能据此给出读取占比。
+	if writeKnown && writeValid && (!inputKnown || write <= total) {
 		result.CacheUsageWriteKnown = true
-		result.CacheUsageWrite = int64(write)
+		result.CacheUsageWrite = write
 	}
-	if result.CacheUsageInputKnown && readKnown && read >= 0 && total > 0 && int64(read) <= total {
+	if !inputKnown || total < 0 {
+		return
+	}
+	result.CacheUsageInputKnown = true
+	result.CacheUsageInput = total
+	if readKnown && !readConflict && read >= 0 && total > 0 && read <= total-result.CacheUsageWrite {
 		result.CacheUsagePairKnown = true
 		result.CacheUsagePairedInput = total
-		result.CacheUsagePairedRead = int64(read)
+		result.CacheUsagePairedRead = read
 	}
-	return result
 }
 
 func channelMetricUsageFromRealtime(usage *dto.RealtimeUsage) ChannelMetricUsage {
