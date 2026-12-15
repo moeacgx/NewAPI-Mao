@@ -370,6 +370,7 @@ func beginChannelMetricAttempt(c *gin.Context, info *relaycommon.RelayInfo, chan
 	info.ChannelMetricTextStreams = 0
 	info.ChannelMetricPreviousStatus = info.StreamStatus
 	info.ChannelMetricNonStreamText = false
+	info.ChannelMetricGemini = relaycommon.GeminiStreamMetrics{}
 	info.ChannelEventCaptureModels = currentChannelEventWriter() != nil
 	info.ChannelEventOverrideModel = nil
 	info.ChannelEventRouteModel = ""
@@ -641,6 +642,9 @@ func finishChannelMetricAttempt(c *gin.Context, info *relaycommon.RelayInfo, rel
 	attemptSample.ObservabilityV2 = true
 	if outcome == channelmetrics.OutcomeSuccess && attempt.usage != nil {
 		applyChannelMetricUsage(&attemptSample, *attempt.usage)
+		if info.IsStream && len(attempt.calls) <= 1 {
+			applyGeminiStreamMetrics(&attemptSample, info.ChannelMetricGemini)
+		}
 		if !info.IsStream && info.ChannelMetricNonStreamText && len(attempt.calls) <= 1 && attemptSample.OutputTokens > 0 && !attempt.usage.NonTextOutput {
 			attemptSample.GenerationDurationMs = latency
 		}
@@ -986,6 +990,30 @@ func applyChannelMetricUsage(sample *channelmetrics.Sample, usage ChannelMetricU
 	sample.ChargedQuota = usage.ChargedQuota
 	if common.QuotaPerUnit > 0 {
 		sample.ChargedMicroUSD = int64(float64(usage.ChargedQuota)/common.QuotaPerUnit*1_000_000 + 0.5)
+	}
+}
+
+// 仅在渠道尝试完成后修正监控样本，结算、日志与下游响应均使用原用量。
+func applyGeminiStreamMetrics(sample *channelmetrics.Sample, observed relaycommon.GeminiStreamMetrics) {
+	candidates, thoughts := int64(observed.CandidateTokens), int64(observed.ThoughtTokens)
+	if candidates <= math.MaxInt64-thoughts && candidates+thoughts > 0 {
+		sample.CacheUsageOutput = candidates + thoughts
+		sample.CacheUsageOutputKnown = true
+	}
+	prompt, tool := int64(observed.PromptTokens), int64(observed.ToolTokens)
+	if prompt <= 0 || tool > math.MaxInt64-prompt {
+		return
+	}
+	sample.CacheUsageInput = prompt + tool
+	sample.CacheUsageInputKnown = true
+	if !observed.CacheReadKnown {
+		return
+	}
+	sample.CacheUsagePairKnown = observed.CacheRead >= 0 && observed.CacheRead <= observed.PromptTokens
+	sample.CacheUsagePairedInput, sample.CacheUsagePairedRead = 0, 0
+	if sample.CacheUsagePairKnown {
+		sample.CacheUsagePairedInput = prompt + tool
+		sample.CacheUsagePairedRead = int64(observed.CacheRead)
 	}
 }
 
