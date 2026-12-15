@@ -80,6 +80,14 @@ type TokenCountMeta struct {
 	estimatePromptTokens int
 }
 
+// GeminiStreamMetrics 仅保存本次上游调用的观测值，与协议和结算快照独立。
+type GeminiStreamMetrics struct {
+	PromptTokens, ToolTokens       int
+	CandidateTokens, ThoughtTokens int
+	CacheRead                      int
+	CacheReadKnown                 bool
+}
+
 type RelayInfo struct {
 	TokenId        int
 	TokenKey       string
@@ -102,6 +110,7 @@ type RelayInfo struct {
 	ChannelMetricTextStreams       int
 	ChannelMetricPreviousStatus    *StreamStatus
 	ChannelMetricNonStreamText     bool
+	ChannelMetricGemini            GeminiStreamMetrics `json:"-"`
 	isFirstResponse                bool
 	// OnResponseData 用于请求状态观察，独立于首次响应计费指标，重试也会通知。
 	OnResponseData func(time.Time) `json:"-"`

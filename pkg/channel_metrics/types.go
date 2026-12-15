@@ -197,14 +197,23 @@ type Sample struct {
 	GenerationDurationMs  int64 `json:"generation_duration_ms"`
 
 	// UsagePresent 只有在最终成功且结算完成的 channel_attempt 上才能为 true。
-	UsagePresent        bool  `json:"usage_present"`
-	InputTokensTotal    int64 `json:"input_tokens_total"`
-	UncachedInputTokens int64 `json:"uncached_input_tokens"`
-	OutputTokens        int64 `json:"output_tokens"`
-	CacheReadTokens     int64 `json:"cache_read_tokens"`
-	CacheWriteTokens    int64 `json:"cache_write_tokens"`
-	ChargedQuota        int64 `json:"charged_quota"`
-	ChargedMicroUSD     int64 `json:"charged_micro_usd"`
+	UsagePresent          bool  `json:"usage_present"`
+	InputTokensTotal      int64 `json:"input_tokens_total"`
+	UncachedInputTokens   int64 `json:"uncached_input_tokens"`
+	OutputTokens          int64 `json:"output_tokens"`
+	CacheReadTokens       int64 `json:"cache_read_tokens"`
+	CacheWriteTokens      int64 `json:"cache_write_tokens"`
+	CacheUsageInput       int64 `json:"cache_usage_input"`
+	CacheUsageOutput      int64 `json:"cache_usage_output"`
+	CacheUsageWrite       int64 `json:"cache_usage_write"`
+	CacheUsagePairedInput int64 `json:"cache_usage_paired_input"`
+	CacheUsagePairedRead  int64 `json:"cache_usage_paired_read"`
+	CacheUsageInputKnown  bool  `json:"cache_usage_input_known"`
+	CacheUsageOutputKnown bool  `json:"cache_usage_output_known"`
+	CacheUsageWriteKnown  bool  `json:"cache_usage_write_known"`
+	CacheUsagePairKnown   bool  `json:"cache_usage_pair_known"`
+	ChargedQuota          int64 `json:"charged_quota"`
+	ChargedMicroUSD       int64 `json:"charged_micro_usd"`
 }
 
 var (

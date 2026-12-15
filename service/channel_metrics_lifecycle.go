@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"strings"
 	"sync"
@@ -26,16 +27,18 @@ const (
 )
 
 type ChannelMetricUsage struct {
-	InputTokensTotal    int64
-	UncachedInputTokens int64
-	OutputTokens        int64
-	CacheReadTokens     int64
-	CacheWriteTokens    int64
-	ChargedQuota        int64
-	NonTextOutput       bool
+	InputTokensTotal                                                                                int64
+	UncachedInputTokens                                                                             int64
+	OutputTokens                                                                                    int64
+	CacheReadTokens                                                                                 int64
+	CacheWriteTokens                                                                                int64
+	ChargedQuota                                                                                    int64
+	NonTextOutput                                                                                   bool
+	CacheUsageInput, CacheUsageOutput, CacheUsageWrite, CacheUsagePairedInput, CacheUsagePairedRead int64
+	CacheUsageInputKnown, CacheUsageOutputKnown, CacheUsageWriteKnown, CacheUsagePairKnown          bool
 }
 
-func channelMetricUsageFromDTO(usage *dto.Usage) ChannelMetricUsage {
+func channelMetricUsageFromDTO(usage *dto.Usage, semantic ...string) ChannelMetricUsage {
 	if usage == nil {
 		return ChannelMetricUsage{}
 	}
@@ -57,13 +60,110 @@ func channelMetricUsageFromDTO(usage *dto.Usage) ChannelMetricUsage {
 			cacheWriteTokens = value
 		}
 	}
-	return ChannelMetricUsage{
+	result := ChannelMetricUsage{
 		InputTokensTotal: int64(inputTokens),
 		OutputTokens:     int64(outputTokens),
 		CacheReadTokens:  int64(cacheReadTokens),
 		CacheWriteTokens: int64(cacheWriteTokens),
 		NonTextOutput: usage.CompletionTokenDetails.AudioTokens > 0 || usage.CompletionTokenDetails.ImageTokens > 0 ||
 			(usage.OutputTokensDetails != nil && (usage.OutputTokensDetails.AudioTokens > 0 || usage.OutputTokensDetails.ImageTokens > 0)),
+	}
+	if (usage.HasCompletionTokens || usage.HasOutputTokens || outputTokens != 0) && outputTokens >= 0 {
+		result.CacheUsageOutputKnown = true
+		result.CacheUsageOutput = int64(outputTokens)
+	}
+	mode := usage.UsageSemantic
+	if len(semantic) > 0 && mode == "" {
+		mode = semantic[0]
+	}
+	result.recordCacheUsage(usage, mode)
+	return result
+}
+
+// 观测用的读写量按协议配对，不修改结算快照或使用旧桶归一化后的估计值。
+func (result *ChannelMetricUsage) recordCacheUsage(usage *dto.Usage, mode string) {
+	prompt := usage.PromptTokensDetails
+	read := int64(prompt.CachedTokens)
+	readKnown := prompt.HasCachedTokens || read != 0
+	readConflict := false
+	if details := usage.InputTokensDetails; details != nil && (details.HasCachedTokens || details.CachedTokens != 0) {
+		readConflict = readKnown && read != int64(details.CachedTokens)
+		read, readKnown = int64(details.CachedTokens), true
+	}
+	if !readKnown && promptCacheHitTokensPresent(usage) {
+		read, readKnown = int64(usage.PromptCacheHitTokens), true
+	}
+	canonical, writeKnown := usage.GetCacheCreationTokensWithPresence()
+	write := int64(canonical)
+	short, long := int64(usage.ClaudeCacheCreation5mTokens), int64(usage.ClaudeCacheCreation1hTokens)
+	writeValid := short >= 0 && long >= 0 && short <= math.MaxInt64-long
+	// 计费接口会把负写入归零，观测层不能把这样的零当成上游明确上报。
+	if canonical == 0 && writeKnown {
+		writeValid = writeValid && usage.CacheWriteTokens >= 0 && usage.CacheCreationInputTokens >= 0 &&
+			usage.CacheWriteInputTokens >= 0 && usage.CacheCreationTokens >= 0 &&
+			prompt.CacheWriteTokens >= 0 && prompt.CacheCreationTokens >= 0 && prompt.CachedCreationTokens >= 0
+		if details := usage.InputTokensDetails; details != nil {
+			writeValid = writeValid && details.CacheWriteTokens >= 0 && details.CacheCreationTokens >= 0 && details.CachedCreationTokens >= 0
+		}
+	}
+	if writeValid && short+long > write {
+		write, writeKnown = short+long, true
+	}
+	input, inputKnown := usagePromptTokensWithPresence(usage)
+	total := int64(input)
+	switch mode {
+	case dto.BillingUsageSemanticAnthropic:
+		// 结算 DTO 的 PromptTokens 是未缓存输入，InputTokens 已经含读写。
+		// 分时写入和写入总量取较大值，避免重复累计同一批写入。
+		total = int64(usage.PromptTokens)
+		inputKnown = usage.HasPromptTokens || usage.PromptTokens != 0
+		if usage.BillingUsage != nil && usage.BillingUsage.ClaudeUsage != nil {
+			raw := usage.BillingUsage.ClaudeUsage
+			total = int64(raw.InputTokens)
+			inputKnown = raw.HasInputTokens || raw.InputTokens != 0
+			writeValid = writeValid && raw.CacheCreationInputTokens >= 0
+		}
+		if writeValid && writeKnown {
+			result.CacheUsageWriteKnown = true
+			result.CacheUsageWrite = write
+		}
+		if !writeValid || readConflict || total < 0 || read < 0 || read > math.MaxInt64-total || write > math.MaxInt64-total-read {
+			return
+		}
+		total += read + write
+	case dto.BillingUsageSemanticGemini:
+		// Gemini 的 promptTokenCount 已含缓存，工具提示另计，不能给缓存读取扩充上限。
+		if usage.BillingUsage != nil && usage.BillingUsage.GeminiUsageMetadata != nil {
+			metadata := usage.BillingUsage.GeminiUsageMetadata
+			promptTokens, toolTokens := int64(metadata.PromptTokenCount), int64(metadata.ToolUsePromptTokenCount)
+			if promptTokens < 0 || toolTokens < 0 || promptTokens > math.MaxInt64-toolTokens {
+				return
+			}
+			total = promptTokens + toolTokens
+			inputKnown = total > 0
+			readKnown = readKnown && read <= promptTokens
+		}
+	case dto.BillingUsageSemanticOpenAI:
+		if usage.HasPromptTokens && usage.HasInputTokens && usage.PromptTokens != usage.InputTokens {
+			return
+		}
+	default:
+		return
+	}
+	// 单独越界的写入舍弃。两项各自合法但合计矛盾时，不能据此给出读取占比。
+	if writeKnown && writeValid && (!inputKnown || write <= total) {
+		result.CacheUsageWriteKnown = true
+		result.CacheUsageWrite = write
+	}
+	if !inputKnown || total < 0 {
+		return
+	}
+	result.CacheUsageInputKnown = true
+	result.CacheUsageInput = total
+	if readKnown && !readConflict && read >= 0 && total > 0 && read <= total-result.CacheUsageWrite {
+		result.CacheUsagePairKnown = true
+		result.CacheUsagePairedInput = total
+		result.CacheUsagePairedRead = read
 	}
 }
 
@@ -270,6 +370,7 @@ func beginChannelMetricAttempt(c *gin.Context, info *relaycommon.RelayInfo, chan
 	info.ChannelMetricTextStreams = 0
 	info.ChannelMetricPreviousStatus = info.StreamStatus
 	info.ChannelMetricNonStreamText = false
+	info.ChannelMetricGemini = relaycommon.GeminiStreamMetrics{}
 	info.ChannelEventCaptureModels = currentChannelEventWriter() != nil
 	info.ChannelEventOverrideModel = nil
 	info.ChannelEventRouteModel = ""
@@ -541,6 +642,9 @@ func finishChannelMetricAttempt(c *gin.Context, info *relaycommon.RelayInfo, rel
 	attemptSample.ObservabilityV2 = true
 	if outcome == channelmetrics.OutcomeSuccess && attempt.usage != nil {
 		applyChannelMetricUsage(&attemptSample, *attempt.usage)
+		if info.IsStream && len(attempt.calls) <= 1 {
+			applyGeminiStreamMetrics(&attemptSample, info.ChannelMetricGemini)
+		}
 		if !info.IsStream && info.ChannelMetricNonStreamText && len(attempt.calls) <= 1 && attemptSample.OutputTokens > 0 && !attempt.usage.NonTextOutput {
 			attemptSample.GenerationDurationMs = latency
 		}
@@ -874,9 +978,42 @@ func applyChannelMetricUsage(sample *channelmetrics.Sample, usage ChannelMetricU
 	sample.OutputTokens = usage.OutputTokens
 	sample.CacheReadTokens = usage.CacheReadTokens
 	sample.CacheWriteTokens = usage.CacheWriteTokens
+	sample.CacheUsageInput = usage.CacheUsageInput
+	sample.CacheUsageOutput = usage.CacheUsageOutput
+	sample.CacheUsageWrite = usage.CacheUsageWrite
+	sample.CacheUsagePairedInput = usage.CacheUsagePairedInput
+	sample.CacheUsagePairedRead = usage.CacheUsagePairedRead
+	sample.CacheUsageInputKnown = usage.CacheUsageInputKnown
+	sample.CacheUsageOutputKnown = usage.CacheUsageOutputKnown
+	sample.CacheUsageWriteKnown = usage.CacheUsageWriteKnown
+	sample.CacheUsagePairKnown = usage.CacheUsagePairKnown
 	sample.ChargedQuota = usage.ChargedQuota
 	if common.QuotaPerUnit > 0 {
 		sample.ChargedMicroUSD = int64(float64(usage.ChargedQuota)/common.QuotaPerUnit*1_000_000 + 0.5)
+	}
+}
+
+// 仅在渠道尝试完成后修正监控样本，结算、日志与下游响应均使用原用量。
+func applyGeminiStreamMetrics(sample *channelmetrics.Sample, observed relaycommon.GeminiStreamMetrics) {
+	candidates, thoughts := int64(observed.CandidateTokens), int64(observed.ThoughtTokens)
+	if candidates <= math.MaxInt64-thoughts && candidates+thoughts > 0 {
+		sample.CacheUsageOutput = candidates + thoughts
+		sample.CacheUsageOutputKnown = true
+	}
+	prompt, tool := int64(observed.PromptTokens), int64(observed.ToolTokens)
+	if prompt <= 0 || tool > math.MaxInt64-prompt {
+		return
+	}
+	sample.CacheUsageInput = prompt + tool
+	sample.CacheUsageInputKnown = true
+	if !observed.CacheReadKnown {
+		return
+	}
+	sample.CacheUsagePairKnown = observed.CacheRead >= 0 && observed.CacheRead <= observed.PromptTokens
+	sample.CacheUsagePairedInput, sample.CacheUsagePairedRead = 0, 0
+	if sample.CacheUsagePairKnown {
+		sample.CacheUsagePairedInput = prompt + tool
+		sample.CacheUsagePairedRead = int64(observed.CacheRead)
 	}
 }
 

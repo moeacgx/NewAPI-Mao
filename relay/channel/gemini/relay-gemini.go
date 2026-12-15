@@ -42,17 +42,18 @@ func attachEstimatedGeminiBillingUsage(usage *dto.Usage) *dto.Usage {
 	return usage
 }
 
-// patchGeminiZeroCompletionUsage estimates completion tokens locally when upstream
-// usageMetadata was billable but reported zero completion tokens even though output
-// content was actually received. Typical case: the client aborts a stream before the
-// final chunk that carries candidatesTokenCount, leaving prompt-only metadata; without
-// this patch the output side would settle at zero quota.
-func patchGeminiZeroCompletionUsage(c *gin.Context, info *relaycommon.RelayInfo, usage *dto.Usage, responseText string, imageCount int) {
+func patchGeminiZeroCompletionUsage(c *gin.Context, info *relaycommon.RelayInfo, usage *dto.Usage, responseText string, imageCount int, stream bool) {
 	if usage == nil || usage.CompletionTokens > 0 {
 		return
 	}
 	if responseText == "" && imageCount == 0 {
 		return
+	}
+	if !stream && usage.BillingUsage != nil {
+		metadata := usage.BillingUsage.GeminiUsageMetadata
+		if metadata == nil || metadata.CandidatesTokenCount > 0 || metadata.ThoughtsTokenCount > 0 {
+			return
+		}
 	}
 	estimated := service.ResponseText2Usage(c, responseText, info.UpstreamModelName, usage.PromptTokens)
 	usage.CompletionTokens = estimated.CompletionTokens
@@ -60,10 +61,16 @@ func patchGeminiZeroCompletionUsage(c *gin.Context, info *relaycommon.RelayInfo,
 		usage.CompletionTokens = imageCount * 1400
 	}
 	usage.TotalTokens = usage.PromptTokens + usage.CompletionTokens
-	// Overwrite the metadata-derived billing usage: effectiveBillingUsage prefers
-	// BillingUsage during settlement, so keeping the prompt-only metadata there
-	// would still bill zero completion tokens.
-	usage.BillingUsage = dto.NewEstimatedGeminiChatBillingUsage(usage)
+	// 流式结算沿用原有估算快照。非流式在上游快照的副本中补齐输出。
+	if stream || usage.BillingUsage == nil {
+		usage.BillingUsage = dto.NewEstimatedGeminiChatBillingUsage(usage)
+		return
+	}
+	snapshot := dto.CloneBillingUsage(usage.BillingUsage)
+	snapshot.Estimated = true
+	snapshot.GeminiUsageMetadata.CandidatesTokenCount = usage.CompletionTokens
+	snapshot.GeminiUsageMetadata.TotalTokenCount = usage.TotalTokens
+	usage.BillingUsage = snapshot
 }
 
 func geminiResponseUsageText(response *dto.GeminiChatResponse) string {
@@ -97,7 +104,7 @@ func buildUsageFromGeminiResponse(c *gin.Context, info *relaycommon.RelayInfo, r
 	metadata := response.GetUsageMetadata()
 	if dto.HasGeminiUsageMetadataTokens(metadata) {
 		usage := buildUsageFromGeminiMetadata(metadata, info.GetEstimatePromptTokens())
-		patchGeminiZeroCompletionUsage(c, info, &usage, geminiResponseUsageText(response), geminiResponseInlineImageCount(response))
+		patchGeminiZeroCompletionUsage(c, info, &usage, geminiResponseUsageText(response), geminiResponseInlineImageCount(response), false)
 		return usage
 	}
 	usage := service.ResponseText2Usage(c, geminiResponseUsageText(response), info.UpstreamModelName, info.GetEstimatePromptTokens())
@@ -153,6 +160,7 @@ func geminiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http
 	var usage = &dto.Usage{}
 	var imageCount int
 	var hasBillableUsageMetadata bool
+	var observed relaycommon.GeminiStreamMetrics
 	var streamErr *types.NewAPIError
 	responseText := strings.Builder{}
 
@@ -190,10 +198,21 @@ func geminiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http
 			}
 		}
 
-		// 更新使用量统计
-		if metadata := geminiResponse.GetUsageMetadata(); dto.HasGeminiUsageMetadataTokens(metadata) {
-			mappedUsage := buildUsageFromGeminiMetadata(metadata, info.GetEstimatePromptTokens())
-			*usage = mappedUsage
+		metadata := geminiResponse.GetUsageMetadata()
+		if metadata != nil {
+			// 上游重复上报累计值。只有显式出现的读取字段能更新观测值，包括单独上报的零。
+			observed.PromptTokens = max(observed.PromptTokens, metadata.PromptTokenCount)
+			observed.ToolTokens = max(observed.ToolTokens, metadata.ToolUsePromptTokenCount)
+			observed.CandidateTokens = max(observed.CandidateTokens, metadata.CandidatesTokenCount)
+			observed.ThoughtTokens = max(observed.ThoughtTokens, metadata.ThoughtsTokenCount)
+			if metadata.HasCachedContentTokenCount {
+				observed.CacheRead = metadata.CachedContentTokenCount
+				observed.CacheReadKnown = true
+			}
+		}
+		// 协议输出与结算只采用最后一个含有效用量的分片。
+		if dto.HasGeminiUsageMetadataTokens(metadata) {
+			*usage = buildUsageFromGeminiMetadata(metadata, info.GetEstimatePromptTokens())
 			hasBillableUsageMetadata = true
 		}
 
@@ -218,9 +237,10 @@ func geminiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http
 		}
 		attachEstimatedGeminiBillingUsage(usage)
 	} else {
-		patchGeminiZeroCompletionUsage(c, info, usage, responseText.String(), imageCount)
+		patchGeminiZeroCompletionUsage(c, info, usage, responseText.String(), imageCount, true)
 	}
 
+	info.ChannelMetricGemini = observed
 	return usage, nil
 }
 

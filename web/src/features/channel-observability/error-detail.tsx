@@ -7,7 +7,7 @@ published by the Free Software Foundation, either version 3 of the
 License, or (at your option) any later version.
 */
 import { useQuery } from '@tanstack/react-query'
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { CartesianGrid, Line, LineChart, XAxis, YAxis } from 'recharts'
 
@@ -27,7 +27,12 @@ import {
   type ChartConfig,
 } from '@/components/ui/chart'
 
-import { createAnalyticsParams, getErrorTrend, getErrors, getFailures } from './api'
+import {
+  createAnalyticsParams,
+  getErrorTrend,
+  getErrors,
+  getFailures,
+} from './api'
 import {
   omitWindowFor,
   windowExtra,
@@ -85,6 +90,7 @@ export function ErrorDetail({
 }) {
   const { t } = useTranslation()
   const omitWindow = omitWindowFor(filters, insightWindow)
+  const [channelPage, setChannelPage] = useState(1)
   const channelsParams = useMemo(
     () =>
       paramsFor(
@@ -92,13 +98,13 @@ export function ErrorDetail({
         {
           view: 'channels',
           fingerprint,
-          page: 1,
+          page: channelPage,
           page_size: 100,
           ...windowExtra(insightWindow),
         },
         omitWindow
       ).toString(),
-    [filters, fingerprint, insightWindow, omitWindow]
+    [channelPage, filters, fingerprint, insightWindow, omitWindow]
   )
   const trendParams = useMemo(
     () =>
@@ -153,7 +159,7 @@ export function ErrorDetail({
   })
 
   const channels = channelsQuery.data?.items ?? []
-  const summary = channels[0] ?? seed
+  const summary = seed ?? channels.find((row) => row.channel_id === channelId)
   const status = statusSemantics(
     summary?.upstream_status_present,
     summary?.upstream_status_code,
@@ -178,8 +184,7 @@ export function ErrorDetail({
               {summary?.error_summary || t('Recorded error')}
             </CardTitle>
             <CardDescription className='break-all'>
-              {summary?.error_code || '—'} ·{' '}
-              {shortenFingerprint(fingerprint)} ·{' '}
+              {summary?.error_code || '—'} · {shortenFingerprint(fingerprint)} ·{' '}
               {issueLabel(summary?.issue_type, t)}
             </CardDescription>
           </div>
@@ -197,7 +202,7 @@ export function ErrorDetail({
         <div className='cq-detail-grid'>
           <div>
             <span>{t('Recorded count')}</span>
-            <strong>{formatInteger(summary?.count ?? 0)}</strong>
+            <strong>{summary ? formatInteger(summary.count) : '—'}</strong>
           </div>
           <div>
             <span>{t('Share of all failures')}</span>
@@ -219,7 +224,11 @@ export function ErrorDetail({
           </div>
           <div>
             <span>{t('Affected channels')}</span>
-            <strong>{formatInteger(channels.length)}</strong>
+            <strong>
+              {channelsQuery.data
+                ? formatInteger(channelsQuery.data.total)
+                : '—'}
+            </strong>
           </div>
         </div>
 
@@ -232,11 +241,12 @@ export function ErrorDetail({
             <p className='cq-guidance'>
               {status.explanation}{' '}
               {t(
-                'Stage: {{stage}}. Attribution: {{owner}}. This record is evidence for investigation, not a confirmed root cause.'
-              , {
-                stage: stageLabel(summary?.error_stage, t),
-                owner: ownerLabel(summary?.failure_owner, t),
-              })}
+                'Stage: {{stage}}. Attribution: {{owner}}. This record is evidence for investigation, not a confirmed root cause.',
+                {
+                  stage: stageLabel(summary?.error_stage, t),
+                  owner: ownerLabel(summary?.failure_owner, t),
+                }
+              )}
             </p>
           </div>
           <div>
@@ -244,7 +254,9 @@ export function ErrorDetail({
               {t('When this error clustered (empty buckets are shown as zero)')}
             </p>
             {trendQuery.isLoading && (
-              <p className='text-muted-foreground text-sm'>{t('Loading trend…')}</p>
+              <p className='text-muted-foreground text-sm'>
+                {t('Loading trend…')}
+              </p>
             )}
             {!trendQuery.isLoading && trendQuery.error && (
               <p className='text-destructive text-sm'>
@@ -258,37 +270,37 @@ export function ErrorDetail({
                   {t('No trend points in this window.')}
                 </p>
               )}
-            {!trendQuery.isLoading &&
-              !trendQuery.error &&
-              trend.length > 0 && (
-                <ChartContainer
-                  config={chartConfig}
-                  className='aspect-auto h-44 w-full'
-                >
-                  <LineChart data={trend} margin={{ left: 4, right: 12 }}>
-                    <CartesianGrid vertical={false} />
-                    <XAxis
-                      dataKey='time'
-                      tickLine={false}
-                      axisLine={false}
-                      minTickGap={32}
-                    />
-                    <YAxis tickLine={false} axisLine={false} width={40} />
-                    <ChartTooltip content={<ChartTooltipContent />} />
-                    <Line
-                      dataKey='count'
-                      type='monotone'
-                      stroke='var(--color-count)'
-                      strokeWidth={2}
-                      dot={false}
-                    />
-                  </LineChart>
-                </ChartContainer>
-              )}
+            {!trendQuery.isLoading && !trendQuery.error && trend.length > 0 && (
+              <ChartContainer
+                config={chartConfig}
+                className='aspect-auto h-44 w-full'
+              >
+                <LineChart data={trend} margin={{ left: 4, right: 12 }}>
+                  <CartesianGrid vertical={false} />
+                  <XAxis
+                    dataKey='time'
+                    tickLine={false}
+                    axisLine={false}
+                    minTickGap={32}
+                  />
+                  <YAxis tickLine={false} axisLine={false} width={40} />
+                  <ChartTooltip content={<ChartTooltipContent />} />
+                  <Line
+                    dataKey='count'
+                    type='monotone'
+                    stroke='var(--color-count)'
+                    strokeWidth={2}
+                    dot={false}
+                  />
+                </LineChart>
+              </ChartContainer>
+            )}
           </div>
         </div>
 
-        <h3 className='text-sm font-semibold'>{t('Channels where it appears')}</h3>
+        <h3 className='text-sm font-semibold'>
+          {t('Channels where it appears')}
+        </h3>
         <div className='cq-table-wrap'>
           <table className='cq-table'>
             <thead>
@@ -311,16 +323,17 @@ export function ErrorDetail({
                   }
                 >
                   <td>
-                    {row.channel_name || `#${row.channel_id}`}
+                    {row.channel_name ||
+                      (row.channel_id
+                        ? `#${row.channel_id}`
+                        : t('Unknown identity'))}
                     {row.low_sample ? (
                       <span className='cq-pill'>{t('Low sample')}</span>
                     ) : null}
                   </td>
                   <td className='cq-num'>{formatInteger(row.count)}</td>
                   <td className='cq-num'>{formatRatio(row.error_share)}</td>
-                  <td className='cq-num'>
-                    {row.attempt_denominator ?? '—'}
-                  </td>
+                  <td className='cq-num'>{row.attempt_denominator ?? '—'}</td>
                   <td className='cq-num'>
                     {formatRatio(row.channel_incidence_rate)}
                   </td>
@@ -341,7 +354,7 @@ export function ErrorDetail({
                   </td>
                 </tr>
               ))}
-              {channels.length === 0 ? (
+              {channels.length === 0 && channelsQuery.data ? (
                 <tr>
                   <td colSpan={7} className='text-muted-foreground'>
                     {t('No channel distribution is available.')}
@@ -352,6 +365,21 @@ export function ErrorDetail({
           </table>
         </div>
 
+        {channelsQuery.isLoading && t('Loading')}
+        {channelsQuery.error && (
+          <Button onClick={() => void channelsQuery.refetch()}>
+            {t('Retry')}
+          </Button>
+        )}
+        {channelsQuery.data && (
+          <PageControls
+            page={channelPage}
+            pageSize={100}
+            total={channelsQuery.data.total}
+            onPage={setChannelPage}
+            t={t}
+          />
+        )}
         <div className='flex flex-wrap items-center justify-between gap-2'>
           <h3 className='text-sm font-semibold'>{t('Occurrence records')}</h3>
           {channelId ? (
@@ -365,7 +393,9 @@ export function ErrorDetail({
           ) : null}
         </div>
         {recordsQuery.isLoading && (
-          <p className='text-muted-foreground text-sm'>{t('Loading records…')}</p>
+          <p className='text-muted-foreground text-sm'>
+            {t('Loading records…')}
+          </p>
         )}
         {!recordsQuery.isLoading && records.length === 0 && (
           <p className='text-muted-foreground text-sm'>

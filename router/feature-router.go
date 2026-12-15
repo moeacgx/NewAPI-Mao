@@ -132,7 +132,7 @@ func registerChannelAnalyticsRoutes(apiRouter *gin.RouterGroup) {
 		analyticsRoute.GET("/speed-monitor", controller.GetChannelSpeedMonitor)
 		for _, endpoint := range []string{
 			service.ChannelObservabilityModels, service.ChannelObservabilityTrend, service.ChannelObservabilityHealth,
-			service.ChannelObservabilityIssues, service.ChannelObservabilityErrors, service.ChannelObservabilityErrorTrend,
+			service.ChannelObservabilityIssues, service.ChannelObservabilityErrors, service.ChannelObservabilityErrorTrend, service.ChannelObservabilityImpact,
 		} {
 			analyticsRoute.GET("/"+endpoint, controller.ChannelObservabilityHandler(endpoint))
 		}

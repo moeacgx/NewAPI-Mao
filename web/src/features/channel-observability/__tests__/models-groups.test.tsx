@@ -7,7 +7,13 @@ published by the Free Software Foundation, either version 3 of the
 License, or (at your option) any later version.
 */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { api } from '@/lib/api'
@@ -114,6 +120,7 @@ afterEach(() => vi.restoreAllMocks())
 describe('模型视图的同屏跨组身份', () => {
   it('同 hash 不同分组：加载更多、累计与详情只作用于被点击分组', async () => {
     const requests = installApi()
+    const drill = vi.fn()
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false } },
     })
@@ -126,7 +133,7 @@ describe('模型视图的同屏跨组身份', () => {
           healthFilter=''
           onHealthFilterChange={() => {}}
           onReset={() => {}}
-          onDrillChannel={() => {}}
+          onDrillChannel={drill}
         />
       </QueryClientProvider>
     )
@@ -137,13 +144,14 @@ describe('模型视图的同屏跨组身份', () => {
         isModels(request) && request.params.get('channel_page') === '1'
     )
     expect(main.params.get('groups')).toBeNull()
-    respond(
-      main,
-      modelsPayload([
+    respond(main, {
+      ...modelsPayload([
         modelItem('g1', [channel(1, 'g1渠道1')]),
         modelItem('g2', [channel(2, 'g2渠道2')]),
-      ])
-    )
+      ]),
+      start_timestamp: 1800000000,
+      end_timestamp: 1800003600,
+    })
 
     const cards = await screen.findAllByLabelText('模型 M channel performance')
     expect(cards).toHaveLength(2)
@@ -203,23 +211,28 @@ describe('模型视图的同屏跨组身份', () => {
         request.params.get('channel_page') === '3' &&
         request.params.get('groups') === 'g2'
     )
-    respond(
-      g2Page3,
-      modelsPayload([modelItem('g2', [channel(6, 'g2渠道6')])])
-    )
+    respond(g2Page3, modelsPayload([modelItem('g2', [channel(6, 'g2渠道6')])]))
     expect(await within(cardG2).findByText('g2渠道6')).toBeTruthy()
     expect(within(cardG2).getByText('g2渠道4')).toBeTruthy()
     expect(within(cardG2).getByText('g2渠道2')).toBeTruthy()
     expect(within(cardG1).queryByText('g2渠道6')).toBeNull()
 
     fireEvent.click(within(cardG2).getAllByText('Details')[0])
-    const trend = await waitForRequest(
-      requests,
-      (request) => request.url.endsWith('/performance-trend')
+    const trend = await waitForRequest(requests, (request) =>
+      request.url.endsWith('/performance-trend')
     )
     expect(trend.params.get('groups')).toBe('g2')
     expect(trend.params.get('channel_ids')).toBe('2')
     respond(trend, { points: [], total: 0 })
     expect(await screen.findByText('Collapse details')).toBeTruthy()
+    fireEvent.click(screen.getByText('View failure records'))
+    expect(drill).toHaveBeenCalledWith(2, {
+      group: 'g2',
+      modelHash: 'm1',
+      dimension: 'requested',
+      stream: true,
+      start: 1800000000,
+      end: 1800003600,
+    })
   })
 })

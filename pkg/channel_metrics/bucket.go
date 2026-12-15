@@ -16,6 +16,15 @@ type MetricCounters struct {
 	OutputTokens             int64            `json:"output_tokens"`
 	CacheReadTokens          int64            `json:"cache_read_tokens"`
 	CacheWriteTokens         int64            `json:"cache_write_tokens"`
+	CacheUsageInput          int64            `json:"cache_usage_input"`
+	CacheUsageOutput         int64            `json:"cache_usage_output"`
+	CacheUsageWrite          int64            `json:"cache_usage_write"`
+	CacheUsagePairedInput    int64            `json:"cache_usage_paired_input"`
+	CacheUsagePairedRead     int64            `json:"cache_usage_paired_read"`
+	CacheUsageInputCount     int64            `json:"cache_usage_input_count"`
+	CacheUsageOutputCount    int64            `json:"cache_usage_output_count"`
+	CacheUsageWriteCount     int64            `json:"cache_usage_write_count"`
+	CacheUsagePairCount      int64            `json:"cache_usage_pair_count"`
 	ChargedQuota             int64            `json:"charged_quota"`
 	ChargedMicroUSD          int64            `json:"charged_micro_usd"`
 	LatencySumMs             int64            `json:"latency_sum_ms"`
@@ -72,6 +81,23 @@ func (c *MetricCounters) addSample(sample Sample, overflowed bool) {
 		c.PartialResponseCount++
 	}
 	if sample.UsagePresent {
+		if sample.CacheUsageInputKnown {
+			c.CacheUsageInput += sample.CacheUsageInput
+			c.CacheUsageInputCount++
+		}
+		if sample.CacheUsageOutputKnown {
+			c.CacheUsageOutput += sample.CacheUsageOutput
+			c.CacheUsageOutputCount++
+		}
+		if sample.CacheUsageWriteKnown {
+			c.CacheUsageWrite += sample.CacheUsageWrite
+			c.CacheUsageWriteCount++
+		}
+		if sample.CacheUsagePairKnown {
+			c.CacheUsagePairedInput += sample.CacheUsagePairedInput
+			c.CacheUsagePairedRead += sample.CacheUsagePairedRead
+			c.CacheUsagePairCount++
+		}
 		c.UsageSampleCount++
 		if sample.CacheReadTokens > 0 {
 			c.CacheHitRequestCount++
@@ -115,6 +141,15 @@ func (c *MetricCounters) Merge(other MetricCounters) {
 	c.OutputTokens += other.OutputTokens
 	c.CacheReadTokens += other.CacheReadTokens
 	c.CacheWriteTokens += other.CacheWriteTokens
+	c.CacheUsageInput += other.CacheUsageInput
+	c.CacheUsageOutput += other.CacheUsageOutput
+	c.CacheUsageWrite += other.CacheUsageWrite
+	c.CacheUsagePairedInput += other.CacheUsagePairedInput
+	c.CacheUsagePairedRead += other.CacheUsagePairedRead
+	c.CacheUsageInputCount += other.CacheUsageInputCount
+	c.CacheUsageOutputCount += other.CacheUsageOutputCount
+	c.CacheUsageWriteCount += other.CacheUsageWriteCount
+	c.CacheUsagePairCount += other.CacheUsagePairCount
 	c.ChargedQuota += other.ChargedQuota
 	c.ChargedMicroUSD += other.ChargedMicroUSD
 	c.LatencySumMs += other.LatencySumMs

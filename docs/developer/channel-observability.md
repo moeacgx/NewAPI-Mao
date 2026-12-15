@@ -1,5 +1,33 @@
 # 渠道可观测性统计口径
 
+## 缓存用量与滚动升级
+
+成功的渠道尝试按同一条用量记录配对读取量与输入量，写入独立统计。窗口读取占比为配对读取之和除以配对输入之和。字段存在标记只在进程内传递，保留上游显式零值。正分母、明确读取零时返回 `0`，读取缺失、无配对或分母为零时返回 `null`。Default 和 Classic 共用蓝色徽标，零值显示 `0.00%`，未知显示 `—`。
+
+- Claude 取原始 `input_tokens`（结算 DTO 的 `PromptTokens`）、缓存读取和规范化写入各一次。写入总量与 5 分钟、1 小时分项之和取较大值。未缓存 100、读取 60、写入 40 得到 `60 / 200 = 30%`。结算 DTO 的 `InputTokens` 已含缓存。流式 `message_start`、`message_delta` 与最终快照传递字段存在标记。
+- OpenAI 的输入已经包含缓存。输入 100、读取 20、写入 101 时，写入越界，保留 `20 / 100 = 20%`。读取 80、写入 40 各自有效但总和超过输入 100 时，该条跳过配对。
+- Gemini 的 `promptTokenCount` 已含 `cachedContentTokenCount`。输入总量包含 `toolUsePromptTokenCount`，读取量上限为原始 `promptTokenCount`。SSE 为每次上游调用独立记录提示、工具提示、候选和思考的累计最大值。每片只在明确提供读取量时更新该值，缺失沿用前片。观测记录只含数值与字段存在标记，重试时重置，在单次调用成功后写入渠道监控样本。
+- 核对两片 SSE 时，首片有正文、提示 100、工具提示 20、输出 5，末片重复提示量且输出为零。末片读取 60、显式 0、全程缺失分别对应 `60 / 120 = 50%`、`0%`、未知，监控保留已上报的输出 5。两片输出都是零时，末片缺失读取量仍沿用首片读取量。协议与结算按最后一个含有效用量的分片处理。正文或图片触发本地输出估算时，流式结算使用汇总输入和估算输出构建快照。缓存倍率为 0.1 时，此例的输入权重为 120。上游有效输出与读取 60 同时参与结算时，输入权重为 `120 - 60 + 60 × 0.1 = 66`。
+- 对照结算时固定模型、分组和输出倍率为 1，图片倍率为 2。首片输入 120（含图片 20）、读取 60、输出 5，末片仅显式读取 0 时，原片仍参与结算，额度为 `120 - 60 - 20 + 6 + 40 + 5 = 91`。末片若重复输入 120 且输出为零，有正文时额度为 `120 + 估算输出`。兼容响应外层输入 100、输出 5 且带有效 `billing_usage` 输入 4、输出 2 时，协议保留外层用量，扣费为 6。全程只有嵌套用量时沿用本地提示量和正文估算。
+
+先升级主节点，由它在最终选定的日志库执行 `MigrateChannelAnalyticsLogDB`，再滚动更新其余节点。基础表存在时，每批指标写入和每次影响指标聚合检查 `channel_metric_buckets` 的九个 `cache_usage_*` 列。PostgreSQL 按当前搜索路径用 `pg_catalog.to_regclass` 定位表，统计 `pg_catalog.pg_attribute` 中匹配且未删除的列，预编译查询始终只返回一个计数，避免 DDL 前后 `SELECT *` 结果类型变化。MySQL 和 SQLite 通过零行查询读取列名。
+
+迁移前（0 列）和部分加列期间（1 至 8 列），实时刷新、回填和覆盖写入均跳过整组新增列，影响查询继续返回基础指标。9 列齐全时下一批写入和下一次查询自动恢复。旧节点或降级期间写入的样本只计入原有用量覆盖总数，旧桶的配对计数为零，历史比例未知。回滚保留新增列。
+
+Claude 流式响应经 Chat 转为 Gemini 或 Responses 时，只有零写入标记且无其他输入明细的记录保持 `input_tokens_details: null`，用量快照仍可区分显式零与缺失。
+
+## 分组影响（事项 327）
+
+`GET /api/channel-analytics/impact` 复用管理员 ChannelRead，闭合半开桶，按 `view=groups|models|channels|errors|error_series|series|windows|samples` 查询。沿用流量筛选；`group_key` 是返回的稳定 ID 或完整哈希，模型按 `model_dimension` 和对应哈希，渠道按正 ID。查询只读，缓存用量采集依赖上文的日志库迁移。速度视图 `monitor=1` 叠加持久化范围；不写配置。
+
+质量合格尝试为分母，重试独立。全部故障取合格数减合格成功数；类型和指纹只筛选分子，须对账后才显示比率；客户端等非合格事件只作记录。贡献除以上级全量故障数。真实流式首字及生成速度分别累加毫秒/样本及配对 token/毫秒。静态核对 10/100 与 9/900 合计 1.90%，前者贡献 52.63%；检查跨组同名、别名、低覆盖、过期和空页。固定窗口不是跨请求事务快照。
+
+- 示例：`GET /api/channel-analytics/impact?view=groups&minutes=60&breakdown=1&issue_type=timeout&page=1&page_size=30`。`items`、`total`、`page`、`page_size` 是实体分页，`summary` 为整窗；`calls` 是质量合格尝试，`failures` 是所选合格故障，`records` 为已记录事件（可含不可归因事件）。`rate`、`share` 是 0–1 或 null。`first`、`generated` 分别是有效样本数，`ttft` 为秒，`speed` 为 token/s。类型构成、指纹用 `coverage.reasons` 解释缺口。`samples` 同一快照返回事件页、保留期提示和当前筛选的状态分布 `statuses`，`status_scope=client|upstream` 指定统计来源。
+- 下钻用 `locked=1`、`start_timestamp`、`end_timestamp` 代替 `minutes`，保留父筛选和 `model_dimension`，追加 `group_key`、相应的 `requested_model_hashes` 或 `upstream_model_hashes`、`channel_ids`。按 `sort_by=count|rate|calls|ttft|speed|recent` 排序。`errors` 用 `channel_page/channel_page_size` 翻列，`axis=models|channels` 切换列维度。`windows` 默认分组、`by_channel=1` 展开组内渠道；`series` 仅限具体组合，最多 12 个不重叠区间。
+- 详情用 `detail=1` 标明需要 `group_key`、模型维度和锁定起止；无组分页只传 `locked=1` 和起止。`error_series` 按同一事件筛选返回实际观测点。历史事件早于分组或别名创建时刻、身份冲突时归未知；精确筛选排除旧身份。指标以创建桶为界，无法区分桶内先后。单次查询最多处理 400 个需要按创建时刻拆分的历史标识。
+- `windows` 固定 15、60、360、1440、10080 分钟，排序、分页和展开仅用 `lock_end=1` 与 `end_timestamp` 冻结终点。超过保留边界的列标记不可用；实际可查起点向上对齐完整桶。点格后用该列起止查询明细。模型表现接口可用 `closed=1` 让榜单和详情使用同一闭合窗口。
+- `monitor=1` 限实时中转，应用当前监控范围与模型维度，冻结后另带 `revision`；单独的 `/speed-monitor` 可传闭合的 `window_end` 固定分页。历史缺少分类、超过保留期、覆盖不足、无效范围均不可外推。单个指标或错误聚合超过 50,000 个基础组合时拒绝并要求缩小范围。前后端和内置资源一起升级或回退；旧页面仍可使用旧契约。
+
 事项 135 在 `/api/channel-analytics` 增加模型表现、健康、问题和报错查询。管理员与渠道读取权限沿用旧接口。Default、Classic 和渠道可观测扩展共用后端契约。采集与诊断独立于路由、结算和治理。
 
 ## API

@@ -495,6 +495,12 @@ func getChannelSpeedMonitorData(ctx context.Context, page, pageSize, windowMinut
 		return dto.ChannelSpeedMonitorResponse{}, invalidChannelAnalyticsQuery("告警均值窗口必须是渠道指标桶窗口的整数倍")
 	}
 	stableEnd := floorTimestamp(now-int64(settings.FlushIntervalSeconds*2), bucketSeconds)
+	if queryFilter.WindowEnd != 0 {
+		if queryFilter.WindowEnd > stableEnd || queryFilter.WindowEnd%bucketSeconds != 0 || queryFilter.WindowEnd-int64(windowMinutes)*60 < now-int64(settings.RetentionDays)*86400 {
+			return dto.ChannelSpeedMonitorResponse{}, invalidChannelAnalyticsQuery("invalid window_end")
+		}
+		stableEnd = queryFilter.WindowEnd
+	}
 	windowStart := stableEnd - int64(windowMinutes)*60
 	if stableEnd <= 0 || windowStart <= 0 {
 		return dto.ChannelSpeedMonitorResponse{}, errors.New("channel speed monitor window unavailable")
@@ -623,8 +629,20 @@ func getChannelSpeedMonitorData(ctx context.Context, page, pageSize, windowMinut
 	for _, r := range merged {
 		rows = append(rows, r)
 	}
+	channelIDs := map[int]struct{}{}
+	for _, row := range rows {
+		channelIDs[row.ChannelID] = struct{}{}
+	}
+	channels, err := channelObservabilityChannels(channelIDs)
+	if err != nil {
+		return dto.ChannelSpeedMonitorResponse{}, err
+	}
 	sort.Slice(rows, func(i, j int) bool {
 		a, b := rows[i], rows[j]
+		an, bn := strings.ToLower(channels[a.ChannelID].Name), strings.ToLower(channels[b.ChannelID].Name)
+		if an != bn {
+			return an < bn
+		}
 		if a.ChannelID != b.ChannelID {
 			return a.ChannelID < b.ChannelID
 		}
@@ -640,14 +658,6 @@ func getChannelSpeedMonitorData(ctx context.Context, page, pageSize, windowMinut
 	if pageSize > 0 {
 		start := min((page-1)*pageSize, len(rows))
 		rows = rows[start:min(start+pageSize, len(rows))]
-	}
-	channelIDs := map[int]struct{}{}
-	for _, row := range rows {
-		channelIDs[row.ChannelID] = struct{}{}
-	}
-	channels, err := channelObservabilityChannels(channelIDs)
-	if err != nil {
-		return dto.ChannelSpeedMonitorResponse{}, err
 	}
 	groupNames, err := model.GetGroupDisplayNameMap()
 	if err != nil {
@@ -680,15 +690,6 @@ func getChannelSpeedMonitorData(ctx context.Context, page, pageSize, windowMinut
 			LatestBucketTs:        latest,
 		})
 	}
-	sort.SliceStable(items, func(i, j int) bool {
-		if items[i].ChannelName != items[j].ChannelName {
-			return items[i].ChannelName < items[j].ChannelName
-		}
-		if items[i].GroupId != items[j].GroupId {
-			return items[i].GroupId < items[j].GroupId
-		}
-		return items[i].ModelName < items[j].ModelName
-	})
 	var configView dto.ChannelSpeedMonitorConfigResponse
 	if pageSize > 0 {
 		configView, err = GetChannelSpeedMonitorConfigView(false)

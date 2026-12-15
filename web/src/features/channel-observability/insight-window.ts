@@ -60,7 +60,7 @@ export function useInsightWindow(generationKey: string) {
 
 /**
  * 默认 24 小时窗口要先拿到后端返回的真实边界，矩阵、趋势、明细和分页才能复用。
- * 显式时间筛选本身就带边界，可以立即请求。
+ * 显式时间已有请求边界；需要精确对齐的报错矩阵仍等待服务端返回实际边界。
  */
 export function hasResolvedWindow(
   filters: AnalyticsFilters,
@@ -103,6 +103,6 @@ export function defaultFilters(): AnalyticsFilters {
     statusCode: '',
     stream: '',
     trafficSource: 'relay',
-    dataOrigin: 'live,legacy',
+    dataOrigin: 'live',
   }
 }

@@ -6,19 +6,17 @@ it under the terms of the GNU Affero General Public License as
 published by the Free Software Foundation, either version 3 of the
 License, or (at your option) any later version.
 
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
 You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
 
-import React, {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
 import {
   Button,
   ButtonGroup,
@@ -31,7 +29,15 @@ import {
   Tag,
   Typography,
 } from '@douyinfe/semi-ui';
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { useTranslation } from 'react-i18next';
+
 import { Notice, Sparkline } from './insight-visuals';
 import {
   ISSUE_OPTIONS,
@@ -48,6 +54,7 @@ import {
   windowExtra,
 } from './insights';
 import {
+  STAGE_LABELS,
   formatDateTime,
   formatInteger,
   getErrorMessage,
@@ -60,14 +67,22 @@ const RECORD_PAGE_SIZE = 8;
 const CHANNEL_CARD_LIMIT = 6;
 
 const ErrorsView = ({
-  makeParams,
+  makeParams: parentParams,
   queryKey,
   refreshKey,
   range,
   groupName,
-  onDrillChannel,
 }) => {
   const { t } = useTranslation();
+  const [focusChannel, focus] = useState('');
+  const makeParams = useCallback(
+    (extra, options) =>
+      parentParams(
+        focusChannel ? { ...extra, channel_ids: focusChannel } : extra,
+        options,
+      ),
+    [parentParams, focusChannel],
+  );
   const generationKey = useMemo(
     () => insightGenerationKey(queryKey, refreshKey),
     [queryKey, refreshKey],
@@ -79,8 +94,8 @@ const ErrorsView = ({
   const [search, setSearch] = useState('');
   const [query, setQuery] = useState('');
   // 页码属于完整列表身份；身份一变（含改回旧筛选），渲染期就得到第 1 页。
-  const listScope = `${generationKey}|${sort}|${issueType}|${query}`;
-  const matrixScope = `${generationKey}|${issueType}|${query}`;
+  const listScope = `${generationKey}|${sort}|${issueType}|${query}|${focusChannel}`;
+  const matrixScope = `${generationKey}|${issueType}|${query}|${focusChannel}`;
   const listScopeRef = useRef(listScope);
   const listEpochRef = useRef(0);
   if (listScopeRef.current !== listScope) {
@@ -112,6 +127,8 @@ const ErrorsView = ({
   const [selected, setSelected] = useState(null);
   const [detailChannel, setDetailChannel] = useState(null);
   const [detailChannels, setDetailChannels] = useState([]);
+  const [distribution, setDistribution] = useState({});
+  const [distributionTotal, setDistributionTotal] = useState(0);
   const [detailError, setDetailError] = useState('');
   const [trend, setTrend] = useState([]);
   const [records, setRecords] = useState([]);
@@ -155,13 +172,18 @@ const ErrorsView = ({
   );
   const activeSelected =
     selected && selected.generation === generationKey ? selected : null;
-  const windowReady = hasResolvedWindow(range, insightWindow);
-  const listIdentity = `${generationKey}|${sort}|${issueType}|${query}|${page}`;
-  const filterIdentity = `${generationKey}|${issueType}|${query}`;
+  const windowReady =
+    !!insightWindow && hasResolvedWindow(range, insightWindow);
+  const listIdentity = `${listScope}|${page}`;
+  const filterIdentity = matrixScope;
+  const matrixIdentity = `${matrixScope}|${matrixPage}`;
   const errorsReady = mainState?.identity === listIdentity;
   const filterReady = mainState?.filterIdentity === filterIdentity;
-  const matrixReady = matrixState?.identity === filterIdentity;
-  const cardsReady = cardState?.identity === filterIdentity;
+  const matrixReady = matrixState?.identity === matrixIdentity;
+  const [cardOffset, setCardOffset] = useState({});
+  const cardPage = cardOffset.scope === matrixIdentity ? cardOffset.page : 1;
+  const cardIdentity = JSON.stringify([matrixIdentity, cardPage, mode]);
+  const cardsReady = cardState?.identity === cardIdentity;
   const errors = mainState?.items || [];
   const errorsTotal = errorsReady ? mainState?.total || 0 : 0;
   const matrixCells = matrixReady ? matrixState?.cells || [] : [];
@@ -169,6 +191,12 @@ const ErrorsView = ({
   const matrixError = matrixReady ? matrixState?.error || '' : '';
   const channelCards = cardsReady ? cardState?.cards || [] : [];
   const cardError = cardsReady ? cardState?.error || '' : '';
+  const distributionKey = JSON.stringify([
+    generationKey,
+    activeSelected?.fingerprint,
+  ]);
+  const distributionPage =
+    distribution.key === distributionKey ? distribution.page : 1;
   const coverage =
     (errorsReady ? mainState?.coverage : null) ||
     (matrixReady ? matrixState?.coverage : null) ||
@@ -268,19 +296,27 @@ const ErrorsView = ({
     t,
   ]);
 
-  const matrixChannelIds = useMemo(() => {
+  const loadedIds = useMemo(() => {
     if (!matrixReady) return [];
     const ids = new Set();
     (matrixState?.cells || []).forEach(
       (cell) => cell.channel_id && ids.add(cell.channel_id),
     );
-    return [...ids].slice(0, CHANNEL_CARD_LIMIT);
+    return [...ids];
   }, [matrixReady, matrixState]);
+  const matrixChannelIds = useMemo(
+    () =>
+      loadedIds.slice(
+        (cardPage - 1) * CHANNEL_CARD_LIMIT,
+        cardPage * CHANNEL_CARD_LIMIT,
+      ),
+    [loadedIds, cardPage],
+  );
 
   useEffect(() => {
     if (!filterReady || !windowReady) return undefined;
     const controller = new AbortController();
-    const identity = filterIdentity;
+    const identity = matrixIdentity;
     const load = async () => {
       try {
         const data = await fetchAnalytics(
@@ -310,17 +346,17 @@ const ErrorsView = ({
     };
     load();
     return () => controller.abort();
-  }, [filterIdentity, filterReady, matrixParams, t, windowReady]);
+  }, [matrixIdentity, filterReady, matrixParams, t, windowReady]);
 
   useEffect(() => {
     if (!matrixReady || !windowReady) return undefined;
     const ids = matrixChannelIds;
     if (!ids.length) {
-      setCardState({ identity: filterIdentity, cards: [], error: '' });
+      setCardState({ identity: cardIdentity, cards: [], error: '' });
       return undefined;
     }
     const controller = new AbortController();
-    const identity = filterIdentity;
+    const identity = cardIdentity;
     const load = async () => {
       try {
         const results = await Promise.all(
@@ -349,6 +385,8 @@ const ErrorsView = ({
           error: '',
           cards: results.map((data, index) => ({
             channelId: ids[index],
+            total: data.total,
+            complete: data.coverage?.complete,
             items: data.items || [],
           })),
         });
@@ -365,7 +403,7 @@ const ErrorsView = ({
     load();
     return () => controller.abort();
   }, [
-    filterIdentity,
+    cardIdentity,
     insightWindow,
     issueType,
     makeParams,
@@ -387,6 +425,8 @@ const ErrorsView = ({
     const controller = new AbortController();
     const load = async () => {
       try {
+        setDetailChannels([]);
+        setDetailError('');
         const [channelsData, trendData] = await Promise.all([
           fetchAnalytics(
             '/errors',
@@ -394,7 +434,7 @@ const ErrorsView = ({
               {
                 view: 'channels',
                 fingerprint: activeSelected.fingerprint,
-                page: 1,
+                page: distributionPage,
                 page_size: 100,
                 ...windowExtra(insightWindow),
               },
@@ -416,6 +456,7 @@ const ErrorsView = ({
         ]);
         if (controller.signal.aborted) return;
         setDetailChannels(channelsData.items || []);
+        setDistributionTotal(channelsData.total);
         setTrend(trendData.points || []);
       } catch (loadError) {
         if (!controller.signal.aborted) {
@@ -426,6 +467,7 @@ const ErrorsView = ({
     load();
     return () => controller.abort();
   }, [
+    distributionPage,
     activeSelected,
     filterReady,
     insightWindow,
@@ -521,7 +563,9 @@ const ErrorsView = ({
     windowReady,
   ]);
 
-  const fingerprints = [...new Set(matrixCells.map((cell) => cell.fingerprint))];
+  const fingerprints = [
+    ...new Set(matrixCells.map((cell) => cell.fingerprint)),
+  ];
   const matrixChannels = [
     ...new Map(
       matrixCells
@@ -536,7 +580,9 @@ const ErrorsView = ({
     matrixCells.map((cell) => [`${cell.fingerprint}:${cell.channel_id}`, cell]),
   );
   const matrixPages = Math.max(1, Math.ceil(matrixTotal / MATRIX_PAGE_SIZE));
-  const summary = detailChannels[0] || activeSelected?.seed;
+  const summary =
+    activeSelected?.seed ||
+    detailChannels.find((row) => row.channel_id === detailChannel);
 
   const openError = (fingerprint, seed, channelId = null) => {
     if (transitioning) return;
@@ -566,7 +612,7 @@ const ErrorsView = ({
       </Card>
     );
   }
-  if (!errors.length && !matrixCells.length) {
+  if (!errors.length && !matrixCells.length && !errorsReady && !matrixReady) {
     return (
       <Card bodyStyle={{ padding: 24 }}>
         <Text type='tertiary'>
@@ -578,6 +624,16 @@ const ErrorsView = ({
 
   return (
     <div className='flex flex-col gap-3'>
+      {focusChannel && (
+        <Button
+          onClick={() => {
+            focus('');
+            setSelected(null);
+          }}
+        >
+          #{focusChannel} · {t('Back')}
+        </Button>
+      )}
       {transitioning ? (
         <Notice tone='muted'>
           {t(
@@ -611,7 +667,10 @@ const ErrorsView = ({
             style={{ width: 170 }}
             optionList={[
               { value: 'all', label: t('全部问题类型') },
-              ...ISSUE_OPTIONS,
+              ...ISSUE_OPTIONS.map((option) => ({
+                ...option,
+                label: t(option.label),
+              })),
             ]}
           />
           <Tag>{groupName || t('全部分组')}</Tag>
@@ -736,10 +795,7 @@ const ErrorsView = ({
                         (cell) => cell.fingerprint === fingerprint,
                       );
                       const seed = rowCells[0];
-                      const total = rowCells.reduce(
-                        (sum, cell) => sum + (cell.count || 0),
-                        0,
-                      );
+                      const total = seed?.error_denominator;
                       return (
                         <tr key={fingerprint}>
                           <td>
@@ -800,7 +856,9 @@ const ErrorsView = ({
                               </td>
                             );
                           })}
-                          <td className='cq-num'>{formatInteger(total)}</td>
+                          <td className='cq-num'>
+                            {total == null ? '—' : formatInteger(total)}
+                          </td>
                         </tr>
                       );
                     })}
@@ -872,7 +930,7 @@ const ErrorsView = ({
                         {shortenFingerprint(item.fingerprint)}
                       </p>
                     </div>
-                    <Tag>{issueLabel(item.issue_type)}</Tag>
+                    <Tag>{t(issueLabel(item.issue_type))}</Tag>
                   </div>
                   <div className='cq-error-stat'>
                     <strong>{formatInteger(item.count)}</strong>
@@ -919,8 +977,28 @@ const ErrorsView = ({
             )}
           </Text>
           {cardError ? <Text type='danger'>{cardError}</Text> : null}
+          {matrixTotal > MATRIX_PAGE_SIZE && (
+            <Pagination
+              currentPage={matrixPage}
+              pageSize={MATRIX_PAGE_SIZE}
+              total={matrixTotal}
+              onPageChange={setMatrixPage}
+              showSizeChanger={false}
+            />
+          )}
+          {loadedIds.length > CHANNEL_CARD_LIMIT && (
+            <Pagination
+              currentPage={cardPage}
+              pageSize={CHANNEL_CARD_LIMIT}
+              total={loadedIds.length}
+              onPageChange={(page) =>
+                setCardOffset({ scope: matrixIdentity, page })
+              }
+              showSizeChanger={false}
+            />
+          )}
           <div className='cq-cards'>
-            {channelCards.map(({ channelId, items }) => {
+            {channelCards.map(({ channelId, items, total, complete }) => {
               const first = items[0];
               const attempts = first?.attempt_denominator ?? null;
               const recorded = items.reduce(
@@ -933,10 +1011,16 @@ const ErrorsView = ({
                     <div>
                       <h3>{first?.channel_name || `#${channelId}`}</h3>
                       <p className='text-xs text-[var(--semi-color-text-2)]'>
-                        {t('{{count}} 种报错', { count: items.length })}
+                        {t('{{count}} 种报错', {
+                          count: `${items.length}/${total}`,
+                        })}
                       </p>
                     </div>
-                    <Tag color={attempts !== null && attempts < 30 ? 'amber' : 'blue'}>
+                    <Tag
+                      color={
+                        attempts !== null && attempts < 30 ? 'amber' : 'blue'
+                      }
+                    >
                       {attempts !== null && attempts < 30
                         ? t('样本不足')
                         : t('{{count}} 次尝试', { count: attempts ?? '—' })}
@@ -944,7 +1028,14 @@ const ErrorsView = ({
                   </div>
                   <div className='cq-error-stat'>
                     <strong>
-                      {formatRatio(attempts ? recorded / attempts : null)}
+                      {formatRatio(
+                        attempts &&
+                          complete &&
+                          total === items.length &&
+                          !first?.low_sample
+                          ? recorded / attempts
+                          : null,
+                      )}
                     </strong>
                     <span>{t('记录到的错误率')}</span>
                   </div>
@@ -958,7 +1049,7 @@ const ErrorsView = ({
                     <div className='cq-kv' key={item.fingerprint}>
                       <span>
                         {item.error_summary || item.error_code}
-                        <small>{issueLabel(item.issue_type)}</small>
+                        <small>{t(issueLabel(item.issue_type))}</small>
                       </span>
                       <button
                         type='button'
@@ -979,11 +1070,13 @@ const ErrorsView = ({
                       size='small'
                       onClick={() => {
                         if (!transitioning) {
-                          onDrillChannel(channelId, issueType || 'unknown');
+                          focus(String(channelId));
+                          setMode('errors');
+                          setSelected(null);
                         }
                       }}
                     >
-                      {t('在失败分析中查看')}
+                      {t('Error statistics')}
                     </Button>
                   </div>
                 </article>
@@ -998,7 +1091,9 @@ const ErrorsView = ({
           <div className='flex flex-wrap items-start justify-between gap-2'>
             <div style={{ minWidth: 0 }}>
               <Text strong>
-                {summary?.error_summary || summary?.error_code || t('记录到的报错')}
+                {summary?.error_summary ||
+                  summary?.error_code ||
+                  t('记录到的报错')}
               </Text>
               <div className='cq-code'>
                 {summary?.error_code || '—'} ·{' '}
@@ -1020,7 +1115,7 @@ const ErrorsView = ({
           <div className='cq-detail-grid' style={{ marginTop: 10 }}>
             <div>
               <span>{t('记录次数')}</span>
-              <strong>{formatInteger(summary?.count || 0)}</strong>
+              <strong>{summary ? formatInteger(summary.count) : '—'}</strong>
             </div>
             <div>
               <span>{t('占全部失败')}</span>
@@ -1038,7 +1133,7 @@ const ErrorsView = ({
             </div>
             <div>
               <span>{t('出现渠道')}</span>
-              <strong>{formatInteger(detailChannels.length)}</strong>
+              <strong>{formatInteger(distributionTotal)}</strong>
             </div>
           </div>
           <p className='cq-guidance' style={{ marginTop: 10 }}>
@@ -1084,9 +1179,7 @@ const ErrorsView = ({
                     <td>{row.channel_name || `#${row.channel_id}`}</td>
                     <td className='cq-num'>{formatInteger(row.count)}</td>
                     <td className='cq-num'>{formatRatio(row.error_share)}</td>
-                    <td className='cq-num'>
-                      {row.attempt_denominator ?? '—'}
-                    </td>
+                    <td className='cq-num'>{row.attempt_denominator ?? '—'}</td>
                     <td className='cq-num'>
                       {formatRatio(row.channel_incidence_rate)}
                     </td>
@@ -1111,6 +1204,17 @@ const ErrorsView = ({
               </tbody>
             </table>
           </div>
+          {distributionTotal > 100 && (
+            <Pagination
+              currentPage={distributionPage}
+              pageSize={100}
+              total={distributionTotal}
+              showSizeChanger={false}
+              onPageChange={(page) =>
+                setDistribution({ key: distributionKey, page })
+              }
+            />
+          )}
           <Text strong>{t('发生记录')}</Text>
           <div className='cq-table-wrap'>
             <table className='cq-table'>
@@ -1142,11 +1246,11 @@ const ErrorsView = ({
                       <td title={status.explanation}>
                         {status.label}
                         <br />
-                        <small>{record.error_stage || '—'}</small>
+                        <small>
+                          {t(STAGE_LABELS[record.error_stage] || '未知阶段')}
+                        </small>
                       </td>
-                      <td className='cq-wrap'>
-                        {record.error_summary || '—'}
-                      </td>
+                      <td className='cq-wrap'>{record.error_summary || '—'}</td>
                       <td className='cq-code'>
                         {record.request_id || '—'} / #{record.attempt_seq || 1}
                       </td>
@@ -1216,9 +1320,7 @@ const ErrorsView = ({
                         </small>
                       </td>
                       <td>{record.outcome || '—'}</td>
-                      <td className='cq-wrap'>
-                        {record.error_summary || '—'}
-                      </td>
+                      <td className='cq-wrap'>{record.error_summary || '—'}</td>
                       <td className='cq-code'>{record.request_id || '—'}</td>
                     </tr>
                   ))}

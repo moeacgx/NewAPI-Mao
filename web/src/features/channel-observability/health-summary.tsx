@@ -28,21 +28,26 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 
-import { createAnalyticsParams, getHealth, getModelPerformance } from './api'
 import {
-  describeHealth,
-  formatRatio,
-  formatTps,
-  healthMeta,
-} from './insights'
+  createAnalyticsParams,
+  getHealth,
+  getModelPerformance,
+  getRangeTimestamps,
+} from './api'
+import { describeHealth, formatRatio, formatTps, healthMeta } from './insights'
 import type {
   AnalyticsFilters,
+  ChannelDrill,
   HealthItem,
   HealthLevel,
   ModelPerformanceChannel,
   ModelPerformanceItem,
 } from './types'
 import { formatCompact, formatDateTime, formatInteger } from './utils'
+
+function rankingKey(model: ModelPerformanceItem) {
+  return JSON.stringify([model.group, model.model_hash])
+}
 
 function baseParams(
   filters: AnalyticsFilters,
@@ -116,7 +121,8 @@ export function HealthSummary({
   ]
   const items = data.items ?? []
   const abnormal = items.filter(
-    (item) => item.health_level === 'abnormal' || item.health_level === 'attention'
+    (item) =>
+      item.health_level === 'abnormal' || item.health_level === 'attention'
   )
 
   return (
@@ -164,15 +170,9 @@ export function HealthSummary({
             {abnormal.map((item: HealthItem) => (
               <div key={item.channel_id} className='cq-health-row'>
                 <div className='min-w-0'>
-                  <strong>
-                    {item.channel_name || `#${item.channel_id}`}
-                  </strong>
+                  <strong>{item.channel_name || `#${item.channel_id}`}</strong>
                   <p className='text-muted-foreground text-xs'>
-                    {describeHealth(
-                      item.health_level,
-                      item.health_reasons,
-                      t
-                    )}
+                    {describeHealth(item.health_level, item.health_reasons, t)}
                     {' · '}
                     {t('{{count}} affected models', {
                       count: item.affected_model_count,
@@ -215,42 +215,61 @@ export function ModelRankings({
 }: {
   filters: AnalyticsFilters
   refreshKey: number
-  onDrillChannel: (channelId: number) => void
+  onDrillChannel: ChannelDrill
 }) {
   const { t } = useTranslation()
   const [modelHash, setModelHash] = useState('')
+  const [channelPage, setChannelPage] = useState(1)
+  const rankingFilters = useMemo<AnalyticsFilters>(() => {
+    const [customStart, customEnd] = getRangeTimestamps(filters)
+    return { ...filters, range: 'custom', customStart, customEnd }
+  }, [filters])
   const listParams = useMemo(
     () =>
-      baseParams(filters, {
+      baseParams(rankingFilters, {
         page: 1,
         page_size: 20,
         sort_by: 'output_tokens',
         sort_order: 'desc',
       }).toString(),
-    [filters]
+    [rankingFilters]
   )
   const listQuery = useQuery({
-    queryKey: ['channel-observability', 'ranking-models', listParams, refreshKey],
+    queryKey: [
+      'channel-observability',
+      'ranking-models',
+      listParams,
+      refreshKey,
+    ],
     queryFn: () => getModelPerformance(new URLSearchParams(listParams)),
   })
-  const models = listQuery.data?.items ?? []
-  const firstModelHash = models[0]?.model_hash
+  const models = useMemo(() => listQuery.data?.items ?? [], [listQuery.data])
+  const firstModelHash = models[0] && rankingKey(models[0])
   useEffect(() => {
-    if (!modelHash && firstModelHash) setModelHash(firstModelHash)
-  }, [firstModelHash, modelHash])
-  const selected = models.find((item) => item.model_hash === modelHash)
+    if (
+      firstModelHash &&
+      !models.some((item) => rankingKey(item) === modelHash)
+    ) {
+      setChannelPage(1)
+      setModelHash(firstModelHash)
+    }
+  }, [firstModelHash, modelHash, models])
+  const selected = models.find((item) => rankingKey(item) === modelHash)
   const channelParams = useMemo(() => {
-    if (!selected) return ''
-    return baseParams(filters, {
+    if (!selected?.group || !selected.model_hash) return ''
+    return baseParams(rankingFilters, {
       page: 1,
       page_size: 1,
       requested_model_hashes: selected.model_hash,
-      channel_page: 1,
+      groups: selected.group,
+      start_timestamp: listQuery.data?.start_timestamp,
+      end_timestamp: listQuery.data?.end_timestamp,
+      channel_page: channelPage,
       channel_page_size: 100,
       sort_by: 'stream_tps',
       sort_order: 'desc',
     }).toString()
-  }, [filters, selected])
+  }, [rankingFilters, selected, listQuery.data, channelPage])
   const channelsQuery = useQuery({
     queryKey: [
       'channel-observability',
@@ -286,9 +305,10 @@ export function ModelRankings({
     )
   }
 
-  const item: ModelPerformanceItem | undefined =
-    channelsQuery.data?.items?.[0] ?? selected
-  const channels = item?.channels ?? []
+  const matched: ModelPerformanceItem | undefined =
+    channelsQuery.data?.items?.find((row) => rankingKey(row) === modelHash)
+  const item: ModelPerformanceItem | undefined = matched ?? selected
+  const channels = matched?.channels ?? []
   const speed = channels
     .filter((channel) => channel.stream && channel.stream_tps !== null)
     .sort((left, right) => (right.stream_tps ?? 0) - (left.stream_tps ?? 0))
@@ -301,14 +321,23 @@ export function ModelRankings({
   const volume = [...channels].sort(
     (left, right) => (right.output_tokens ?? 0) - (left.output_tokens ?? 0)
   )
-  const maxSpeed = Math.max(1, ...speed.map((channel) => channel.stream_tps ?? 0))
-  const maxVolume = Math.max(1, ...volume.map((channel) => channel.output_tokens ?? 0))
+  const maxSpeed = Math.max(
+    1,
+    ...speed.map((channel) => channel.stream_tps ?? 0)
+  )
+  const maxVolume = Math.max(
+    1,
+    ...volume.map((channel) => channel.output_tokens ?? 0)
+  )
+  const streaming = channels.filter((row) => row.stream)
+  const candidates = streaming.reduce(
+    (n, row) => n + row.generation_candidate_count,
+    0
+  )
   const coverage =
-    channels.length > 0
-      ? channels.reduce(
-          (sum, channel) => sum + (channel.generation_coverage ?? 0),
-          0
-        ) / channels.length
+    candidates && streaming.every((row) => row.generation_coverage != null)
+      ? streaming.reduce((n, row) => n + row.generation_sample_count, 0) /
+        candidates
       : null
 
   return (
@@ -324,11 +353,16 @@ export function ModelRankings({
         </div>
         <Select
           items={models.map((model) => ({
-            value: model.model_hash,
-            label: model.model_name || model.model,
+            value: rankingKey(model),
+            label: `${model.group_name || '—'} · ${model.model_name || model.model}`,
           }))}
           value={modelHash}
-          onValueChange={(value) => value && setModelHash(value)}
+          onValueChange={(value) => {
+            if (value) {
+              setChannelPage(1)
+              setModelHash(value)
+            }
+          }}
         >
           <SelectTrigger className='h-9 min-w-48'>
             <SelectValue />
@@ -336,8 +370,8 @@ export function ModelRankings({
           <SelectContent alignItemWithTrigger={false}>
             <SelectGroup>
               {models.map((model) => (
-                <SelectItem key={model.model_hash} value={model.model_hash}>
-                  {model.model_name || model.model}
+                <SelectItem key={rankingKey(model)} value={rankingKey(model)}>
+                  {model.group_name} · {model.model_name || model.model}
                 </SelectItem>
               ))}
             </SelectGroup>
@@ -345,16 +379,66 @@ export function ModelRankings({
         </Select>
       </CardHeader>
       <CardContent className='flex flex-col gap-4 pt-3'>
+        {channelsQuery.isLoading && (
+          <p role='status'>{t('Loading channel rankings')}</p>
+        )}
+        {channelsQuery.error && (
+          <p role='alert' className='text-destructive'>
+            {t('Channel ranking data is unavailable')}:{' '}
+            {channelsQuery.error.message}
+          </p>
+        )}
+        <p className='text-muted-foreground text-xs'>
+          {t(
+            'Ranking scope: {{shown}} of {{total}} models, and {{channelsShown}} of {{channelsTotal}} channels; output volume ranks only displayed rows.',
+            {
+              shown: models.length,
+              total: listQuery.data?.total ?? models.length,
+              channelsShown: channels.length,
+              channelsTotal: item?.channel_total ?? 0,
+            }
+          )}
+        </p>
         <p className='text-muted-foreground text-xs'>
           {t(
             'Model: {{model}} · {{count}} channels · timing coverage {{coverage}}. Rows below the speed sample threshold stay visible but are not ranked.',
             {
               model: item?.model_name || item?.model || '—',
-              count: formatInteger(channels.length),
+              count: channels.length,
               coverage: formatRatio(coverage, 1),
             }
-          )}
+          )}{' '}
+          {t('Total')} {item?.channel_total ?? '—'}
         </p>
+        {item && item.channel_total > 100 && (
+          <div className='cq-toolbar'>
+            <Button
+              variant='outline'
+              size='sm'
+              disabled={channelPage <= 1 || channelsQuery.isLoading}
+              onClick={() => setChannelPage((p) => p - 1)}
+            >
+              {t('Previous')}
+            </Button>
+            <span>
+              {t('Page {{page}} · {{total}} rows', {
+                page: channelPage,
+                total: item.channel_total,
+              })}
+            </span>
+            <Button
+              variant='outline'
+              size='sm'
+              disabled={
+                channelPage * 100 >= item.channel_total ||
+                channelsQuery.isLoading
+              }
+              onClick={() => setChannelPage((p) => p + 1)}
+            >
+              {t('Next')}
+            </Button>
+          </div>
+        )}
         <div className='cq-rankings'>
           <div>
             <h4 className='mb-2 text-sm font-medium'>
@@ -366,7 +450,16 @@ export function ModelRankings({
                 channel={channel}
                 value={`${formatTps(channel.stream_tps)} t/s`}
                 width={((channel.stream_tps ?? 0) / maxSpeed) * 100}
-                onOpen={() => onDrillChannel(channel.channel_id)}
+                onOpen={() =>
+                  onDrillChannel(channel.channel_id, {
+                    group: item?.group,
+                    modelHash: item?.model_hash,
+                    dimension: 'requested',
+                    stream: channel.stream,
+                    start: listQuery.data?.start_timestamp,
+                    end: listQuery.data?.end_timestamp,
+                  })
+                }
               />
             ))}
             {speedExcluded.length > 0 ? (
@@ -380,7 +473,16 @@ export function ModelRankings({
                     channel={channel}
                     value={formatTps(channel.stream_tps)}
                     width={0}
-                    onOpen={() => onDrillChannel(channel.channel_id)}
+                    onOpen={() =>
+                      onDrillChannel(channel.channel_id, {
+                        group: item?.group,
+                        modelHash: item?.model_hash,
+                        dimension: 'requested',
+                        stream: channel.stream,
+                        start: listQuery.data?.start_timestamp,
+                        end: listQuery.data?.end_timestamp,
+                      })
+                    }
                   />
                 ))}
               </div>
@@ -392,11 +494,20 @@ export function ModelRankings({
             </h4>
             {volume.map((channel) => (
               <RankRow
-                key={`volume-${channel.channel_id}`}
+                key={`volume-${channel.channel_id}-${channel.stream}`}
                 channel={channel}
                 value={`${formatCompact(channel.output_tokens)} ${t('tokens')}`}
                 width={((channel.output_tokens ?? 0) / maxVolume) * 100}
-                onOpen={() => onDrillChannel(channel.channel_id)}
+                onOpen={() =>
+                  onDrillChannel(channel.channel_id, {
+                    group: item?.group,
+                    modelHash: item?.model_hash,
+                    dimension: 'requested',
+                    stream: channel.stream,
+                    start: listQuery.data?.start_timestamp,
+                    end: listQuery.data?.end_timestamp,
+                  })
+                }
               />
             ))}
           </div>

@@ -17,15 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 
-import React, {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
 import {
-  Banner,
   Button,
   Card,
   Collapsible,
@@ -45,14 +37,19 @@ import {
   RotateCcw,
   SlidersHorizontal,
 } from 'lucide-react';
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { useTranslation } from 'react-i18next';
+
+import { ImpactExplorer } from '../../../../shared/channel-impact';
 import { API } from '../../helpers';
-import ErrorsView from './ErrorsView';
-import FailuresView from './FailuresView';
 import { HealthSummary, ModelRankings } from './HealthInsights';
-import IssuesView from './IssuesView';
 import ModelsView from './ModelsView';
-import OperationsView from './OperationsView';
 import OverviewView from './OverviewView';
 import ProbeView from './ProbeView';
 import SpeedMonitorView from './SpeedMonitorView';
@@ -60,11 +57,9 @@ import {
   API_ROOT,
   OUTCOME_LABELS,
   appendCommonParams,
-  buildQualityMessages,
   formatRelativeTime,
   getErrorMessage,
   modelOption,
-  resolveRange,
 } from './utils';
 
 const { Text, Title } = Typography;
@@ -83,18 +78,34 @@ const DEFAULT_FILTERS = {
   statusCode: '',
   stream: '',
   trafficSource: 'relay',
-  dataOrigin: 'live,legacy',
+  dataOrigin: 'live',
 };
 
 const VIEW_HINTS = {
-  overview: '状态码筛选只在“状态码与失败”视图生效。',
+  overview: '总览显示客户端请求与渠道尝试趋势；状态码详情见原始失败记录。',
+  models: '模型按分组与请求/上游维度区分；模型内渠道分页，榜单标注已加载范围。',
+  errors: '错误指纹按记录数查看；错误趋势与明细沿用同一闭合时间范围。',
+  failures: '失败记录与状态码分布共享来源、筛选条件和统计窗口。',
+  speed: '显示阈值与 Root 告警设置分开；速度窗口按完整流量范围排序分页。',
   operations:
     '矩阵固定比较多个重叠时间窗；复合维度按层级逐级展开并懒加载子项。状态码筛选不参与矩阵。',
-  channels: '状态码筛选不适用于渠道尝试聚合；展开模型时按所选模型口径统计。',
-  failures:
-    '响应方式只影响状态码分布，失败明细暂不支持该筛选；历史明细来自脱敏日志推导。',
+  issues: 'Failure analysis',
   probe:
     '主动探测只应用渠道、渠道类型和请求模型；时间及其他业务筛选不参与探测。',
+};
+
+const sourceScrollState = () => {
+  let node = document.activeElement?.parentElement;
+  while (node && node !== document.body) {
+    const style = getComputedStyle(node);
+    if (
+      node.scrollHeight > node.clientHeight &&
+      /(auto|scroll)/.test(style.overflowY)
+    )
+      return { node, top: node.scrollTop };
+    node = node.parentElement;
+  }
+  return { node: null, top: window.scrollY };
 };
 
 const ChannelObservability = () => {
@@ -105,6 +116,8 @@ const ChannelObservability = () => {
   const [granularity, setGranularity] = useState('auto');
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [filters, setFilters] = useState(DEFAULT_FILTERS);
+  const [returnContext, setReturnContext] = useState(null);
+  const [modelsHealth, setModelsHealth] = useState('');
   const [filterOptions, setFilterOptions] = useState({
     channels: [],
     channelTypes: [],
@@ -123,7 +136,6 @@ const ChannelObservability = () => {
     meta: null,
     empty: false,
   });
-  const [modelsHealth, setModelsHealth] = useState({ value: '', version: 0 });
   const modelSearchControllers = useRef(new Map());
   const modelSearchTimers = useRef(new Map());
 
@@ -249,6 +261,10 @@ const ChannelObservability = () => {
       }),
     [customRange, filters, granularity, range],
   );
+  const groupName =
+    filterOptions.groups.find(
+      (group) => group.code === (returnContext?.filters ?? filters).group,
+    )?.name || '';
 
   const makeParams = useCallback(
     (extra = {}, options = {}) => {
@@ -267,9 +283,75 @@ const ChannelObservability = () => {
     [customRange, filters, granularity, range],
   );
 
-  const handleViewStatus = useCallback((status) => {
-    setViewStatus((current) => ({ ...current, ...status }));
-  }, []);
+  const drillChannel = useCallback(
+    (channelId, context) => {
+      if (!channelId || !context?.group || !context.modelHash) return;
+      setReturnContext({
+        range,
+        customRange,
+        granularity,
+        queryKey,
+        makeParams,
+        dimension: context.dimension,
+        view: activeView,
+        filters,
+        scroll: sourceScrollState(),
+        focus: document.activeElement,
+      });
+      setFilters((current) => ({
+        ...current,
+        channelId: String(channelId),
+        group: context?.group || current.group,
+        [`${context.dimension}ModelHash`]: context.modelHash,
+        [`${context.dimension}ModelValue`]: context.modelHash,
+        stream: String(context.stream),
+      }));
+      if (context.start && context.end) {
+        setRange('custom');
+        setCustomRange([
+          new Date(context.start * 1000),
+          new Date(context.end * 1000),
+        ]);
+      }
+      setActiveView('failures');
+    },
+    [
+      activeView,
+      filters,
+      range,
+      customRange,
+      granularity,
+      queryKey,
+      makeParams,
+    ],
+  );
+
+  const statusIdentity = JSON.stringify([activeView, queryKey, refreshKey]);
+  const visibleStatus =
+    viewStatus.identity === statusIdentity
+      ? viewStatus
+      : { loading: false, error: '', meta: null, empty: false };
+  const handleViewStatus = useCallback(
+    (status) => {
+      setViewStatus({ ...status, identity: statusIdentity });
+    },
+    [statusIdentity],
+  );
+  const returnToSource = () => {
+    if (!returnContext) return;
+    setGranularity(returnContext.granularity);
+    setRange(returnContext.range);
+    setCustomRange(returnContext.customRange);
+    setFilters(returnContext.filters);
+    setActiveView(returnContext.view);
+    requestAnimationFrame(() => {
+      if (returnContext.scroll.node?.isConnected)
+        returnContext.scroll.node.scrollTop = returnContext.scroll.top;
+      else window.scrollTo(0, returnContext.scroll.top);
+      returnContext.focus?.focus({ preventScroll: true });
+    });
+    setReturnContext(null);
+  };
 
   const resetFilters = () => {
     setRange('today');
@@ -312,57 +394,27 @@ const ChannelObservability = () => {
     setCustomRange(value);
   };
 
-  const drillChannel = useCallback((channelId) => {
-    setFilters((current) => ({ ...current, channelId: String(channelId) }));
-    setActiveView('errors');
-  }, []);
-
-  const openHealth = useCallback((level) => {
-    setModelsHealth({
-      value: level === 'abnormal' || level === 'attention' ? level : '',
-      version: Date.now(),
-    });
-    setActiveView('models');
-  }, []);
-
-  const groupName =
-    filterOptions.groups.find((group) => group.code === filters.group)?.name ||
-    '';
-
-  const [queryStart] = resolveRange(range, customRange);
-  const qualityMessages = buildQualityMessages(
-    viewStatus.meta,
-    queryStart,
-    filters.dataOrigin,
-  );
   let freshness = t('已完成刷新');
-  if (viewStatus.loading) {
+  if (visibleStatus.loading) {
     freshness = t('正在刷新统计数据');
-  } else if (viewStatus.error) {
+  } else if (visibleStatus.error) {
     freshness = t('最近刷新失败');
   } else if (
-    viewStatus.meta?.last_flushed_at ||
-    viewStatus.meta?.generated_at
+    visibleStatus.meta?.last_flushed_at ||
+    visibleStatus.meta?.generated_at
   ) {
     freshness = t('数据更新于 {{time}}', {
       time: formatRelativeTime(
-        viewStatus.meta.last_flushed_at || viewStatus.meta.generated_at,
+        visibleStatus.meta.last_flushed_at || visibleStatus.meta.generated_at,
       ),
     });
   }
   let statusColor = 'green';
-  if (viewStatus.error) {
+  if (visibleStatus.error) {
     statusColor = 'red';
-  } else if (viewStatus.loading) {
+  } else if (visibleStatus.loading) {
     statusColor = 'blue';
   }
-
-  const commonViewProps = {
-    makeParams,
-    queryKey,
-    refreshKey,
-    onStatus: handleViewStatus,
-  };
 
   return (
     <main className='classic-console-page'>
@@ -386,11 +438,13 @@ const ChannelObservability = () => {
             </div>
           </div>
           <Space>
-            <Tag color={statusColor}>{freshness}</Tag>
+            {viewStatus.identity === statusIdentity && (
+              <Tag color={statusColor}>{freshness}</Tag>
+            )}
             <Button
               type='primary'
               icon={<RefreshCw size={16} />}
-              loading={viewStatus.loading}
+              loading={visibleStatus.loading}
               onClick={refresh}
             >
               {t('刷新')}
@@ -398,22 +452,25 @@ const ChannelObservability = () => {
           </Space>
         </div>
 
-        <div className='overflow-x-auto scrollbar-hide'>
+        <div className='scrollbar-hide overflow-x-auto'>
           <Tabs
             type='line'
             activeKey={activeView}
-            onChange={setActiveView}
+            onChange={(next) => {
+              setReturnContext(null);
+              setActiveView(next);
+            }}
             collapsible
             tabBarClassName='whitespace-nowrap'
             tabBarStyle={{ flexWrap: 'nowrap', overflowX: 'auto' }}
           >
-            <Tabs.TabPane tab={t('总览')} itemKey='overview' />
+            <Tabs.TabPane tab={t('Health overview')} itemKey='overview' />
             <Tabs.TabPane tab={t('模型与渠道')} itemKey='models' />
-            <Tabs.TabPane tab={t('失败分析')} itemKey='issues' />
+            <Tabs.TabPane tab={t('Failure analysis')} itemKey='issues' />
             <Tabs.TabPane tab={t('错误统计')} itemKey='errors' />
-            <Tabs.TabPane tab={t('状态码与失败')} itemKey='failures' />
-            <Tabs.TabPane tab={t('运维矩阵')} itemKey='operations' />
-            <Tabs.TabPane tab={t('主动探测')} itemKey='probe' />
+            <Tabs.TabPane tab={t('Raw failures')} itemKey='failures' />
+            <Tabs.TabPane tab={t('Operations matrix')} itemKey='operations' />
+            <Tabs.TabPane tab={t('Active probes')} itemKey='probe' />
             <Tabs.TabPane tab={t('速度监控')} itemKey='speed' />
           </Tabs>
         </div>
@@ -423,6 +480,7 @@ const ChannelObservability = () => {
             <Space wrap>
               {[
                 ['1h', '最近 1 小时'],
+                ['6h', 'Last 6 hours'],
                 ['24h', '最近 24 小时'],
                 ['today', '今天'],
                 ['yesterday', '昨天'],
@@ -609,92 +667,90 @@ const ChannelObservability = () => {
           </div>
         </Card>
 
-        {qualityMessages.length > 0 && activeView !== 'probe' && (
-          <Banner
-            className='mb-4'
-            type={
-              viewStatus.meta?.backfill?.status === 'failed'
-                ? 'danger'
-                : 'warning'
-            }
-            description={`${t('数据质量提示')}：${qualityMessages.map((message) => t(message)).join('；')}`}
+        {activeView === 'failures' && returnContext && (
+          <Button onClick={returnToSource}>{t('Back to source view')}</Button>
+        )}
+        {activeView !== 'probe' && (
+          <ImpactExplorer
+            key={statusIdentity}
+            tab={activeView}
+            range={range}
+            Button={Button}
+            load={loadImpact}
+            onStatus={handleViewStatus}
+            params={makeParams(
+              {
+                model_dimension:
+                  returnContext?.dimension ||
+                  (filters.upstreamModelHash ? 'upstream' : 'requested'),
+              },
+              {
+                includeOutcome: activeView === 'failures',
+                includeStatus: activeView === 'failures',
+              },
+            )}
           />
         )}
-
-        {activeView === 'overview' && (
-          <div className='flex flex-col gap-4'>
+        {(activeView === 'overview' || returnContext?.view === 'overview') && (
+          <div hidden={activeView !== 'overview'}>
             <HealthSummary
-              makeParams={makeParams}
+              makeParams={returnContext?.makeParams ?? makeParams}
               refreshKey={refreshKey}
-              onOpenHealth={openHealth}
+              onOpenHealth={(level) => {
+                setModelsHealth(level);
+                setActiveView('models');
+              }}
             />
-            <OverviewView {...commonViewProps} onViewChange={setActiveView} />
+            <OverviewView
+              makeParams={returnContext?.makeParams ?? makeParams}
+              queryKey={returnContext?.queryKey ?? queryKey}
+              refreshKey={refreshKey}
+              onViewChange={setActiveView}
+            />
             <ModelRankings
-              makeParams={makeParams}
+              makeParams={returnContext?.makeParams ?? makeParams}
               refreshKey={refreshKey}
               onDrillChannel={drillChannel}
             />
           </div>
         )}
-        {activeView === 'models' && (
-          <ModelsView
-            makeParams={makeParams}
-            queryKey={queryKey}
-            refreshKey={refreshKey}
-            range={range}
-            groupName={groupName}
-            onStatus={handleViewStatus}
-            healthPreset={modelsHealth}
-            onDrillChannel={drillChannel}
-          />
-        )}
-        {activeView === 'issues' && (
-          <IssuesView
-            makeParams={makeParams}
-            queryKey={queryKey}
-            refreshKey={refreshKey}
-            range={range}
-            groupName={groupName}
-            onDrillChannel={drillChannel}
-          />
-        )}
-        {activeView === 'errors' && (
-          <ErrorsView
-            makeParams={makeParams}
-            queryKey={queryKey}
-            refreshKey={refreshKey}
-            range={range}
-            groupName={groupName}
-            onDrillChannel={drillChannel}
-          />
-        )}
-        {activeView === 'failures' && (
-          <FailuresView
-            {...commonViewProps}
-            statusCode={filters.statusCode}
-            onClearStatusCode={() => updateFilter('statusCode', '')}
-          />
-        )}
-        {activeView === 'operations' && (
-          <OperationsView
-            {...commonViewProps}
-            retentionDays={retentionDays}
-            preset={null}
-          />
+        {(activeView === 'models' || returnContext?.view === 'models') && (
+          <div hidden={activeView !== 'models'}>
+            <ModelsView
+              makeParams={returnContext?.makeParams ?? makeParams}
+              queryKey={returnContext?.queryKey ?? queryKey}
+              refreshKey={refreshKey}
+              range={returnContext?.range ?? range}
+              groupName={groupName}
+              healthPreset={modelsHealth}
+              onDrillChannel={drillChannel}
+            />
+          </div>
         )}
         {activeView === 'probe' && (
           <ProbeView
             refreshKey={refreshKey}
             onStatus={handleViewStatus}
             channelId={filters.channelId}
+            group={filters.group}
             channelType={filters.channelType}
             requestedModel={filters.requestedModel}
           />
         )}
-        {activeView === 'speed' && <SpeedMonitorView key={refreshKey} />}
+        {activeView === 'speed' && (
+          <SpeedMonitorView
+            key={refreshKey}
+            onConfigSaved={() => setRefreshKey((value) => value + 1)}
+          />
+        )}
       </div>
     </main>
   );
 };
+
+async function loadImpact(url, signal) {
+  const response = await API.get(url, { signal, skipErrorHandler: true });
+  return response.data;
+}
 
 export default ChannelObservability;

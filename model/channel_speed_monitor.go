@@ -181,6 +181,15 @@ func EnsureChannelSpeedMonitorConfig() error {
 }
 
 func GetChannelSpeedMonitorConfig() (ChannelSpeedMonitorConfig, []ChannelSpeedMonitorScope, error) {
+	return readChannelSpeedMonitorConfig(true)
+}
+
+// 报表读取配置时不初始化持久化状态。
+func ReadChannelSpeedMonitorConfig() (ChannelSpeedMonitorConfig, []ChannelSpeedMonitorScope, error) {
+	return readChannelSpeedMonitorConfig(false)
+}
+
+func readChannelSpeedMonitorConfig(initialize bool) (ChannelSpeedMonitorConfig, []ChannelSpeedMonitorScope, error) {
 	if DB == nil {
 		return ChannelSpeedMonitorConfig{}, nil, errors.New("channel speed monitor database unavailable")
 	}
@@ -188,6 +197,9 @@ func GetChannelSpeedMonitorConfig() (ChannelSpeedMonitorConfig, []ChannelSpeedMo
 	if err := DB.Where("id = ?", ChannelSpeedMonitorConfigID).Take(&config).Error; err != nil {
 		if !errors.Is(err, gorm.ErrRecordNotFound) {
 			return ChannelSpeedMonitorConfig{}, nil, err
+		}
+		if !initialize {
+			return DefaultChannelSpeedMonitorConfig(), []ChannelSpeedMonitorScope{{Type: ChannelSpeedScopeAll}}, nil
 		}
 		if err := EnsureChannelSpeedMonitorConfig(); err != nil {
 			return ChannelSpeedMonitorConfig{}, nil, err

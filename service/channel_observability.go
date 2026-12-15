@@ -16,6 +16,7 @@ import (
 )
 
 const (
+	ChannelObservabilityImpact     = "impact"
 	ChannelObservabilityModels     = "model-performance"
 	ChannelObservabilityHealth     = "health"
 	ChannelObservabilityTrend      = "performance-trend"
@@ -30,6 +31,7 @@ type ChannelObservabilityQuery struct {
 	dto.ChannelAnalyticsQuery
 	Context                      context.Context
 	View                         string
+	Impact                       impactOptions
 	HealthLevel                  int
 	ChannelPage, ChannelPageSize int
 	HealthWindow                 dto.ChannelHealthWindow
@@ -64,6 +66,9 @@ func ParseChannelObservabilityQuery(values url.Values, endpoint string) (Channel
 func parseChannelObservabilityQueryAt(values url.Values, endpoint string, now int64) (ChannelObservabilityQuery, error) {
 	settings := channelMetricsEffectiveSetting()
 	seconds := int64(settings.BucketSeconds)
+	if endpoint == ChannelObservabilityImpact {
+		return parseImpact(values, now)
+	}
 	end, err := parseOptionalPositiveInt64(values.Get("end_timestamp"), now, "end_timestamp")
 	if err != nil {
 		return ChannelObservabilityQuery{}, err
@@ -72,6 +77,21 @@ func parseChannelObservabilityQueryAt(values url.Values, endpoint string, now in
 	healthEnd := floorTimestamp(end, seconds)
 	healthStart := floorTimestamp(healthEnd-int64(settings.HealthWindowMinutes)*60, seconds)
 	params := values
+	if endpoint == ChannelObservabilityModels && values.Get("closed") == "1" {
+		// 模型详情和榜单进入失败页时使用同一对已闭合的桶边界。
+		stableEnd := floorTimestamp(now-int64(settings.FlushIntervalSeconds)*2, seconds)
+		end = min(stableEnd, floorTimestamp(end, seconds))
+		start, parseErr := parseOptionalPositiveInt64(values.Get("start_timestamp"), end-86400, "start_timestamp")
+		if parseErr != nil {
+			return ChannelObservabilityQuery{}, parseErr
+		}
+		params = make(url.Values, len(values)+2)
+		for key, value := range values {
+			params[key] = value
+		}
+		params.Set("start_timestamp", strconv.FormatInt(max(start, ceilTimestamp(now-int64(settings.RetentionDays)*86400, seconds)), 10))
+		params.Set("end_timestamp", strconv.FormatInt(end, 10))
+	}
 	errorReport := endpoint == ChannelObservabilityIssues || endpoint == ChannelObservabilityErrors || endpoint == ChannelObservabilityErrorTrend
 	if endpoint == ChannelObservabilityHealth || (errorReport && values.Get("end_timestamp") == "") {
 		params = make(url.Values, len(values)+2)

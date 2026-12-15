@@ -54,12 +54,7 @@ import {
   ViewError,
   ViewSkeleton,
 } from './shared'
-import type {
-  AnalyticsFilters,
-  Coverage,
-  ErrorItem,
-  MatrixCell,
-} from './types'
+import type { AnalyticsFilters, Coverage, ErrorItem, MatrixCell } from './types'
 import { formatDateTime, formatInteger } from './utils'
 
 const ERROR_PAGE_SIZE = 12
@@ -84,11 +79,10 @@ function paramsFor(
 }
 
 export function ErrorsView({
-  filters,
+  filters: parentFilters,
   refreshKey,
   groupName,
   onReset,
-  onDrillChannel,
 }: {
   filters: AnalyticsFilters
   refreshKey: number
@@ -97,9 +91,17 @@ export function ErrorsView({
   onDrillChannel: (channelId: number, issueType: string) => void
 }) {
   const { t } = useTranslation()
+  const [focusChannel, focus] = useState('')
+  const filters = useMemo(
+    () =>
+      focusChannel
+        ? { ...parentFilters, channelId: focusChannel }
+        : parentFilters,
+    [parentFilters, focusChannel]
+  )
   const generationKey = useMemo(
-    () => analyticsGenerationKey(filters, refreshKey),
-    [filters, refreshKey]
+    () => analyticsGenerationKey(parentFilters, refreshKey),
+    [parentFilters, refreshKey]
   )
   const [mode, setMode] = useState<Mode>('errors')
   const [matrixMetric, setMatrixMetric] = useState<MatrixMetric>('count')
@@ -204,7 +206,8 @@ export function ErrorsView({
 
   const errorsQuery = useQuery({
     queryKey: ['channel-observability', 'errors', errorsParams, refreshKey],
-    queryFn: () => getErrors(new URLSearchParams(errorsParams)),
+    queryFn: ({ signal }) =>
+      getErrors(new URLSearchParams(errorsParams), signal),
     placeholderData: (previous) => previous,
   })
   const stale = errorsQuery.isPlaceholderData
@@ -215,7 +218,8 @@ export function ErrorsView({
       matrixParams,
       refreshKey,
     ],
-    queryFn: () => getErrors(new URLSearchParams(matrixParams)),
+    queryFn: ({ signal }) =>
+      getErrors(new URLSearchParams(matrixParams), signal),
     enabled: windowReady,
   })
   const unclassifiedQuery = useQuery({
@@ -255,11 +259,18 @@ export function ErrorsView({
       [],
     [matrixQuery.data]
   )
-  const matrixChannelIds = useMemo(() => {
+  const cardScope = JSON.stringify([matrixParams, mode])
+  const [cardOffset, setCardOffset] = useState({ scope: '', page: 1 })
+  const cardPage = cardOffset.scope === cardScope ? cardOffset.page : 1
+  const loadedIds = useMemo(() => {
     const ids = new Set<number>()
     matrixCells.forEach((cell) => cell.channel_id && ids.add(cell.channel_id))
-    return [...ids].slice(0, CHANNEL_CARD_LIMIT)
-  }, [matrixCells])
+    return mode === 'channels' ? [...ids] : []
+  }, [matrixCells, mode])
+  const matrixChannelIds = loadedIds.slice(
+    (cardPage - 1) * CHANNEL_CARD_LIMIT,
+    cardPage * CHANNEL_CARD_LIMIT
+  )
   const channelQueries = useQueries({
     queries: matrixChannelIds.map((channelId) => ({
       queryKey: [
@@ -287,7 +298,7 @@ export function ErrorsView({
             ).toString()
           )
         ),
-      enabled: windowReady,
+      enabled: windowReady && !stale,
     })),
   })
 
@@ -310,7 +321,13 @@ export function ErrorsView({
       />
     )
   }
-  if (!stale && !errors.length && matrixCells.length === 0) {
+  if (
+    !stale &&
+    !errors.length &&
+    matrixCells.length === 0 &&
+    errorsQuery.data &&
+    matrixQuery.data
+  ) {
     return (
       <ViewEmpty
         reset={onReset}
@@ -324,7 +341,8 @@ export function ErrorsView({
     errorsQuery.data?.coverage ?? matrixQuery.data?.coverage
   const coverageInfo = coverageMeta(coverage, t)
   const actualStart =
-    insightWindow?.start ?? (stale ? undefined : errorsQuery.data?.start_timestamp)
+    insightWindow?.start ??
+    (stale ? undefined : errorsQuery.data?.start_timestamp)
   const actualEnd =
     insightWindow?.end ?? (stale ? undefined : errorsQuery.data?.end_timestamp)
   const fingerprints = [...new Set(matrixCells.map((cell) => cell.fingerprint))]
@@ -343,10 +361,11 @@ export function ErrorsView({
   )
   const errorSeed = (fingerprint: string): ErrorItem | undefined =>
     errors.find((item) => item.fingerprint === fingerprint)
-  const matrixTotal = matrixQuery.data?.matrix_axis?.total ?? matrixCells.length
+  const matrixTotal = matrixQuery.data?.matrix_axis?.total ?? 0
   const matrixPages = Math.max(1, Math.ceil(matrixTotal / MATRIX_PAGE_SIZE))
 
   const resetPaging = () => {
+    setSelected(null)
     setPage(1)
     setMatrixPage(1)
     setRecordPage(1)
@@ -367,6 +386,16 @@ export function ErrorsView({
   return (
     <div className='flex min-w-0 flex-col gap-3 sm:gap-4'>
       {stale && <TransitionNotice t={t} />}
+      {focusChannel && (
+        <Button
+          onClick={() => {
+            focus('')
+            resetPaging()
+          }}
+        >
+          #{focusChannel} · {t('Back')}
+        </Button>
+      )}
       <QualityNotice meta={errorsQuery.data?.meta ?? matrixQuery.data?.meta} />
       <Card size='sm' className='shadow-none'>
         <CardHeader className='bg-muted/20 gap-3 border-b'>
@@ -391,7 +420,11 @@ export function ErrorsView({
               {t('Problem type')}
               <Select
                 items={[
-                  { value: '', label: t('All problem types') },
+                  { value: 'all', label: t('All problem types') },
+                  {
+                    value: 'transport_error',
+                    label: issueLabel('transport_error', t),
+                  },
                   { value: 'timeout', label: issueLabel('timeout', t) },
                   { value: 'rate_limit', label: issueLabel('rate_limit', t) },
                   {
@@ -406,13 +439,22 @@ export function ErrorsView({
                     value: 'stream_interrupted',
                     label: issueLabel('stream_interrupted', t),
                   },
-                  { value: 'protocol_error', label: issueLabel('protocol_error', t) },
-                  { value: 'client_error', label: issueLabel('client_error', t) },
+                  {
+                    value: 'protocol_error',
+                    label: issueLabel('protocol_error', t),
+                  },
+                  {
+                    value: 'client_error',
+                    label: issueLabel('client_error', t),
+                  },
                   {
                     value: 'client_cancelled',
                     label: issueLabel('client_cancelled', t),
                   },
-                  { value: 'gateway_error', label: issueLabel('gateway_error', t) },
+                  {
+                    value: 'gateway_error',
+                    label: issueLabel('gateway_error', t),
+                  },
                   { value: 'unknown', label: issueLabel('unknown', t) },
                 ]}
                 value={issueType || 'all'}
@@ -426,8 +468,15 @@ export function ErrorsView({
                 </SelectTrigger>
                 <SelectContent alignItemWithTrigger={false}>
                   <SelectGroup>
-                    <SelectItem value='all'>{t('All problem types')}</SelectItem>
-                    <SelectItem value='timeout'>{issueLabel('timeout', t)}</SelectItem>
+                    <SelectItem value='all'>
+                      {t('All problem types')}
+                    </SelectItem>
+                    <SelectItem value='transport_error'>
+                      {issueLabel('transport_error', t)}
+                    </SelectItem>
+                    <SelectItem value='timeout'>
+                      {issueLabel('timeout', t)}
+                    </SelectItem>
                     <SelectItem value='rate_limit'>
                       {issueLabel('rate_limit', t)}
                     </SelectItem>
@@ -452,7 +501,9 @@ export function ErrorsView({
                     <SelectItem value='gateway_error'>
                       {issueLabel('gateway_error', t)}
                     </SelectItem>
-                    <SelectItem value='unknown'>{issueLabel('unknown', t)}</SelectItem>
+                    <SelectItem value='unknown'>
+                      {issueLabel('unknown', t)}
+                    </SelectItem>
                   </SelectGroup>
                 </SelectContent>
               </Select>
@@ -478,9 +529,7 @@ export function ErrorsView({
           <CoverageSummary coverage={coverage} t={t} />
           <p className='text-muted-foreground mt-2 text-xs'>
             {t('Statistical window: {{start}} – {{end}}', {
-              start: actualStart
-                ? formatDateTime(actualStart)
-                : t('unknown'),
+              start: actualStart ? formatDateTime(actualStart) : t('unknown'),
               end: actualEnd ? formatDateTime(actualEnd) : t('unknown'),
             })}
             {' · '}
@@ -534,14 +583,10 @@ export function ErrorsView({
                     </thead>
                     <tbody>
                       {fingerprints.map((fingerprint) => {
-                        const rowCells = matrixCells.filter(
+                        const seed = matrixCells.find(
                           (cell) => cell.fingerprint === fingerprint
                         )
-                        const seed = rowCells[0]
-                        const total = rowCells.reduce(
-                          (sum, cell) => sum + (cell.count || 0),
-                          0
-                        )
+                        const total = seed?.error_denominator
                         return (
                           <tr key={fingerprint}>
                             <td>
@@ -567,7 +612,10 @@ export function ErrorsView({
                               )
                               if (!cell) {
                                 return (
-                                  <td key={channelId} className='cq-num cq-cell-missing'>
+                                  <td
+                                    key={channelId}
+                                    className='cq-num cq-cell-missing'
+                                  >
                                     <span className='cq-cell'>
                                       <strong>{t('Not loaded')}</strong>
                                       <small>{t('unknown')}</small>
@@ -576,7 +624,8 @@ export function ErrorsView({
                                 )
                               }
                               const share =
-                                cell.error_denominator && cell.error_denominator > 0
+                                cell.error_denominator &&
+                                cell.error_denominator > 0
                                   ? cell.count / cell.error_denominator
                                   : null
                               return (
@@ -585,7 +634,10 @@ export function ErrorsView({
                                     type='button'
                                     className='cq-cell'
                                     onClick={() =>
-                                      openError(fingerprint, errorSeed(fingerprint))
+                                      openError(
+                                        fingerprint,
+                                        errorSeed(fingerprint)
+                                      )
                                     }
                                   >
                                     <strong>
@@ -604,7 +656,9 @@ export function ErrorsView({
                                 </td>
                               )
                             })}
-                            <td className='cq-num'>{formatInteger(total)}</td>
+                            <td className='cq-num'>
+                              {total == null ? '—' : formatInteger(total)}
+                            </td>
                           </tr>
                         )
                       })}
@@ -693,20 +747,25 @@ export function ErrorsView({
                   <div className='cq-card-head'>
                     <div className='min-w-0'>
                       <h3 className='break-words'>
-                        {item.error_summary || item.error_code || t('Recorded error')}
+                        {item.error_summary ||
+                          item.error_code ||
+                          t('Recorded error')}
                       </h3>
                       <p className='cq-code text-muted-foreground'>
                         {item.error_code || '—'} ·{' '}
                         {shortenFingerprint(item.fingerprint)}
                       </p>
                     </div>
-                    <Badge variant='outline'>{issueLabel(item.issue_type, t)}</Badge>
+                    <Badge variant='outline'>
+                      {issueLabel(item.issue_type, t)}
+                    </Badge>
                   </div>
                   <div className='cq-error-stat'>
                     <strong>{formatInteger(item.count)}</strong>
                     <span>{t('recorded times')}</span>
                     <span className='text-muted-foreground'>
-                      {t('Share of all failures')} {formatRatio(item.failure_share)}
+                      {t('Share of all failures')}{' '}
+                      {formatRatio(item.failure_share)}
                     </span>
                   </div>
                   <p className='cq-sub'>
@@ -750,9 +809,35 @@ export function ErrorsView({
               'Each card is one channel. Ratios use that channel’s attempts as the denominator; client-side causes are not treated as upstream failures.'
             )}
           </p>
+          <PageControls
+            page={matrixPage}
+            pageSize={MATRIX_PAGE_SIZE}
+            total={matrixTotal}
+            onPage={setMatrixPage}
+            t={t}
+          />
+          {loadedIds.length > CHANNEL_CARD_LIMIT && (
+            <PageControls
+              page={cardPage}
+              pageSize={CHANNEL_CARD_LIMIT}
+              total={loadedIds.length}
+              onPage={(page) => setCardOffset({ page, scope: cardScope })}
+              t={t}
+            />
+          )}
           <div className='cq-cards'>
             {channelQueries.map((result, index) => {
               const channelId = matrixChannelIds[index]
+              if (result.error) {
+                return (
+                  <Button key={channelId} onClick={() => void result.refetch()}>
+                    #{channelId} · {t('Retry')}
+                  </Button>
+                )
+              }
+              if (!result.data) {
+                return <span key={channelId}>{t('Loading')}</span>
+              }
               const items = result.data?.items ?? []
               const first = items[0]
               const attemptDenominator = first?.attempt_denominator ?? null
@@ -768,7 +853,8 @@ export function ErrorsView({
                       <p className='text-muted-foreground text-xs'>
                         {t('{{count}} error types recorded', {
                           count: items.length,
-                        })}
+                        })}{' '}
+                        / {result.data.total}
                       </p>
                     </div>
                     <Badge variant='outline'>
@@ -782,7 +868,10 @@ export function ErrorsView({
                   <div className='cq-error-stat'>
                     <strong>
                       {formatRatio(
-                        attemptDenominator
+                        attemptDenominator &&
+                          result.data.coverage?.complete &&
+                          result.data.total === items.length &&
+                          !first?.low_sample
                           ? recorded / attemptDenominator
                           : null
                       )}
@@ -790,18 +879,19 @@ export function ErrorsView({
                     <span>{t('Recorded error rate')}</span>
                   </div>
                   <p className='cq-sub'>
-                    {t('{{recorded}} recorded / {{attempts}} channel attempts', {
-                      recorded,
-                      attempts: attemptDenominator ?? '—',
-                    })}
+                    {t(
+                      '{{recorded}} recorded / {{attempts}} channel attempts',
+                      {
+                        recorded,
+                        attempts: attemptDenominator ?? '—',
+                      }
+                    )}
                   </p>
                   {items.map((item) => (
                     <div className='cq-kv' key={item.fingerprint}>
                       <span>
                         {item.error_summary || item.error_code}
-                        <small>
-                          {issueLabel(item.issue_type, t)}
-                        </small>
+                        <small>{issueLabel(item.issue_type, t)}</small>
                       </span>
                       <button
                         type='button'
@@ -810,7 +900,8 @@ export function ErrorsView({
                           openError(item.fingerprint, item, channelId)
                         }
                       >
-                        {item.count} · {formatRatio(item.channel_incidence_rate)}
+                        {item.count} ·{' '}
+                        {formatRatio(item.channel_incidence_rate)}
                       </button>
                     </div>
                   ))}
@@ -828,11 +919,13 @@ export function ErrorsView({
                       size='sm'
                       onClick={() => {
                         if (!stale && channelId) {
-                          onDrillChannel(channelId, issueType || 'unknown')
+                          focus(String(channelId))
+                          setMode('errors')
+                          resetPaging()
                         }
                       }}
                     >
-                      {t('Open in failure analysis')}
+                      {t('By error')}
                     </Button>
                   </div>
                 </article>
@@ -849,6 +942,7 @@ export function ErrorsView({
 
       {activeSelected && !stale && (
         <ErrorDetail
+          key={activeSelected.fingerprint}
           fingerprint={activeSelected.fingerprint}
           seed={activeSelected.seed}
           filters={filters}
@@ -893,7 +987,12 @@ export function ErrorsView({
                 {t('Loading records…')}
               </p>
             )}
-            {!unclassifiedQuery.isLoading && unclassifiedItems.length === 0 && (
+            {unclassifiedQuery.error && (
+              <Button onClick={() => void unclassifiedQuery.refetch()}>
+                {t('Retry')}
+              </Button>
+            )}
+            {unclassifiedQuery.data && unclassifiedItems.length === 0 && (
               <p className='text-muted-foreground p-4 text-sm'>
                 {t('No unclassified historical failure is available.')}
               </p>
@@ -922,7 +1021,7 @@ export function ErrorsView({
                               {record.requested_model || record.upstream_model}
                             </small>
                           </td>
-                          <td>{record.outcome || '—'}</td>
+                          <td>{record.outcome ? t(record.outcome) : '—'}</td>
                           <td className='cq-wrap'>
                             {record.error_summary || '—'}
                           </td>

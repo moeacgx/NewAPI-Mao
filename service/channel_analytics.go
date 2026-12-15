@@ -792,7 +792,7 @@ func GetChannelAnalyticsFilters() (dto.ChannelAnalyticsFiltersResponse, error) {
 		return dto.ChannelAnalyticsFiltersResponse{}, err
 	}
 	setting := channelMetricsEffectiveSetting()
-	var channels []model.Channel
+	var channels []*model.Channel
 	if err := model.DB.Omit("key").Order("name ASC").Find(&channels).Error; err != nil {
 		return dto.ChannelAnalyticsFiltersResponse{}, err
 	}
@@ -827,6 +827,23 @@ func GetChannelAnalyticsFilters() (dto.ChannelAnalyticsFiltersResponse, error) {
 			name = code
 		}
 		groups = append(groups, dto.ChannelAnalyticsFilterGroup{Code: code, Name: name})
+	}
+	// 探测允许选择尚无历史指标的渠道绑定分组，显示名与筛选标识分开传递。
+	for len(channels) > 0 {
+		n := min(len(channels), 500)
+		if err := model.HydrateChannelGroupBindings(model.DB, channels[:n]); err != nil {
+			return dto.ChannelAnalyticsFiltersResponse{}, err
+		}
+		for _, channel := range channels[:n] {
+			for _, group := range channel.GroupDetails {
+				if _, ok := seenGroups[group.Code]; ok || group.Code == "" || group.Code == "__other__" {
+					continue
+				}
+				seenGroups[group.Code] = struct{}{}
+				groups = append(groups, dto.ChannelAnalyticsFilterGroup{Code: group.Code, Name: group.Name})
+			}
+		}
+		channels = channels[n:]
 	}
 	requestedRows, err := model.GetChannelMetricModelOptions(model.LOG_DB, setting.BucketLevel, false, 1000)
 	if err != nil {

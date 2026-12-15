@@ -3,6 +3,7 @@ package model
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -90,6 +91,15 @@ type ChannelMetricBucket struct {
 	OutputTokens             int64 `json:"output_tokens" gorm:"not null;default:0"`
 	CacheReadTokens          int64 `json:"cache_read_tokens" gorm:"not null;default:0"`
 	CacheWriteTokens         int64 `json:"cache_write_tokens" gorm:"not null;default:0"`
+	CacheUsageInput          int64 `gorm:"not null;default:0"`
+	CacheUsageOutput         int64 `gorm:"not null;default:0"`
+	CacheUsageWrite          int64 `gorm:"not null;default:0"`
+	CacheUsagePairedInput    int64 `gorm:"not null;default:0"`
+	CacheUsagePairedRead     int64 `gorm:"not null;default:0"`
+	CacheUsageInputCount     int64 `gorm:"not null;default:0"`
+	CacheUsageOutputCount    int64 `gorm:"not null;default:0"`
+	CacheUsageWriteCount     int64 `gorm:"not null;default:0"`
+	CacheUsagePairCount      int64 `gorm:"not null;default:0"`
 	ChargedQuota             int64 `json:"charged_quota" gorm:"not null;default:0"`
 	ChargedMicroUsd          int64 `json:"charged_micro_usd" gorm:"not null;default:0"`
 	LatencySumMs             int64 `json:"latency_sum_ms" gorm:"not null;default:0"`
@@ -314,9 +324,7 @@ func ChannelAnalyticsLogDBSupported(db *gorm.DB) bool {
 	}
 }
 
-// ChannelAnalyticsLogDBReady is intentionally read-only. Non-master processes
-// can call it before the migration owner has created the facts without racing
-// AutoMigrate in multiple processes.
+// ChannelAnalyticsLogDBReady 只检查基础表。混部时缓存列可降级，非主节点不执行迁移。
 func ChannelAnalyticsLogDBReady(db *gorm.DB) bool {
 	if !ChannelAnalyticsLogDBSupported(db) {
 		return false
@@ -325,6 +333,44 @@ func ChannelAnalyticsLogDBReady(db *gorm.DB) bool {
 		db.Migrator().HasTable(&ChannelFailureEvent{}) &&
 		db.Migrator().HasTable(&ChannelMetricFlush{}) &&
 		db.Migrator().HasTable(&ChannelMetricBackfillJob{})
+}
+
+var channelMetricCacheColumns = []string{
+	"cache_usage_input", "cache_usage_output", "cache_usage_write",
+	"cache_usage_paired_input", "cache_usage_paired_read", "cache_usage_input_count",
+	"cache_usage_output_count", "cache_usage_write_count", "cache_usage_pair_count",
+}
+
+// 每个批次或报表只读一次列名。迁移中只要有一列缺失就整组降级，下一次重新判断。
+func channelMetricCacheColumnsReady(db *gorm.DB) (bool, error) {
+	db = db.Session(&gorm.Session{NewDB: true})
+	if db.Dialector.Name() == string(common.DatabaseTypePostgreSQL) {
+		// PostgreSQL 加列会改变 SELECT * 的预编译结果类型。按当前搜索路径定位表，始终只返回一个计数。
+		var count int64
+		err := channelMetricPostgresCacheColumnsQuery(db).Count(&count).Error
+		return count == int64(len(channelMetricCacheColumns)), err
+	}
+	rows, err := db.Model(&ChannelMetricBucket{}).Select("*").Limit(0).Rows()
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	columns, err := rows.Columns()
+	if err != nil {
+		return false, err
+	}
+	for _, name := range channelMetricCacheColumns {
+		if !slices.Contains(columns, name) {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+func channelMetricPostgresCacheColumnsQuery(db *gorm.DB) *gorm.DB {
+	return db.Table("pg_catalog.pg_attribute").
+		Where("attrelid = pg_catalog.to_regclass(?) AND attnum > 0 AND NOT attisdropped", ChannelMetricBucket{}.TableName()).
+		Where("attname IN ?", channelMetricCacheColumns)
 }
 
 // MigrateChannelAnalyticsLogDB only creates facts on the final selected log
@@ -391,14 +437,8 @@ func FlushChannelMetrics(db *gorm.DB, flush *ChannelMetricFlush, buckets []Chann
 			return nil
 		}
 
-		for i := range buckets {
-			bucket := buckets[i]
-			if err := normalizeAndVerifyChannelMetricBucket(tx, &bucket); err != nil {
-				return fmt.Errorf("channel metric bucket %d: %w", i, err)
-			}
-			if err := upsertChannelMetricBucketIncrement(tx, &bucket); err != nil {
-				return err
-			}
+		if err := incrementChannelMetricBuckets(tx, buckets); err != nil {
+			return err
 		}
 		if err := InsertChannelFailureEvents(tx, failures); err != nil {
 			return err
@@ -414,19 +454,39 @@ func UpsertChannelMetricBucketIncrement(db *gorm.DB, bucket *ChannelMetricBucket
 	if db == nil || bucket == nil {
 		return ErrChannelMetricInvalidBatch
 	}
-	copyBucket := *bucket
-	if err := normalizeAndVerifyChannelMetricBucket(db, &copyBucket); err != nil {
-		return err
-	}
-	return upsertChannelMetricBucketIncrement(db, &copyBucket)
+	return incrementChannelMetricBuckets(db, []ChannelMetricBucket{*bucket})
 }
 
-func upsertChannelMetricBucketIncrement(db *gorm.DB, bucket *ChannelMetricBucket) error {
-	bucket.Id = 0
-	return db.Clauses(clause.OnConflict{
-		Columns:   []clause.Column{{Name: "bucket_level"}, {Name: "bucket_ts"}, {Name: "dimension_hash"}},
-		DoUpdates: clause.Assignments(channelMetricIncrementAssignments(bucket)),
-	}).Create(bucket).Error
+func incrementChannelMetricBuckets(db *gorm.DB, buckets []ChannelMetricBucket) error {
+	if len(buckets) == 0 {
+		return nil
+	}
+	cacheReady, err := channelMetricCacheColumnsReady(db)
+	if err != nil {
+		return err
+	}
+	for i := range buckets {
+		bucket := buckets[i]
+		if err := normalizeAndVerifyChannelMetricBucket(db, &bucket); err != nil {
+			return fmt.Errorf("channel metric bucket %d: %w", i, err)
+		}
+		bucket.Id = 0
+		assignments := channelMetricIncrementAssignments(&bucket)
+		insert := db
+		if !cacheReady {
+			insert = db.Omit(channelMetricCacheColumns...)
+			for _, column := range channelMetricCacheColumns {
+				delete(assignments, column)
+			}
+		}
+		if err := insert.Clauses(clause.OnConflict{
+			Columns:   []clause.Column{{Name: "bucket_level"}, {Name: "bucket_ts"}, {Name: "dimension_hash"}},
+			DoUpdates: clause.Assignments(assignments),
+		}).Create(&bucket).Error; err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // UpsertChannelMetricBucketOverwrite 仅用于降采样或指定时间窗重算，不会与实时增量语义混用。
@@ -439,9 +499,19 @@ func UpsertChannelMetricBucketOverwrite(db *gorm.DB, bucket *ChannelMetricBucket
 		return err
 	}
 	copyBucket.Id = 0
+	cacheReady, err := channelMetricCacheColumnsReady(db)
+	if err != nil {
+		return err
+	}
+	columns := channelMetricOverwriteColumns
+	if cacheReady {
+		columns = slices.Concat(columns, channelMetricCacheColumns)
+	} else {
+		db = db.Omit(channelMetricCacheColumns...)
+	}
 	return db.Clauses(clause.OnConflict{
 		Columns:   []clause.Column{{Name: "bucket_level"}, {Name: "bucket_ts"}, {Name: "dimension_hash"}},
-		DoUpdates: clause.AssignmentColumns(channelMetricOverwriteColumns),
+		DoUpdates: clause.AssignmentColumns(columns),
 	}).Create(&copyBucket).Error
 }
 
@@ -570,6 +640,9 @@ func channelMetricIncrementAssignments(bucket *ChannelMetricBucket) map[string]i
 		"cache_hit_request_count": bucket.CacheHitRequestCount, "input_tokens_total": bucket.InputTokensTotal,
 		"uncached_input_tokens": bucket.UncachedInputTokens, "output_tokens": bucket.OutputTokens,
 		"cache_read_tokens": bucket.CacheReadTokens, "cache_write_tokens": bucket.CacheWriteTokens,
+		"cache_usage_input": bucket.CacheUsageInput, "cache_usage_output": bucket.CacheUsageOutput, "cache_usage_write": bucket.CacheUsageWrite,
+		"cache_usage_paired_input": bucket.CacheUsagePairedInput, "cache_usage_paired_read": bucket.CacheUsagePairedRead,
+		"cache_usage_input_count": bucket.CacheUsageInputCount, "cache_usage_output_count": bucket.CacheUsageOutputCount, "cache_usage_write_count": bucket.CacheUsageWriteCount, "cache_usage_pair_count": bucket.CacheUsagePairCount,
 		"charged_quota": bucket.ChargedQuota, "charged_micro_usd": bucket.ChargedMicroUsd,
 		"latency_sum_ms": bucket.LatencySumMs, "latency_count": bucket.LatencyCount,
 		"ttft_sum_ms": bucket.TtftSumMs, "ttft_count": bucket.TtftCount,

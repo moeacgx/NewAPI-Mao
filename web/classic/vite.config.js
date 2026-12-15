@@ -27,6 +27,7 @@ const { vitePluginSemi } = pkg;
 // https://vitejs.dev/config/
 export default defineConfig(({ command }) => ({
   resolve: {
+    dedupe: ['react', 'react-dom', 'react-i18next'],
     alias: {
       '@': path.resolve(__dirname, './src'),
     },

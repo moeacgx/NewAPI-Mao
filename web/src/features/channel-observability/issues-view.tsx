@@ -9,14 +9,7 @@ License, or (at your option) any later version.
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import {
-  Bar,
-  BarChart,
-  CartesianGrid,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from 'recharts'
+import { Bar, BarChart, CartesianGrid, Tooltip, XAxis, YAxis } from 'recharts'
 
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -41,12 +34,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 
-import {
-  createAnalyticsParams,
-  getFailures,
-  getIssues,
-} from './api'
-import { coverageMeta, formatRatio, issueLabel, ratioAvailable, statusSemantics } from './insights'
+import { createAnalyticsParams, getFailures, getIssues } from './api'
 import {
   analyticsGenerationKey,
   hasResolvedWindow,
@@ -55,6 +43,13 @@ import {
   windowExtra,
 } from './insight-window'
 import {
+  coverageMeta,
+  formatRatio,
+  issueLabel,
+  ratioAvailable,
+  statusSemantics,
+} from './insights'
+import {
   PageControls,
   QualityNotice,
   TransitionNotice,
@@ -62,11 +57,7 @@ import {
   ViewError,
   ViewSkeleton,
 } from './shared'
-import type {
-  AnalyticsFilters,
-  FailureItem,
-  IssueItem,
-} from './types'
+import type { AnalyticsFilters, FailureItem, IssueItem } from './types'
 import { formatDateTime, formatInteger } from './utils'
 
 const PAGE_SIZE = 30
@@ -158,7 +149,12 @@ export function IssuesView({
     [filters, insightWindow, issueType, omitWindow, page, sort]
   )
   const typesQuery = useQuery({
-    queryKey: ['channel-observability', 'issues-types', typesParams, refreshKey],
+    queryKey: [
+      'channel-observability',
+      'issues-types',
+      typesParams,
+      refreshKey,
+    ],
     queryFn: () => getIssues(new URLSearchParams(typesParams)),
     enabled: windowReady,
   })
@@ -198,10 +194,10 @@ export function IssuesView({
   const selected = useMemo(
     () =>
       channelItems.find((item) => item.channel_id === selectedChannelId) ??
-      (selectedChannelId === null ? null : channelItems[0] ?? null),
+      null,
     [channelItems, selectedChannelId]
   )
-  const activeChannelId = selected?.channel_id ?? selectedChannelId
+  const activeChannelId = selected?.channel_id ?? null
 
   const modelsParams = useMemo(
     () =>
@@ -294,11 +290,12 @@ export function IssuesView({
     (left, right) => right.count - left.count
   )
   const rateRanked = [...channelItems]
-    .filter((item) => !item.low_sample && ratioAvailable(item.channel_incidence_rate))
+    .filter(
+      (item) => !item.low_sample && ratioAvailable(item.channel_incidence_rate)
+    )
     .sort(
       (left, right) =>
-        (right.channel_incidence_rate ?? 0) -
-        (left.channel_incidence_rate ?? 0)
+        (right.channel_incidence_rate ?? 0) - (left.channel_incidence_rate ?? 0)
     )
   const lowSample = channelItems.filter(
     (item) => item.low_sample || !ratioAvailable(item.channel_incidence_rate)
@@ -308,9 +305,11 @@ export function IssuesView({
   const coverage = channelsQuery.data?.coverage
   const coverageInfo = coverageMeta(coverage, t)
   const windowStart =
-    insightWindow?.start ?? (stale ? undefined : channelsQuery.data?.start_timestamp)
+    insightWindow?.start ??
+    (stale ? undefined : channelsQuery.data?.start_timestamp)
   const windowEnd =
-    insightWindow?.end ?? (stale ? undefined : channelsQuery.data?.end_timestamp)
+    insightWindow?.end ??
+    (stale ? undefined : channelsQuery.data?.end_timestamp)
   const chartData = typeItems
     .filter((item) => item.issue_type !== 'client_cancelled')
     .map((item) => ({
@@ -378,12 +377,18 @@ export function IssuesView({
                     value: 'protocol_error',
                     label: issueLabel('protocol_error', t),
                   },
-                  { value: 'client_error', label: issueLabel('client_error', t) },
+                  {
+                    value: 'client_error',
+                    label: issueLabel('client_error', t),
+                  },
                   {
                     value: 'client_cancelled',
                     label: issueLabel('client_cancelled', t),
                   },
-                  { value: 'gateway_error', label: issueLabel('gateway_error', t) },
+                  {
+                    value: 'gateway_error',
+                    label: issueLabel('gateway_error', t),
+                  },
                   { value: 'unknown', label: issueLabel('unknown', t) },
                 ]}
                 value={issueType}
@@ -394,7 +399,9 @@ export function IssuesView({
                 </SelectTrigger>
                 <SelectContent alignItemWithTrigger={false}>
                   <SelectGroup>
-                    <SelectItem value='timeout'>{issueLabel('timeout', t)}</SelectItem>
+                    <SelectItem value='timeout'>
+                      {issueLabel('timeout', t)}
+                    </SelectItem>
                     <SelectItem value='rate_limit'>
                       {issueLabel('rate_limit', t)}
                     </SelectItem>
@@ -422,7 +429,9 @@ export function IssuesView({
                     <SelectItem value='gateway_error'>
                       {issueLabel('gateway_error', t)}
                     </SelectItem>
-                    <SelectItem value='unknown'>{issueLabel('unknown', t)}</SelectItem>
+                    <SelectItem value='unknown'>
+                      {issueLabel('unknown', t)}
+                    </SelectItem>
                   </SelectGroup>
                 </SelectContent>
               </Select>
@@ -439,7 +448,9 @@ export function IssuesView({
                   { value: 'last_seen_at', label: t('Most recent') },
                 ]}
                 value={sort}
-                onValueChange={(value) => value && changeSort(value as SortMode)}
+                onValueChange={(value) =>
+                  value && changeSort(value as SortMode)
+                }
               >
                 <SelectTrigger className='h-9 min-w-40'>
                   <SelectValue />
@@ -458,7 +469,9 @@ export function IssuesView({
               </Select>
             </label>
             <Badge variant='outline'>{groupName || t('All groups')}</Badge>
-            <Badge variant={coverageInfo.tone === 'good' ? 'secondary' : 'outline'}>
+            <Badge
+              variant={coverageInfo.tone === 'good' ? 'secondary' : 'outline'}
+            >
               {coverageInfo.label}
             </Badge>
           </div>
@@ -480,21 +493,25 @@ export function IssuesView({
                 {t(
                   '{{channel}} produced the most recorded {{type}}: {{count}} times.',
                   {
-                    channel: topByCount.channel_name || `#${topByCount.channel_id}`,
+                    channel:
+                      topByCount.channel_name || `#${topByCount.channel_id}`,
                     type: issueLabel(issueType, t),
                     count: formatInteger(topByCount.count),
                   }
                 )}
               </p>
             ) : (
-              <p>{t('No recorded failures of this type in the current range.')}</p>
+              <p>
+                {t('No recorded failures of this type in the current range.')}
+              </p>
             )}
             {topByRate ? (
               <p>
                 {t(
                   '{{channel}} has the highest channel incidence rate: {{rate}} ({{count}} / {{attempts}} attempts).',
                   {
-                    channel: topByRate.channel_name || `#${topByRate.channel_id}`,
+                    channel:
+                      topByRate.channel_name || `#${topByRate.channel_id}`,
                     rate: formatRatio(topByRate.channel_incidence_rate),
                     count: formatInteger(topByRate.count),
                     attempts: formatInteger(topByRate.attempt_denominator ?? 0),
@@ -622,7 +639,9 @@ export function IssuesView({
                       <Button
                         variant='link'
                         size='sm'
-                        onClick={() => item.channel_id && selectChannel(item.channel_id)}
+                        onClick={() =>
+                          item.channel_id && selectChannel(item.channel_id)
+                        }
                       >
                         {t('View models and records')}
                       </Button>
@@ -682,7 +701,9 @@ function RankingPanel({
 }) {
   const maximum = Math.max(
     1,
-    ...items.map((item) => (metric === 'count' ? item.count : (item.channel_incidence_rate ?? 0) * 100))
+    ...items.map((item) =>
+      metric === 'count' ? item.count : (item.channel_incidence_rate ?? 0) * 100
+    )
   )
   return (
     <Card size='sm' className='min-w-0 shadow-none'>
@@ -721,7 +742,9 @@ function RankingPanel({
                 <span className='cq-track'>
                   <span
                     className={`cq-bar ${metric === 'count' ? '' : 'cq-bar-warn'}`}
-                    style={{ width: `${Math.max(2, (value / maximum) * 100)}%` }}
+                    style={{
+                      width: `${Math.max(2, (value / maximum) * 100)}%`,
+                    }}
                   />
                 </span>
               </button>
@@ -778,10 +801,13 @@ function ChannelIssueDetail({
   onDrillChannel: (channelId: number, issueType: string) => void
   t: ReturnType<typeof useTranslation>['t']
 }) {
-  const stageCounts = records.reduce<Record<string, number>>((counts, record) => {
-    counts[record.error_stage] = (counts[record.error_stage] || 0) + 1
-    return counts
-  }, {})
+  const stageCounts = records.reduce<Record<string, number>>(
+    (counts, record) => {
+      counts[record.error_stage] = (counts[record.error_stage] || 0) + 1
+      return counts
+    },
+    {}
+  )
   const mainStage = Object.entries(stageCounts).sort(
     (left, right) => right[1] - left[1]
   )[0]
@@ -836,9 +862,7 @@ function ChannelIssueDetail({
             'Counts come from saved failure records; a low denominator is not evidence of channel health.'
           )}
         </p>
-        <h3 className='text-sm font-semibold'>
-          {t('Model distribution')}
-        </h3>
+        <h3 className='text-sm font-semibold'>{t('Model distribution')}</h3>
         <div className='cq-table-wrap'>
           <table className='cq-table'>
             <thead>
@@ -878,7 +902,9 @@ function ChannelIssueDetail({
         </div>
         <h3 className='text-sm font-semibold'>{t('Failure records')}</h3>
         {recordsLoading && (
-          <p className='text-muted-foreground text-sm'>{t('Loading records…')}</p>
+          <p className='text-muted-foreground text-sm'>
+            {t('Loading records…')}
+          </p>
         )}
         {!recordsLoading && records.length === 0 && (
           <p className='text-muted-foreground text-sm'>
@@ -912,9 +938,7 @@ function ChannelIssueDetail({
                         {record.requested_model || record.upstream_model || '—'}
                       </td>
                       <td>{record.error_stage || '—'}</td>
-                      <td title={status.explanation}>
-                        {status.label}
-                      </td>
+                      <td title={status.explanation}>{status.label}</td>
                       <td className='cq-wrap'>{record.error_summary || '—'}</td>
                       <td className='cq-code'>
                         {record.request_id || '—'} / #{record.attempt_seq || 1}
