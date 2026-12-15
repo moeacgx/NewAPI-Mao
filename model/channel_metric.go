@@ -343,7 +343,17 @@ var channelMetricCacheColumns = []string{
 
 // 每个批次或报表只读一次列名。迁移中只要有一列缺失就整组降级，下一次重新判断。
 func channelMetricCacheColumnsReady(db *gorm.DB) (bool, error) {
-	rows, err := db.Session(&gorm.Session{NewDB: true}).Model(&ChannelMetricBucket{}).Select("*").Limit(0).Rows()
+	db = db.Session(&gorm.Session{NewDB: true})
+	if db.Dialector.Name() == string(common.DatabaseTypePostgreSQL) {
+		// PostgreSQL 加列会改变 SELECT * 的预编译结果类型。按当前搜索路径定位表，始终只返回一个计数。
+		var count int64
+		err := db.Table("pg_catalog.pg_attribute").
+			Where("attrelid = pg_catalog.to_regclass(?) AND attnum > 0 AND NOT attisdropped", ChannelMetricBucket{}.TableName()).
+			Where("attname IN ?", channelMetricCacheColumns).
+			Count(&count).Error
+		return count == int64(len(channelMetricCacheColumns)), err
+	}
+	rows, err := db.Model(&ChannelMetricBucket{}).Select("*").Limit(0).Rows()
 	if err != nil {
 		return false, err
 	}

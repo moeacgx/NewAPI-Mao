@@ -6,9 +6,13 @@
 
 - Claude 取原始 `input_tokens`（结算 DTO 的 `PromptTokens`）、缓存读取和规范化写入各一次。写入总量与 5 分钟、1 小时分项之和取较大值。未缓存 100、读取 60、写入 40 得到 `60 / 200 = 30%`。结算 DTO 的 `InputTokens` 已含缓存。流式 `message_start`、`message_delta` 与最终快照传递字段存在标记。
 - OpenAI 的输入已经包含缓存。输入 100、读取 20、写入 101 时，写入越界，保留 `20 / 100 = 20%`。读取 80、写入 40 各自有效但总和超过输入 100 时，该条跳过配对。
-- Gemini 的 `promptTokenCount` 已含 `cachedContentTokenCount`。输入总量包含 `toolUsePromptTokenCount`，读取量上限为原始 `promptTokenCount`。例如提示 100、工具提示 20、读取 60 得到 `60 / 120 = 50%`。
+- Gemini 的 `promptTokenCount` 已含 `cachedContentTokenCount`。输入总量包含 `toolUsePromptTokenCount`，读取量上限为原始 `promptTokenCount`。流式与非流式收到正文或图片但缺少输出计数时，在原快照的副本中补候选输出和总量，并标记 `Estimated`。提示量、工具提示量、读取量及其存在标记沿用上游值。已收到真实输出用量的流保留该用量。提示 100、工具提示 20 时，读取 60 得到 `60 / 120 = 50%`，读取 0 得到 `0%`，缺失读取时占比未知。
 
-先升级主节点，由它在最终选定的日志库执行 `MigrateChannelAnalyticsLogDB`，再滚动更新其余节点。基础表存在时，每批指标写入和每次影响指标聚合通过零行查询检查 `channel_metric_buckets` 的九个 `cache_usage_*` 列。旧表或部分加列期间，实时刷新、回填和覆盖写入均跳过整组新增列，影响查询继续返回基础指标。列齐后下一批写入和下一次查询自动恢复。旧节点或降级期间写入的样本只计入原有用量覆盖总数，旧桶的配对计数为零，历史比例未知。回滚保留新增列。
+先升级主节点，由它在最终选定的日志库执行 `MigrateChannelAnalyticsLogDB`，再滚动更新其余节点。基础表存在时，每批指标写入和每次影响指标聚合检查 `channel_metric_buckets` 的九个 `cache_usage_*` 列。PostgreSQL 按当前搜索路径用 `pg_catalog.to_regclass` 定位表，统计 `pg_catalog.pg_attribute` 中匹配且未删除的列，预编译查询始终只返回一个计数。MySQL 和 SQLite 通过零行查询读取列名。
+
+迁移前（0 列）和部分加列期间（1 至 8 列），实时刷新、回填和覆盖写入均跳过整组新增列，影响查询继续返回基础指标。9 列齐全时下一批写入和下一次查询自动恢复。旧节点或降级期间写入的样本只计入原有用量覆盖总数，旧桶的配对计数为零，历史比例未知。回滚保留新增列。
+
+Claude 流式响应经 Chat 转为 Gemini 或 Responses 时，只有零写入标记且无其他输入明细的记录保持 `input_tokens_details: null`，用量快照仍可区分显式零与缺失。
 
 ## 分组影响（事项 327）
 
