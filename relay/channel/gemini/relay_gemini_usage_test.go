@@ -2,6 +2,7 @@ package gemini
 
 import (
 	"bytes"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +14,7 @@ import (
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -499,6 +501,52 @@ func TestGeminiStreamHandlerPromptOnlyUsageMetadataEstimatesCompletionTokens(t *
 	require.True(t, usage.BillingUsage.Estimated)
 	require.NotNil(t, usage.BillingUsage.GeminiUsageMetadata)
 	require.Equal(t, usage.CompletionTokens, usage.BillingUsage.GeminiUsageMetadata.CandidatesTokenCount)
+}
+
+func TestGeminiStreamMergesPromptUsageSnapshotsAndCachePresence(t *testing.T) {
+	tests := []struct {
+		name          string
+		firstOutput   int
+		firstRead     string
+		finalRead     string
+		wantOutput    int
+		wantRead      int64
+		wantReadKnown bool
+	}{
+		{name: "final positive read and zero output", firstOutput: 5, finalRead: `,"cachedContentTokenCount":60`, wantOutput: 5, wantRead: 60, wantReadKnown: true},
+		{name: "final explicit zero read and zero output", firstOutput: 5, finalRead: `,"cachedContentTokenCount":0`, wantOutput: 5, wantRead: 0, wantReadKnown: true},
+		{name: "missing final read keeps first positive read", firstOutput: 5, firstRead: `,"cachedContentTokenCount":60`, wantOutput: 5, wantRead: 60, wantReadKnown: true},
+		{name: "both output counts zero keep cache read", firstRead: `,"cachedContentTokenCount":60`, wantRead: 60, wantReadKnown: true},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			gin.SetMode(gin.TestMode)
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+			info := &relaycommon.RelayInfo{OriginModelName: "gemini-3-flash-preview", ChannelMeta: &relaycommon.ChannelMeta{UpstreamModelName: "gemini-3-flash-preview"}}
+			first := fmt.Sprintf(`{"candidates":[{"content":{"role":"model","parts":[{"text":"first response text"}]}}],"usageMetadata":{"promptTokenCount":100,"toolUsePromptTokenCount":20,"candidatesTokenCount":%d,"totalTokenCount":%d%s}}`, test.firstOutput, 120+test.firstOutput, test.firstRead)
+			final := fmt.Sprintf(`{"candidates":[{"content":{"role":"model","parts":[{"text":"final response text"}]}}],"usageMetadata":{"promptTokenCount":100,"toolUsePromptTokenCount":20,"candidatesTokenCount":0,"totalTokenCount":120%s}}`, test.finalRead)
+			body := []byte("data: " + first + "\n" + "data: " + final + "\n" + "data: [DONE]\n")
+			usage, responseErr := geminiStreamHandler(c, info, &http.Response{Body: io.NopCloser(bytes.NewReader(body))}, func(string, *dto.GeminiChatResponse) bool { return true })
+			require.Nil(t, responseErr)
+			require.NotNil(t, usage)
+			require.Equal(t, 120, usage.PromptTokens)
+			require.NotNil(t, usage.BillingUsage)
+			metadata := usage.BillingUsage.GeminiUsageMetadata
+			require.NotNil(t, metadata)
+			require.Equal(t, 100, metadata.PromptTokenCount)
+			require.Equal(t, 20, metadata.ToolUsePromptTokenCount)
+			if test.firstOutput > 0 {
+				assert.Equal(t, test.wantOutput, usage.CompletionTokens)
+			} else {
+				assert.Greater(t, usage.CompletionTokens, 0)
+			}
+			assert.Equal(t, test.wantReadKnown, usage.PromptTokensDetails.HasCachedTokens)
+			if test.wantReadKnown {
+				assert.Equal(t, test.wantRead, int64(usage.PromptTokensDetails.CachedTokens))
+			}
+		})
+	}
 }
 
 func TestGeminiChatHandlerPromptOnlyUsageMetadataEstimatesCompletionTokens(t *testing.T) {

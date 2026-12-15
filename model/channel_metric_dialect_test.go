@@ -48,6 +48,15 @@ func TestChannelMetricPortableDialectsBuildBoundQueries(t *testing.T) {
 			statement := query.Find(&rows).Statement
 			assert.NotEmpty(t, statement.SQL.String())
 			assert.Len(t, statement.Vars, 7)
+			if test.name == "postgres" {
+				var count int64
+				statement := channelMetricPostgresCacheColumnsQuery(db).Count(&count).Statement
+				assert.Contains(t, statement.SQL.String(), `"pg_catalog"."pg_attribute"`)
+				assert.Contains(t, statement.SQL.String(), "pg_catalog.to_regclass")
+				assert.Contains(t, statement.SQL.String(), "count(*)")
+				assert.NotContains(t, statement.SQL.String(), "SELECT *")
+				assert.Len(t, statement.Vars, len(channelMetricCacheColumns)+1)
+			}
 			metrics := ChannelMetricBucketFilter{BucketLevel: "5m", StartTs: 300, EndTs: 600, Groups: []string{"route-a"}}
 			failures := ChannelFailureEventFilter{StartTs: 300, EndTs: 600, Groups: []string{"route-a"}}
 			performance, err := channelPerformanceAggregate(db, metrics, true, true)
@@ -78,6 +87,26 @@ func TestChannelMetricPortableDialectsBuildBoundQueries(t *testing.T) {
 				UseAttemptCounts: true, Complete: true, View: "matrix", SortBy: "channel_incidence_rate", Limit: 20})
 			require.ErrorIs(t, err, gorm.ErrDryRunModeUnsupported)
 		})
+	}
+}
+
+func TestChannelMetricCacheColumnsReadyDuringSQLiteAddColumn(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	sqlDB.SetMaxOpenConns(1)
+	t.Cleanup(func() { require.NoError(t, sqlDB.Close()) })
+	require.NoError(t, db.Exec("CREATE TABLE channel_metric_buckets (id INTEGER PRIMARY KEY, bucket_level TEXT, bucket_ts INTEGER, dimension_hash TEXT)").Error)
+
+	ready, err := channelMetricCacheColumnsReady(db)
+	require.NoError(t, err)
+	assert.False(t, ready)
+	for index, column := range channelMetricCacheColumns {
+		require.NoError(t, db.Exec("ALTER TABLE channel_metric_buckets ADD COLUMN "+column+" INTEGER NOT NULL DEFAULT 0").Error)
+		ready, err = channelMetricCacheColumnsReady(db)
+		require.NoError(t, err)
+		assert.Equal(t, index == len(channelMetricCacheColumns)-1, ready)
 	}
 }
 

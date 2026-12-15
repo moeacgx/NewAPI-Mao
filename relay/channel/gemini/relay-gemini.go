@@ -78,6 +78,41 @@ func patchGeminiZeroCompletionUsage(c *gin.Context, info *relaycommon.RelayInfo,
 	usage.BillingUsage = snapshot
 }
 
+// Gemini SSE usageMetadata repeats cumulative prompt fields and may omit cache
+// reads from later chunks. Keep cumulative counts at their high-water mark and
+// only replace cache reads when a chunk explicitly contains that field.
+func mergeGeminiStreamUsage(current *dto.Usage, incoming dto.Usage) {
+	if current == nil || incoming.BillingUsage == nil || incoming.BillingUsage.GeminiUsageMetadata == nil {
+		return
+	}
+	incomingMetadata := incoming.BillingUsage.GeminiUsageMetadata
+	if current.BillingUsage == nil || current.BillingUsage.GeminiUsageMetadata == nil {
+		*current = incoming
+		return
+	}
+
+	metadata := *current.BillingUsage.GeminiUsageMetadata
+	metadata.PromptTokenCount = max(metadata.PromptTokenCount, incomingMetadata.PromptTokenCount)
+	metadata.ToolUsePromptTokenCount = max(metadata.ToolUsePromptTokenCount, incomingMetadata.ToolUsePromptTokenCount)
+	metadata.CandidatesTokenCount = max(metadata.CandidatesTokenCount, incomingMetadata.CandidatesTokenCount)
+	metadata.ThoughtsTokenCount = max(metadata.ThoughtsTokenCount, incomingMetadata.ThoughtsTokenCount)
+	metadata.TotalTokenCount = max(metadata.TotalTokenCount, incomingMetadata.TotalTokenCount)
+	if incomingMetadata.HasCachedContentTokenCount {
+		metadata.CachedContentTokenCount = incomingMetadata.CachedContentTokenCount
+		metadata.HasCachedContentTokenCount = true
+	}
+	if incomingMetadata.PromptTokensDetails != nil {
+		metadata.PromptTokensDetails = incomingMetadata.PromptTokensDetails
+	}
+	if incomingMetadata.ToolUsePromptTokensDetails != nil {
+		metadata.ToolUsePromptTokensDetails = incomingMetadata.ToolUsePromptTokensDetails
+	}
+	if incomingMetadata.CandidatesTokensDetails != nil {
+		metadata.CandidatesTokensDetails = incomingMetadata.CandidatesTokensDetails
+	}
+	*current = buildUsageFromGeminiMetadata(&metadata, current.PromptTokens)
+}
+
 func geminiResponseUsageText(response *dto.GeminiChatResponse) string {
 	if response == nil {
 		return ""
@@ -205,10 +240,7 @@ func geminiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http
 		// 更新使用量统计
 		if metadata := geminiResponse.GetUsageMetadata(); dto.HasGeminiUsageMetadataTokens(metadata) {
 			mappedUsage := buildUsageFromGeminiMetadata(metadata, info.GetEstimatePromptTokens())
-			// 末尾仅带提示量的分片不能把已收到的真实输出降级为本地估算。
-			if mappedUsage.CompletionTokens > 0 || usage.CompletionTokens <= 0 {
-				*usage = mappedUsage
-			}
+			mergeGeminiStreamUsage(usage, mappedUsage)
 			hasBillableUsageMetadata = true
 		}
 
