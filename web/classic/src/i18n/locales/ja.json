@@ -1,5 +1,9 @@
 {
   "translation": {
+    "Bars show a share of all recorded tokens.": "棒グラフは記録された全トークンに対する割合を示します。",
+    "Cache reads": "キャッシュ読み取り",
+    "Only streaming requests are included.": "ストリーミングリクエストのみを集計します。",
+    "Cache writes": "キャッシュ書き込み",
     "All channels": "すべてのチャネル",
     "All response types": "すべての応答",
     "Average total duration": "平均総所要時間",

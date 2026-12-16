@@ -26,7 +26,7 @@ import {
   ProgressValue,
 } from '@/components/ui/progress'
 
-import { TokenCount } from '../../../shared/channel-impact'
+import { CacheBadge, TokenCount } from '../../../shared/channel-impact'
 import {
   createAnalyticsParams,
   getStatusCodes,
@@ -149,10 +149,18 @@ export function OverviewView({
     },
     {
       label: t('Cache reads'),
-      value: <TokenCount value={summary.cache_read_tokens} />,
-      detail: t('{{rate}} token hit rate', {
-        rate: formatPercent(summary.cache_token_hit_rate),
-      }),
+      value: (
+        <span className='flex flex-wrap items-center gap-2'>
+          <TokenCount value={summary.cache_paired_read_tokens} />
+          <CacheBadge row={{ cache_ratio: summary.cache_read_ratio }} t={t} />
+        </span>
+      ),
+      detail: (
+        <span>
+          {t('Cache writes')}{' '}
+          <TokenCount value={summary.cache_reported_write_tokens} />
+        </span>
+      ),
     },
     {
       label: t('Estimated cost'),
@@ -186,8 +194,8 @@ export function OverviewView({
   } satisfies ChartConfig
   const tokenParts = [
     [t('Uncached input'), summary.uncached_input_tokens],
-    [t('Cache reads'), summary.cache_read_tokens],
-    [t('Cache writes'), summary.cache_write_tokens],
+    [t('Cache reads'), summary.cache_paired_read_tokens],
+    [t('Cache writes'), summary.cache_reported_write_tokens],
     [t('Output tokens'), summary.output_tokens],
   ] as const
   const statuses = statusQuery.data?.items ?? []
@@ -298,17 +306,34 @@ export function OverviewView({
           <CardHeader className='pb-2'>
             <CardTitle>{t('Token composition')}</CardTitle>
           </CardHeader>
-          <CardContent className='flex flex-col gap-3 pt-0'>
+          <CardContent
+            className='flex flex-col gap-3 pt-0'
+            role='region'
+            aria-label={t('Token composition')}
+          >
+            <p className='text-muted-foreground text-xs'>
+              {t('Bars show a share of all recorded tokens.')}
+            </p>
             {tokenParts.map(([label, value]) => (
-              <Progress
-                key={label}
-                value={percentValue(value / Math.max(1, summary.total_tokens))}
-              >
-                <ProgressLabel>{label}</ProgressLabel>
-                <ProgressValue>
-                  {() => <TokenCount value={value} />}
-                </ProgressValue>
-              </Progress>
+              <div key={label} role='group' aria-label={label}>
+                {value != null &&
+                Number.isFinite(value) &&
+                summary.total_tokens > 0 ? (
+                  <Progress value={percentValue(value / summary.total_tokens)}>
+                    <ProgressLabel>{label}</ProgressLabel>
+                    <ProgressValue>
+                      {() => <TokenCount value={value} />}
+                    </ProgressValue>
+                  </Progress>
+                ) : (
+                  <div className='flex items-center justify-between gap-3 text-sm'>
+                    <span className='font-medium'>{label}</span>
+                    <span className='text-muted-foreground tabular-nums'>
+                      <TokenCount value={value} />
+                    </span>
+                  </div>
+                )}
+              </div>
             ))}
           </CardContent>
         </Card>

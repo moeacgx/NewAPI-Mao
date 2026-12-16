@@ -1,5 +1,10 @@
 {
   "translation": {
+    "Bars show a share of all recorded tokens.": "条形表示占全部已记录 Token 的比例。",
+    "Cache read ratio": "缓存读取占比",
+    "Cache reads": "缓存读取",
+    "Only streaming requests are included.": "仅统计流式请求。",
+    "Cache writes": "缓存写入",
     "Bold": "加粗",
     "Code block": "代码块",
     "Common emoji": "常用表情",
@@ -4148,8 +4153,8 @@
     "每天": "每天",
     "每周": "每周",
     "Conversation": "对话",
-  "Conversation with {{site}}": "与 {{site}} 的对话",
-  "{{count}} unread": "{{count}} 条未读",
+    "Conversation with {{site}}": "与 {{site}} 的对话",
+    "{{count}} unread": "{{count}} 条未读",
     "Plain message": "普通消息",
     "Negotiation": "议价",
     "Offer": "优惠",

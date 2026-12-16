@@ -302,15 +302,22 @@ func QueryChannelOverview(db *gorm.DB, options ChannelPerformanceQuery, scope Ch
 	}
 	raw := &ChannelOverviewScope{Created: scope.Created}
 	options.Current.Overview, options.Baseline.Overview = raw, raw
+	evidence, err = QueryChannelOverviewHealth(db, options)
+	return metrics, evidence, err
+}
+
+// 保留原始分组身份判级，同时支持来源渠道筛选和展示组合自身的健康证据。
+func QueryChannelOverviewHealth(db *gorm.DB, options ChannelPerformanceQuery) ([]ChannelPerformanceRow, error) {
 	options.Display = options.Current
 	options.HealthLevel = -1
 	qualified, err := channelPerformanceFiltered(db, options, false)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	// 同一指标、同一严重度有多份证据时，按原始分组哈希稳定选取第一份。
+	var evidence []ChannelPerformanceRow
 	err = qualified.Order("group_hash ASC").Limit(ImpactLimit + 1).Scan(&evidence).Error
-	return metrics, evidence, err
+	return evidence, err
 }
 
 func QueryChannelPerformanceModels(db *gorm.DB, options ChannelPerformanceQuery) ([]ChannelPerformanceIdentity, int64, error) {

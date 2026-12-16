@@ -1,5 +1,7 @@
 {
   "translation": {
+    "Bars show a share of all recorded tokens.": "棒グラフは記録された全トークンに対する割合を示します。",
+    "Only streaming requests are included.": "ストリーミングリクエストのみを集計します。",
     "360": "360",
     "1000": "1000",
     "10000": "10000",

@@ -1,5 +1,7 @@
 {
   "translation": {
+    "Bars show a share of all recorded tokens.": "Các thanh thể hiện tỷ lệ trên tổng số token đã ghi nhận.",
+    "Only streaming requests are included.": "Chỉ thống kê các yêu cầu truyền luồng.",
     "360": "360",
     "1000": "1000",
     "10000": "10000",
@@ -1119,7 +1121,7 @@
     "Cache Write (1h)": "Ghi cache (1h)",
     "Cache Write (5m)": "Ghi cache (5m)",
     "Cache write price": "Giá ghi cache",
-    "Cache writes": "Lượt ghi cache",
+    "Cache writes": "Ghi bộ nhớ đệm",
     "Cached": "Đã cache",
     "Cached input": "Đầu vào đã cache",
     "Calculated from amount per voucher and total count": "Tự tính theo số tiền mỗi phiếu và tổng số phiếu",

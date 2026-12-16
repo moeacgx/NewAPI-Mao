@@ -118,84 +118,260 @@ it('全部响应方式下只有非流式请求时收起旧响应头计时，保�
   expect(screen.getByText('$0.1250')).toBeTruthy();
 });
 
-it('Classic 从昨天的统计页点击当前异常渠道，保留来源健康窗口和渠道身份', async () => {
-  const health = {
-    current_start_timestamp: 1799998200,
-    current_end_timestamp: 1800000000,
-    baseline_start_timestamp: 1799911800,
-    baseline_end_timestamp: 1799998200,
-  };
-  let overview;
-  let yesterday;
-  API.get.mockImplementation(async (url, config) => {
-    if (url.endsWith('/health')) {
+it.each(['return', 'tab', 'card-abnormal', 'card-normal'])(
+  'Classic 昨天下钻通过 %s 退出，保留窗口并恢复原渠道范围',
+  async (exit) => {
+    const health = {
+      current_start_timestamp: 1799998200,
+      current_end_timestamp: 1800000000,
+      baseline_start_timestamp: 1799911800,
+      baseline_end_timestamp: 1799998200,
+    };
+    const expectedLevel = exit === 'card-normal' ? 'normal' : 'abnormal';
+    const card = exit.startsWith('card');
+    let overview;
+    let yesterday;
+    let summaryReads = 0;
+    API.get.mockImplementation(async (url, config) => {
+      if (url.endsWith('/health')) {
+        return envelope({
+          health_window: health,
+          level_counts: { normal: 0, abnormal: 1 },
+          items: [
+            { channel_id: 7, channel_name: '渠道甲', health_level: 'abnormal' },
+          ],
+        });
+      }
+      if (url.endsWith('/summary')) {
+        yesterday = new URLSearchParams(config.params);
+        summaryReads++;
+      }
+      const params = new URL(url, 'http://localhost').searchParams;
+      if (params.get('view') === 'overview') {
+        overview = params;
+        const row = {
+          key: 'a'.repeat(64),
+          model_hash: 'a'.repeat(64),
+          model_name: 'alpha',
+          calls: 200,
+          attention: 1,
+          streaming: false,
+        };
+        return envelope({
+          view: 'overview',
+          axis: 'models',
+          model_dimension: 'requested',
+          health_window: health,
+          start_timestamp: Number(params.get('start_timestamp')),
+          end_timestamp: Number(params.get('end_timestamp')),
+          page: 1,
+          page_size: 30,
+          total: expectedLevel === 'normal' ? 0 : 1,
+          items: expectedLevel === 'normal' ? [] : [row],
+          summary: expectedLevel === 'normal' ? { attention: 0 } : row,
+        });
+      }
       return envelope({
-        health_window: health,
-        items: [
-          { channel_id: 7, channel_name: '渠道甲', health_level: 'abnormal' },
-        ],
+        items: [],
+        points: [],
+        groups: [],
+        channels: [],
+        meta: {},
       });
-    }
-    if (url.endsWith('/summary'))
-      yesterday = new URLSearchParams(config.params);
-    const params = new URL(url, 'http://localhost').searchParams;
-    if (params.get('view') === 'overview') {
-      overview = params;
-      const row = {
-        key: 'a'.repeat(64),
-        model_hash: 'a'.repeat(64),
-        model_name: 'alpha',
-        calls: 200,
-        attention: 1,
-        streaming: false,
-      };
-      return envelope({
-        view: 'overview',
-        axis: 'models',
-        model_dimension: 'requested',
-        health_window: health,
-        start_timestamp: Number(params.get('start_timestamp')),
-        end_timestamp: Number(params.get('end_timestamp')),
-        page: 1,
-        page_size: 30,
-        total: 1,
-        items: [row],
-        summary: row,
-      });
-    }
-    return envelope({
-      items: [],
-      points: [],
-      groups: [],
-      channels: [],
-      meta: {},
     });
+    vi.stubGlobal(
+      'IntersectionObserver',
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    render(<ChannelObservability />);
+    fireEvent.click(await screen.findByText('昨天'));
+    fireEvent.click(
+      card
+        ? await screen.findByRole('button', {
+            name: expectedLevel === 'normal' ? /正常/ : /异常/,
+          })
+        : await screen.findByText('查看模型'),
+    );
+    await waitFor(() =>
+      expect(overview?.get('health_end_timestamp')).toBe('1800000000'),
+    );
+    expect(overview.get('health_start_timestamp')).toBe('1799998200');
+    expect(overview.get('baseline_start_timestamp')).toBe('1799911800');
+    expect(overview.get('channel_ids')).toBe(card ? null : '7');
+    expect(overview.get('health_level')).toBe(expectedLevel);
+    const scope = new URLSearchParams(overview.get('health_scope'));
+    expect(scope.get('data_origin')).toBe('live');
+    expect(scope.has('channel_ids')).toBe(false);
+    expect(scope.has('start_timestamp')).toBe(false);
+    expect(overview.get('start_timestamp')).toBe(
+      yesterday.get('start_timestamp'),
+    );
+    expect(overview.get('end_timestamp')).toBe(yesterday.get('end_timestamp'));
+    if (expectedLevel === 'normal') {
+      expect(await screen.findByText('No matching records')).toBeTruthy();
+    } else {
+      expect(
+        await screen.findByRole('button', {
+          name: 'alpha · Needs attention 1',
+        }),
+      ).toBeTruthy();
+    }
+    fireEvent.click(
+      exit === 'return'
+        ? screen.getByRole('button', { name: 'Back to source view' })
+        : screen.getByRole('tab', { name: 'Health overview' }),
+    );
+    const beforeRefresh = summaryReads;
+    fireEvent.click(screen.getByRole('button', { name: '刷新' }));
+    await waitFor(() => expect(summaryReads).toBeGreaterThan(beforeRefresh));
+    expect(yesterday.has('channel_ids')).toBe(false);
+  },
+);
+
+it.each([
+  [undefined, undefined, undefined, '—', '—', '—'],
+  [null, null, null, '—', '—', '—'],
+  [0, 0, 0, '0', '0.00%', '0'],
+  [60000, 0.6, 1200, '60K', '60.00%', '1.2K'],
+  [60, 0.6, 0, '60', '60.00%', '0'],
+])(
+  'Classic 健康卡读取 %s 按配对展示蓝徽标，写入独立判断缺报',
+  async (read, ratio, write, display, percent, expectedWrite) => {
+    const pairedInput = read === 60 ? 100 : 100000;
+
+    API.get.mockImplementation(async (url) =>
+      envelope(
+        url.endsWith('/summary')
+          ? {
+              summary: {
+                channel_attempt_count: 2,
+                total_tokens: read === 60 ? 1000 : 1000000,
+                input_tokens_total: read === 60 ? 1000 : 100000,
+                cache_paired_input_tokens: ratio == null ? null : pairedInput,
+                cache_read_tokens: 999999,
+                cache_write_tokens: 999999,
+                cache_token_hit_rate: 0.99,
+                cache_paired_read_tokens: read,
+                cache_read_ratio: ratio,
+                cache_reported_write_tokens: write,
+              },
+            }
+          : { points: [], items: [] },
+      ),
+    );
+    render(
+      <OverviewView
+        makeParams={() => new URLSearchParams()}
+        queryKey='cache'
+        refreshKey={0}
+      />,
+    );
+    const badge = await screen.findByLabelText(`Cache read ratio ${percent}`);
+    expect(badge.classList.contains('ci-cache-badge')).toBe(true);
+    expect(badge.parentElement.textContent).toContain(display);
+    expect(badge.parentElement.textContent).not.toContain('1M');
+    if (read != null)
+      expect(badge.parentElement.querySelector('[title]').title).toBe(
+        `${read.toLocaleString()} Token`,
+      );
+    const composition = within(
+      screen.getByRole('region', { name: 'Token 构成' }),
+    );
+    const cacheRead = within(
+      composition.getByRole('group', { name: 'Cache reads' }),
+    );
+    const cacheWrite = within(
+      composition.getByRole('group', { name: 'Cache writes' }),
+    );
+    expect(
+      cacheRead.getByLabelText(
+        read == null ? '— Token' : `${read.toLocaleString()} Token`,
+      ).textContent,
+    ).toBe(display);
+    expect(
+      cacheWrite.getByLabelText(
+        write == null ? '— Token' : `${write.toLocaleString()} Token`,
+      ).textContent,
+    ).toBe(expectedWrite);
+    if (read == null) {
+      expect(cacheRead.queryByRole('progressbar')).toBeNull();
+    } else {
+      expect(
+        cacheRead.getByRole('progressbar').getAttribute('aria-valuenow'),
+      ).toBe(read === 0 ? '0' : '6');
+      expect(
+        cacheRead.getByLabelText(`${read.toLocaleString()} Token`).parentElement
+          .textContent,
+      ).toContain(read === 0 ? '0.0%' : '6.0%');
+    }
+    if (write == null) {
+      expect(cacheWrite.queryByRole('progressbar')).toBeNull();
+    } else {
+      expect(
+        cacheWrite.getByRole('progressbar').getAttribute('aria-valuenow'),
+      ).toBe(String((write / (read === 60 ? 1000 : 1000000)) * 100));
+    }
+    expect(
+      composition.getByText('Bars show a share of all recorded tokens.'),
+    ).toBeTruthy();
+    expect(
+      screen
+        .getAllByText('Cache writes', { exact: false, selector: 'span' })
+        .some((node) => node.textContent === `Cache writes ${expectedWrite}`),
+    ).toBe(true);
+  },
+);
+
+it('Classic 真实入口的非流式选择在速度页隐藏，退出后恢复', async () => {
+  const requests = [];
+  let summaryParams = new URLSearchParams();
+  API.get.mockImplementation(async (url, config) => {
+    if (url.endsWith('/summary'))
+      summaryParams = new URLSearchParams(config.params);
+    const params = new URL(url, 'http://localhost').searchParams;
+    if (url.includes('/impact?')) requests.push(params);
+    return envelope(
+      url.endsWith('/config')
+        ? { revision: 1 }
+        : {
+            groups: [],
+            channels: [],
+            items: [],
+            points: [],
+            total: 0,
+            meta: {},
+            config: {},
+            level_counts: {},
+            health_window: {},
+          },
+    );
   });
-  vi.stubGlobal(
-    'IntersectionObserver',
-    class {
-      observe() {}
-      unobserve() {}
-      disconnect() {}
-    },
-  );
   render(<ChannelObservability />);
-  fireEvent.click(await screen.findByText('昨天'));
-  fireEvent.click(await screen.findByText('查看模型'));
-  await waitFor(() =>
-    expect(overview?.get('health_end_timestamp')).toBe('1800000000'),
+  const user = userEvent.setup();
+  await user.click(screen.getByRole('button', { name: '高级筛选' }));
+  await chooseSemiOption(
+    user,
+    screen.getByText('全部响应方式').closest('[role="combobox"]'),
+    '非流式',
   );
-  expect(overview.get('health_start_timestamp')).toBe('1799998200');
-  expect(overview.get('baseline_start_timestamp')).toBe('1799911800');
-  expect(overview.get('channel_ids')).toBe('7');
-  expect(overview.get('health_level')).toBe('abnormal');
-  expect(overview.get('start_timestamp')).toBe(
-    yesterday.get('start_timestamp'),
-  );
-  expect(overview.get('end_timestamp')).toBe(yesterday.get('end_timestamp'));
+  await waitFor(() => expect(summaryParams.get('stream')).toBe('false'));
+  await user.click(screen.getByRole('tab', { name: '速度监控' }));
+  expect(screen.queryByText('非流式')).toBeNull();
   expect(
-    await screen.findByRole('button', { name: 'alpha · Needs attention 1' }),
+    await screen.findByText(/Only streaming requests are included/),
   ).toBeTruthy();
+  await user.click(screen.getByRole('tab', { name: 'Health overview' }));
+  await waitFor(() => expect(summaryParams.get('stream')).toBe('false'));
+  expect(await screen.findByText('非流式')).toBeTruthy();
+  expect(
+    requests
+      .filter((p) => p.has('monitor'))
+      .every((p) => p.get('stream') === 'true'),
+  ).toBe(true);
 });
 
 it('流式窗口仅有一条首字计时时显示实际零值，缺失的速度单独提示', async () => {
@@ -251,7 +427,9 @@ it('流式窗口仅有一条首字计时时显示实际零值，缺失的速度�
   expect(first.textContent).toContain('1 / 100');
   expect(first.textContent).toContain('1.00%');
   expect(first.textContent).toContain('Reference only');
-  const speed = group.getByRole('cell', { name: /No paired generation timing/ });
+  const speed = group.getByRole('cell', {
+    name: /No paired generation timing/,
+  });
   expect(speed.textContent).toContain('—');
   expect(speed.textContent).toContain('0 / 80');
   expect(speed.textContent).toContain('0.00%');
@@ -565,6 +743,15 @@ function modelsPayload(channels, channelTotal, start, end, group = 'g1') {
 
 beforeEach(() => {
   API.get.mockReset();
+  vi.stubGlobal(
+    'IntersectionObserver',
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
   const storage = new Map();
   vi.stubGlobal('localStorage', {
     getItem: (key) => storage.get(key) ?? null,
@@ -620,8 +807,7 @@ describe('Classic 窗口代次与依赖请求', () => {
     expect(
       requests.some(
         (request) =>
-          isMatrix(request) &&
-          request.params.get('start_timestamp') === '3000',
+          isMatrix(request) && request.params.get('start_timestamp') === '3000',
       ),
     ).toBe(false);
 
@@ -901,13 +1087,17 @@ describe('Classic 窗口代次与依赖请求', () => {
         request.params.get('channel_page') === '1' &&
         request.params.get('start_timestamp') === '1000',
     );
-    respond(replayA, modelsPayload([modelChannel(1, 'A渠道1')], 3, 1000, 2000, 'gA'));
+    respond(
+      replayA,
+      modelsPayload([modelChannel(1, 'A渠道1')], 3, 1000, 2000, 'gA'),
+    );
 
     fireEvent.click(screen.getByText('加载更多渠道'));
     const page2A = await waitForRequest(
       requests,
       (request) =>
-        isModelPerformance(request) && request.params.get('channel_page') === '2',
+        isModelPerformance(request) &&
+        request.params.get('channel_page') === '2',
     );
 
     view.rerender(
@@ -944,12 +1134,13 @@ describe('Classic 窗口代次与依赖请求', () => {
       ),
     ).toBe(false);
     expect(
-      requests.some((request) =>
-        request.url.endsWith('/performance-trend'),
-      ),
+      requests.some((request) => request.url.endsWith('/performance-trend')),
     ).toBe(false);
 
-    respond(mainB, modelsPayload([modelChannel(3, 'B渠道3')], 3, 5000, 6000, 'gB'));
+    respond(
+      mainB,
+      modelsPayload([modelChannel(3, 'B渠道3')], 3, 5000, 6000, 'gB'),
+    );
     expect(await screen.findByText('B渠道3')).toBeTruthy();
 
     respond(
@@ -970,7 +1161,10 @@ describe('Classic 窗口代次与依赖请求', () => {
     expect(page2B.params.get('sort_by')).toBe('health_level');
     expect(page2B.params.get('model_dimension')).toBe('requested');
     expect(page2B.params.get('requested_model_hashes')).toBe('m1');
-    respond(page2B, modelsPayload([modelChannel(4, 'B渠道4')], 3, 5000, 6000, 'gB'));
+    respond(
+      page2B,
+      modelsPayload([modelChannel(4, 'B渠道4')], 3, 5000, 6000, 'gB'),
+    );
     expect(await screen.findByText('B渠道4')).toBeTruthy();
 
     fireEvent.click(screen.getByText('加载更多渠道'));
@@ -980,7 +1174,10 @@ describe('Classic 窗口代次与依赖请求', () => {
         request.params.get('channel_page') === '3' &&
         request.params.get('start_timestamp') === '5000',
     );
-    respond(page3B, modelsPayload([modelChannel(5, 'B渠道5')], 3, 5000, 6000, 'gB'));
+    respond(
+      page3B,
+      modelsPayload([modelChannel(5, 'B渠道5')], 3, 5000, 6000, 'gB'),
+    );
     expect(await screen.findByText('B渠道5')).toBeTruthy();
     expect(screen.getByText('B渠道4')).toBeTruthy();
     expect(screen.getByText('B渠道3')).toBeTruthy();
@@ -1105,9 +1302,8 @@ describe('Classic 窗口代次与依赖请求', () => {
     expect(within(cardG1).queryByText('g2渠道6')).toBeNull();
 
     fireEvent.click(within(cardG2).getAllByText('详情')[0]);
-    const detail = await waitForRequest(
-      requests,
-      (request) => request.url.endsWith('/performance-trend'),
+    const detail = await waitForRequest(requests, (request) =>
+      request.url.endsWith('/performance-trend'),
     );
     expect(detail.params.get('groups')).toBe('g2');
     expect(detail.params.get('channel_ids')).toBe('2');
@@ -1188,7 +1384,11 @@ describe('Classic 窗口代次与依赖请求', () => {
     expect(retried.params.get('requested_model_hashes')).toBe('m1');
     respond(
       retried,
-      modelItemsPayload([modelItem('g2', [modelChannel(4, 'g2渠道4')])], 1000, 2000),
+      modelItemsPayload(
+        [modelItem('g2', [modelChannel(4, 'g2渠道4')])],
+        1000,
+        2000,
+      ),
     );
     expect(await within(cardG2).findByText('g2渠道4')).toBeTruthy();
     expect(within(cards[0]).queryByText('g2渠道4')).toBeNull();
@@ -1259,9 +1459,8 @@ describe('Classic 窗口代次与依赖请求', () => {
     const upstreamCard = await screen.findByLabelText('模型 U 渠道表现');
 
     fireEvent.click(within(upstreamCard).getAllByText('详情')[0]);
-    const trend = await waitForRequest(
-      requests,
-      (request) => request.url.endsWith('/performance-trend'),
+    const trend = await waitForRequest(requests, (request) =>
+      request.url.endsWith('/performance-trend'),
     );
     expect(trend.params.get('model_dimension')).toBe('upstream');
     expect(trend.params.get('upstream_model_hashes')).toBe('u1');
@@ -1310,7 +1509,8 @@ describe('Classic 窗口代次与依赖请求', () => {
     const sorted = await waitForRequest(
       requests,
       (request) =>
-        isIssuesChannels(request) && request.params.get('sort_by') === 'last_seen_at',
+        isIssuesChannels(request) &&
+        request.params.get('sort_by') === 'last_seen_at',
     );
     expect(sorted.params.get('start_timestamp')).toBe('1000');
     respond(sorted, issuesPayload('渠道A', 1000, 2000, 1, 60));
@@ -1346,7 +1546,10 @@ describe('Classic 窗口代次与依赖请求', () => {
       await waitForRequest(requests, isIssuesChannels),
       issuesPayload('渠道A', 1000, 2000, 1, 60),
     );
-    respond(await waitForRequest(requests, isTypes), typesPayload('渠道A', 1000, 2000));
+    respond(
+      await waitForRequest(requests, isTypes),
+      typesPayload('渠道A', 1000, 2000),
+    );
     respond(
       await waitForRequest(
         requests,
@@ -1369,7 +1572,8 @@ describe('Classic 窗口代次与依赖请求', () => {
     const filtered = await waitForRequest(
       requests,
       (request) =>
-        isIssuesChannels(request) && request.params.get('issue_type') === 'rate_limit',
+        isIssuesChannels(request) &&
+        request.params.get('issue_type') === 'rate_limit',
     );
     expect(filtered.params.get('page')).toBe('1');
     expect(filtered.params.get('start_timestamp')).toBe('1000');
@@ -1399,7 +1603,9 @@ describe('Classic 窗口代次与依赖请求', () => {
       end_timestamp: 2000,
     });
     const distribution = await screen.findByText('问题类型分布');
-    expect(within(distribution.closest('div')).getByText('上游限流')).toBeTruthy();
+    expect(
+      within(distribution.closest('div')).getByText('上游限流'),
+    ).toBeTruthy();
   });
 
   it('错误统计第 2 页改搜索或排序时，首个新身份主请求就是第 1 页且 W1 不变', async () => {
@@ -1415,7 +1621,8 @@ describe('Classic 窗口代次与依赖请求', () => {
       await waitForRequest(
         requests,
         (request) =>
-          isErrorsList(request) && request.params.get('start_timestamp') === '1000',
+          isErrorsList(request) &&
+          request.params.get('start_timestamp') === '1000',
       ),
       errorsPayload('错误A', 1000, 2000, 1, 60),
     );
@@ -1469,7 +1676,8 @@ describe('Classic 窗口代次与依赖请求', () => {
     const sorted = await waitForRequest(
       requests,
       (request) =>
-        isErrorsList(request) && request.params.get('sort_by') === 'last_seen_at',
+        isErrorsList(request) &&
+        request.params.get('sort_by') === 'last_seen_at',
     );
     expect(sorted.params.get('page')).toBe('1');
     expect(sorted.params.get('start_timestamp')).toBe('1000');
@@ -1494,7 +1702,10 @@ describe('Classic 窗口代次与依赖请求', () => {
       await waitForRequest(requests, isIssuesChannels),
       issuesPayload('渠道A', 1000, 2000, 1, 60),
     );
-    respond(await waitForRequest(requests, isTypes), typesPayload('渠道A', 1000, 2000));
+    respond(
+      await waitForRequest(requests, isTypes),
+      typesPayload('渠道A', 1000, 2000),
+    );
     respond(
       await waitForRequest(
         requests,
@@ -1525,7 +1736,8 @@ describe('Classic 窗口代次与依赖请求', () => {
     const filtered = await waitForRequest(
       requests,
       (request) =>
-        isIssuesChannels(request) && request.params.get('issue_type') === 'rate_limit',
+        isIssuesChannels(request) &&
+        request.params.get('issue_type') === 'rate_limit',
     );
     expect(filtered.params.get('page')).toBe('1');
     expect(filtered.params.get('start_timestamp')).toBe('1000');

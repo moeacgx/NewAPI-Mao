@@ -104,17 +104,55 @@ func channelOverview(q ChannelObservabilityQuery, result impactResult, meta dto.
 	if err := applyChannelHealthWindow(q, &options); err != nil {
 		return result, err
 	}
+	var sourceOptions *model.ChannelPerformanceQuery
+	if q.Impact.SourceHealth {
+		source := q
+		if q.Impact.HealthScope != nil {
+			source.ChannelAnalyticsQuery = *q.Impact.HealthScope
+		} else {
+			// 老页面没有独立来源筛选，仍按本次完整筛选锁定渠道。
+			source.Groups = hashes
+		}
+		source.ModelDimension, source.HealthLevel, source.Search = "requested", -1, ""
+		var sourceHashes []string
+		if q.Impact.HealthScope != nil {
+			if _, err := impactGroups(&source); err != nil {
+				return result, err
+			}
+		}
+		sourceHashes, source.Groups = source.Groups, nil
+		sourceFilter := channelObservabilityAttemptFilter(source.ChannelAnalyticsQuery)
+		sourceFilter.GroupHashes = sourceHashes
+		created := map[string]int64{}
+		for hash, g := range index {
+			if g.from > q.HealthWindow.BaselineStart {
+				created[hash] = floorTimestamp(g.from, q.BucketSeconds)
+			}
+		}
+		sourceFilter.Overview = &model.ChannelOverviewScope{Created: created}
+		candidate := model.ChannelPerformanceQuery{Display: sourceFilter, Requested: true, Rules: options.Rules}
+		if err := applyChannelHealthWindow(source, &candidate); err != nil {
+			return result, err
+		}
+		sourceOptions = &candidate
+	}
 	db := q.logDB()
-	var metrics, evidence []model.ChannelPerformanceRow
+	var metrics, evidence, sourceEvidence []model.ChannelPerformanceRow
 	err := db.Transaction(func(tx *gorm.DB) error {
 		var readErr error
+		if sourceOptions != nil {
+			sourceEvidence, readErr = model.QueryChannelOverviewHealth(tx, *sourceOptions)
+			if readErr != nil {
+				return readErr
+			}
+		}
 		metrics, evidence, readErr = model.QueryChannelOverview(tx, options, scope)
 		return readErr
 	}, channelErrorReportTxOptions(db))
 	if err != nil {
 		return result, err
 	}
-	if len(metrics) > model.ImpactLimit || len(evidence) > model.ImpactLimit {
+	if len(metrics) > model.ImpactLimit || len(evidence) > model.ImpactLimit || len(sourceEvidence) > model.ImpactLimit {
 		return result, invalidChannelAnalyticsQuery("too many combinations; narrow filters")
 	}
 	identity := func(m *model.ChannelPerformanceRow) overviewIdentity {
@@ -129,6 +167,15 @@ func channelOverview(q ChannelObservabilityQuery, result impactResult, meta dto.
 			health[key] = &overviewHealth{}
 		}
 		health[key].merge(m, resolve(m.GroupHash, m.GroupCode).name, options.Rules, details)
+	}
+	channelHealth := make(map[int]int, len(health))
+	if q.Impact.SourceHealth {
+		for i := range sourceEvidence {
+			m := &sourceEvidence[i]
+			if level, ok := channelHealth[m.ChannelID]; !ok || [...]int{1, 0, 2, 3}[m.HealthLevel] > [...]int{1, 0, 2, 3}[level] {
+				channelHealth[m.ChannelID] = m.HealthLevel
+			}
+		}
 	}
 	// 健康下钻允许当期新出现的组合，不能把健康窗口的用量带进统计窗口。
 	if q.Impact.SourceHealth {
@@ -166,7 +213,13 @@ func channelOverview(q ChannelObservabilityQuery, result impactResult, meta dto.
 		if h != nil {
 			m.HealthLevel = h.source.HealthLevel
 		}
-		if q.HealthLevel >= 0 && m.HealthLevel != q.HealthLevel {
+		if q.Impact.SourceHealth {
+			level, ok := channelHealth[m.ChannelID]
+			if !ok || q.HealthLevel >= 0 && level != q.HealthLevel {
+				continue
+			}
+		}
+		if !q.Impact.SourceHealth && q.HealthLevel >= 0 && m.HealthLevel != q.HealthLevel {
 			continue
 		}
 		if result.Axis == "attention" && m.HealthLevel < 2 {

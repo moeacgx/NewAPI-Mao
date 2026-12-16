@@ -28,95 +28,113 @@ import { ChannelObservability } from '../index'
 const end = 1800000000
 const bands = [15, 60, 360, 1440, 10080].map((minutes) => end - minutes * 60)
 
-it('从昨天的统计页查看当前异常渠道，分页沿用两个窗口并返回原告警', async () => {
-  const health = {
-    current_start_timestamp: end - 1800,
-    current_end_timestamp: end,
-    baseline_start_timestamp: end - 88200,
-    baseline_end_timestamp: end - 1800,
-  }
-  const requests: URLSearchParams[] = []
-  let yesterday = new URLSearchParams()
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
-  })
-  const get = vi.spyOn(api, 'get').mockImplementation(async (url, config) => {
-    const params = new URL(url, 'http://localhost').searchParams
-    const envelope = (data: unknown) => ({ data: { success: true, data } })
-    if (url.endsWith('/health')) {
-      return envelope({
-        health_window: health,
-        items: [
-          { channel_id: 7, channel_name: '渠道甲', health_level: 'abnormal' },
-        ],
-      })
+it.each(['return', 'tab'])(
+  '从昨天的统计页下钻，使用 %s 返回保留原筛选及两个窗口',
+  async (exit) => {
+    const health = {
+      current_start_timestamp: end - 1800,
+      current_end_timestamp: end,
+      baseline_start_timestamp: end - 88200,
+      baseline_end_timestamp: end - 1800,
     }
-    if (url.endsWith('/summary')) {
-      yesterday = new URLSearchParams(config?.params)
-    }
-    if (params.get('view') === 'overview') {
-      requests.push(params)
-      const page = Number(params.get('page'))
-      const row = {
-        key: 'a'.repeat(64),
-        model_hash: 'a'.repeat(64),
-        model_name: `alpha-${page}`,
-        calls: 200,
-        attention: 1,
-        streaming: false,
+    const requests: URLSearchParams[] = []
+    let yesterday = new URLSearchParams()
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    const get = vi.spyOn(api, 'get').mockImplementation(async (url, config) => {
+      const params = new URL(url, 'http://localhost').searchParams
+      const envelope = (data: unknown) => ({ data: { success: true, data } })
+      if (url.endsWith('/health')) {
+        return envelope({
+          health_window: health,
+          items: [
+            { channel_id: 7, channel_name: '渠道甲', health_level: 'abnormal' },
+          ],
+        })
       }
-      return envelope({
-        view: 'overview',
-        axis: 'models',
-        model_dimension: 'requested',
-        health_window: health,
-        start_timestamp: Number(params.get('start_timestamp')),
-        end_timestamp: Number(params.get('end_timestamp')),
-        page,
-        page_size: 30,
-        total: 31,
-        items: [row],
-        summary: row,
-      })
-    }
-    return envelope({ items: [], groups: [], channels: [], meta: {} })
-  })
-  const scroll = vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
-  try {
-    render(
-      <QueryClientProvider client={client}>
-        <ChannelObservability />
-      </QueryClientProvider>
-    )
-    fireEvent.click(await screen.findByText('Yesterday'))
-    const source = await screen.findByRole('button', { name: 'View models' })
-    source.focus()
-    fireEvent.click(source)
-    await waitFor(() =>
-      expect(requests[0]?.get('health_end_timestamp')).toBe(String(end))
-    )
-    await screen.findByRole('button', { name: 'alpha-1 · Needs attention 1' })
-    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
-    await screen.findByRole('button', { name: 'alpha-2 · Needs attention 1' })
-    expect(requests).toHaveLength(2)
-    for (const params of requests) {
-      expect(params.get('health_start_timestamp')).toBe(String(end - 1800))
-      expect(params.get('baseline_start_timestamp')).toBe(String(end - 88200))
-      expect(params.get('channel_ids')).toBe('7')
-      expect(params.get('health_level')).toBe('abnormal')
-      expect(params.get('start_timestamp')).toBe(
-        yesterday.get('start_timestamp')
+      if (url.endsWith('/summary')) {
+        yesterday = new URLSearchParams(config?.params)
+      }
+      if (params.get('view') === 'overview') {
+        requests.push(params)
+        const page = Number(params.get('page'))
+        const row = {
+          key: 'a'.repeat(64),
+          model_hash: 'a'.repeat(64),
+          model_name: `alpha-${page}`,
+          calls: 200,
+          attention: 1,
+          streaming: false,
+        }
+        return envelope({
+          view: 'overview',
+          axis: 'models',
+          model_dimension: 'requested',
+          health_window: health,
+          start_timestamp: Number(params.get('start_timestamp')),
+          end_timestamp: Number(params.get('end_timestamp')),
+          page,
+          page_size: 30,
+          total: 31,
+          items: [row],
+          summary: row,
+        })
+      }
+      return envelope({ items: [], groups: [], channels: [], meta: {} })
+    })
+    const scroll = vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
+    try {
+      render(
+        <QueryClientProvider client={client}>
+          <ChannelObservability />
+        </QueryClientProvider>
       )
-      expect(params.get('end_timestamp')).toBe(yesterday.get('end_timestamp'))
+      fireEvent.click(await screen.findByText('Yesterday'))
+      const source = await screen.findByRole('button', { name: 'View models' })
+      source.focus()
+      fireEvent.click(source)
+      await waitFor(() =>
+        expect(requests[0]?.get('health_end_timestamp')).toBe(String(end))
+      )
+      await screen.findByRole('button', { name: 'alpha-1 · Needs attention 1' })
+      fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+      await screen.findByRole('button', { name: 'alpha-2 · Needs attention 1' })
+      expect(requests).toHaveLength(2)
+      for (const params of requests) {
+        expect(params.get('health_start_timestamp')).toBe(String(end - 1800))
+        expect(params.get('baseline_start_timestamp')).toBe(String(end - 88200))
+        expect(params.get('channel_ids')).toBe('7')
+        expect(params.get('health_level')).toBe('abnormal')
+        const source = new URLSearchParams(params.get('health_scope') || '')
+        expect(source.get('data_origin')).toBe('live')
+        expect(source.has('channel_ids')).toBe(false)
+        expect(source.has('start_timestamp')).toBe(false)
+        expect(params.get('start_timestamp')).toBe(
+          yesterday.get('start_timestamp')
+        )
+        expect(params.get('end_timestamp')).toBe(yesterday.get('end_timestamp'))
+      }
+      if (exit === 'return') {
+        fireEvent.click(
+          screen.getByRole('button', { name: 'Back to source view' })
+        )
+        await waitFor(() => expect(source).toHaveFocus())
+      } else {
+        fireEvent.click(screen.getByRole('tab', { name: 'Health overview' }))
+        expect(
+          screen.queryByRole('button', { name: 'Back to source view' })
+        ).not.toBeInTheDocument()
+      }
+      fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
+      await waitFor(() => expect(yesterday.has('channel_ids')).toBe(false))
+    } finally {
+      get.mockRestore()
+      scroll.mockRestore()
+      client.clear()
     }
-    fireEvent.click(screen.getByRole('button', { name: 'Back to source view' }))
-    await waitFor(() => expect(source).toHaveFocus())
-  } finally {
-    get.mockRestore()
-    scroll.mockRestore()
-    client.clear()
   }
-})
+)
 
 it('Default 中文宿主使用真实字典显示筛选、空状态与重试', async () => {
   const i18n = createInstance()

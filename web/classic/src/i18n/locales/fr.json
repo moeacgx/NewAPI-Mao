@@ -1,5 +1,9 @@
 {
   "translation": {
+    "Bars show a share of all recorded tokens.": "Les barres indiquent la part de tous les tokens enregistrés.",
+    "Cache reads": "Lectures du cache",
+    "Only streaming requests are included.": "Seules les requêtes en streaming sont incluses.",
+    "Cache writes": "Écritures du cache",
     "All channels": "Tous les canaux",
     "All response types": "Toutes les réponses",
     "Average total duration": "Durée totale moyenne",

@@ -1,5 +1,7 @@
 {
   "translation": {
+    "Bars show a share of all recorded tokens.": "長條表示占全部已記錄 Token 的比例。",
+    "Only streaming requests are included.": "僅統計串流請求。",
     "360": "360",
     "1000": "1000",
     "10000": "10000",

@@ -1,5 +1,7 @@
 {
   "translation": {
+    "Bars show a share of all recorded tokens.": "Les barres indiquent la part de tous les tokens enregistrés.",
+    "Only streaming requests are included.": "Seules les requêtes en streaming sont incluses.",
     "360": "360",
     "1000": "1000",
     "10000": "10000",

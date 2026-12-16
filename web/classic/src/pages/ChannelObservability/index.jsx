@@ -450,6 +450,12 @@ const ChannelObservability = () => {
             type='line'
             activeKey={activeView}
             onChange={(next) => {
+              if (returnContext) {
+                setFilters(returnContext.filters);
+                setRange(returnContext.range);
+                setCustomRange(returnContext.customRange);
+                setGranularity(returnContext.granularity);
+              }
               setReturnContext(null);
               setActiveView(next);
             }}
@@ -622,16 +628,18 @@ const ChannelObservability = () => {
                   placeholder={t('状态码，如 429 或 5xx')}
                   onChange={(value) => updateFilter('statusCode', value.trim())}
                 />
-                <Select
-                  value={filters.stream}
-                  placeholder={t('响应方式')}
-                  optionList={[
-                    { value: '', label: t('全部响应方式') },
-                    { value: 'true', label: t('流式') },
-                    { value: 'false', label: t('非流式') },
-                  ]}
-                  onChange={(value) => updateFilter('stream', value)}
-                />
+                {activeView !== 'speed' && (
+                  <Select
+                    value={filters.stream}
+                    placeholder={t('响应方式')}
+                    optionList={[
+                      { value: '', label: t('全部响应方式') },
+                      { value: 'true', label: t('流式') },
+                      { value: 'false', label: t('非流式') },
+                    ]}
+                    onChange={(value) => updateFilter('stream', value)}
+                  />
+                )}
                 <Select
                   value={filters.dataOrigin}
                   placeholder={t('数据来源')}
@@ -699,7 +707,18 @@ const ChannelObservability = () => {
                   queryKey,
                   makeParams,
                   dimension: 'requested',
-                  health: { level, window },
+                  health: {
+                    level,
+                    window,
+                    scope: makeParams(
+                      {},
+                      {
+                        omitWindow: true,
+                        includeStatus: false,
+                        includeOutcome: false,
+                      },
+                    ).toString(),
+                  },
                   view: activeView,
                   filters,
                   scroll: sourceScrollState(),

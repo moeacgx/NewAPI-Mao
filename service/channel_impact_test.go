@@ -156,6 +156,15 @@ func TestChannelOverviewHealthDrillKeepsCurrentEvidenceAndYesterdayUsage(t *test
 		"health_end_timestamp":     {strconv.FormatInt(health.HealthWindow.CurrentEnd, 10)},
 		"baseline_start_timestamp": {strconv.FormatInt(health.HealthWindow.BaselineStart, 10)},
 	}
+	params.Set("health_level", "normal")
+	normalQuery, err := ParseChannelObservabilityQuery(params, ChannelObservabilityImpact)
+	require.NoError(t, err)
+	normalResponse, err := GetChannelImpact(normalQuery)
+	require.NoError(t, err)
+	normalResult := normalResponse.(impactResult)
+	assert.Empty(t, normalResult.Items)
+	assert.Zero(t, normalResult.Total)
+	params.Set("health_level", "abnormal")
 	for page, name := range []string{"alpha", "new"} {
 		params.Set("page", strconv.Itoa(page+1))
 		q, err := ParseChannelObservabilityQuery(params, ChannelObservabilityImpact)
@@ -189,6 +198,89 @@ func TestChannelOverviewHealthDrillKeepsCurrentEvidenceAndYesterdayUsage(t *test
 	params.Del("health_end_timestamp")
 	_, err = ParseChannelObservabilityQuery(params, ChannelObservabilityImpact)
 	assert.Error(t, err)
+}
+
+func TestChannelOverviewHealthSourceKeepsChannelMembershipAndCombinationEvidence(t *testing.T) {
+	installChannelMetricTestRuntime(t)
+	db := setupChannelAnalyticsTestDB(t)
+	require.NoError(t, db.AutoMigrate(&model.Group{}, &model.GroupAlias{}, &model.AutoGroupMember{}, &model.ChannelSpeedMonitorConfig{}))
+	require.NoError(t, model.EnsureChannelSpeedMonitorConfig())
+	end := time.Now().Unix()/300*300 - 600
+	require.NoError(t, db.Create(&model.Group{Code: "vip", Name: "企业组", CreatedTime: end - 172800}).Error)
+	require.NoError(t, db.Create(&model.Channel{Id: 7, Name: "渠道甲", Key: "fixture", Type: 1}).Error)
+	for _, sample := range []struct {
+		name string
+		ok   int64
+	}{{"alpha", 80}, {"beta", 100}} {
+		row := channelAnalyticsTestBucket(end-300, sample.name, "channel_attempt", "success", 100, sample.ok)
+		row.ChannelPresent, row.ChannelId, row.ChannelType = true, 7, 1
+		row.Group, row.GroupHash = "vip", channelmetrics.SHA256String("vip")
+		row.RequestedModelPresent, row.RequestedModel, row.RequestedModelHash = true, sample.name, channelmetrics.SHA256String(sample.name)
+		row.UpstreamModelPresent, row.UpstreamModel, row.UpstreamModelHash = true, "up-"+sample.name, channelmetrics.SHA256String("up-"+sample.name)
+		row.QualityEligibleCount, row.QualitySuccessCount, row.ObservabilityV2Count = 100, sample.ok, 100
+		require.NoError(t, db.Create(&row).Error)
+	}
+	query, err := ParseChannelObservabilityQuery(url.Values{"end_timestamp": {strconv.FormatInt(end, 10)}, "data_origin": {"live"}}, ChannelObservabilityHealth)
+	require.NoError(t, err)
+	health, err := GetChannelHealthOverview(query)
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, health.LevelCounts["abnormal"])
+	assert.Zero(t, health.LevelCounts["normal"])
+	params := url.Values{
+		"view": {"overview"}, "axis": {"records"}, "locked": {"1"}, "health_level": {"abnormal"},
+		"data_origin": {"live"}, "page_size": {"1"}, "health_scope": {"data_origin=live"},
+		"start_timestamp": {strconv.FormatInt(end-300, 10)}, "end_timestamp": {strconv.FormatInt(end, 10)},
+		"health_start_timestamp":   {strconv.FormatInt(health.HealthWindow.CurrentStart, 10)},
+		"health_end_timestamp":     {strconv.FormatInt(health.HealthWindow.CurrentEnd, 10)},
+		"baseline_start_timestamp": {strconv.FormatInt(health.HealthWindow.BaselineStart, 10)},
+	}
+	read := func() impactResult {
+		t.Helper()
+		q, err := ParseChannelObservabilityQuery(params, ChannelObservabilityImpact)
+		require.NoError(t, err)
+		response, err := GetChannelImpact(q)
+		require.NoError(t, err)
+		return response.(impactResult)
+	}
+	for _, dimension := range []string{"requested", "upstream"} {
+		params.Set("model_dimension", dimension)
+		for _, axis := range []string{"records", "models", "groups", "channels"} {
+			params.Set("axis", axis)
+			params.Set("page", "1")
+			result := read()
+			assert.Equal(t, 1, result.Summary.Attention)
+			assert.EqualValues(t, 200, result.Summary.Calls)
+		}
+		params.Set("axis", "records")
+		params.Set("page", "2")
+		result := read()
+		require.Len(t, result.Items, 1)
+		assert.EqualValues(t, 2, result.Total)
+		params.Set("page", "1")
+		params.Set(dimension+"_model_hashes", channelmetrics.SHA256String(map[string]string{"requested": "beta", "upstream": "up-beta"}[dimension]))
+		result = read()
+		require.Len(t, result.Items, 1)
+		assert.Equal(t, "normal", result.Items[0].HealthLevel)
+		assert.Empty(t, result.Items[0].HealthReasons)
+		assert.Zero(t, result.Summary.Attention)
+		params.Set("axis", "attention")
+		assert.Empty(t, read().Items)
+		params.Del(dimension + "_model_hashes")
+		result = read()
+		require.Len(t, result.Items, 1)
+		assert.EqualValues(t, 1, result.Total)
+		assert.Equal(t, "abnormal", result.Items[0].HealthLevel)
+		require.NotEmpty(t, result.Items[0].HealthReasons)
+		params.Set("health_level", "normal")
+		params.Set("axis", "models")
+		assert.Empty(t, read().Items)
+		params.Set("health_level", "abnormal")
+	}
+	for _, invalid := range []string{"view=overview", "data_origin=live&data_origin=backfill", "stream=unknown", "%zz"} {
+		params.Set("health_scope", invalid)
+		_, err := ParseChannelObservabilityQuery(params, ChannelObservabilityImpact)
+		assert.Error(t, err)
+	}
 }
 
 func TestChannelOverviewCombinesBeforePaging(t *testing.T) {

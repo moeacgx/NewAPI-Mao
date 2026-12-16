@@ -486,6 +486,7 @@ const SpeedMonitorView = ({ onConfigSaved }) => {
       {optionError && <Banner type='warning' description={optionError} />}
       <Card className='csm-module' title={t('渠道速度与首字等待')}>
         <Text type='tertiary'>
+          {t('Only streaming requests are included.')}{' '}
           {t(
             '首字延迟与生成阶段速度独立统计；缺失、低样本或过期数据不会显示为健康。',
           )}

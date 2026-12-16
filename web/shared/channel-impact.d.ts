@@ -5,6 +5,11 @@ export const TokenCount: {
   format(value: number | null | undefined): string
 }
 
+export function CacheBadge(props: {
+  row: { cache_ratio: number | null | undefined }
+  t: (key: string) => string
+}): ReactNode
+
 export function ImpactExplorer(props: {
   tab: string
   params: URLSearchParams
@@ -15,6 +20,7 @@ export function ImpactExplorer(props: {
   }
   health?: {
     level: string
+    scope?: string
     window: {
       current_start_timestamp: number
       current_end_timestamp: number

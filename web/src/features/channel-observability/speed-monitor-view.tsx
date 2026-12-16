@@ -525,6 +525,7 @@ export function SpeedMonitorView({
         <CardHeader>
           <CardTitle>{t('Channel speed and first-token wait')}</CardTitle>
           <CardDescription>
+            {t('Only streaming requests are included.')}{' '}
             {t(
               'Real streaming first-token delay and generation speed are measured independently. Missing or stale data stays unknown.'
             )}

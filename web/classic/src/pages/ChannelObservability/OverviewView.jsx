@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { TokenCount } from '../../../../shared/channel-impact';
+import { CacheBadge, TokenCount } from '../../../../shared/channel-impact';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Banner,
@@ -193,8 +193,8 @@ const OverviewView = ({
   const totalTokens = metrics.total_tokens;
   const tokenParts = [
     [t('未缓存输入'), metrics.uncached_input_tokens],
-    [t('缓存读取'), metrics.cache_read_tokens],
-    [t('缓存写入'), metrics.cache_write_tokens],
+    [t('Cache reads'), metrics.cache_paired_read_tokens],
+    [t('Cache writes'), metrics.cache_reported_write_tokens],
     [t('输出 Token'), metrics.output_tokens],
   ];
 
@@ -273,14 +273,20 @@ const OverviewView = ({
               />
               <MetricItem
                 icon={<Database size={18} />}
-                label={t('缓存读取')}
-                value={<TokenCount value={metrics.cache_read_tokens} />}
+                label={t('Cache reads')}
+                value={
+                  <span className='flex flex-wrap items-center gap-2'>
+                    <TokenCount value={metrics.cache_paired_read_tokens} />
+                    <CacheBadge
+                      row={{ cache_ratio: metrics.cache_read_ratio }}
+                      t={t}
+                    />
+                  </span>
+                }
                 hint={
-                  <span title={formatInteger(metrics.cache_write_tokens)}>
-                    {t('写入 {{count}} · 命中 {{rate}}', {
-                      count: TokenCount.format(metrics.cache_write_tokens),
-                      rate: formatPercent(metrics.cache_token_hit_rate),
-                    })}
+                  <span>
+                    {t('Cache writes')}{' '}
+                    <TokenCount value={metrics.cache_reported_write_tokens} />
                   </span>
                 }
               />
@@ -332,14 +338,21 @@ const OverviewView = ({
                   <TokenCount value={totalTokens} />
                 </Title>
               </div>
-              <div className='space-y-4'>
+              <div
+                className='space-y-4'
+                role='region'
+                aria-label={t('Token 构成')}
+              >
+                <Text type='tertiary' size='small'>
+                  {t('Bars show a share of all recorded tokens.')}
+                </Text>
                 {tokenParts.map(([label, value]) => {
                   const percent =
                     totalTokens > 0 && Number.isFinite(value)
                       ? (value / totalTokens) * 100
                       : null;
                   return (
-                    <div key={label}>
+                    <div key={label} role='group' aria-label={label}>
                       <div className='mb-1 flex justify-between gap-3'>
                         <Text size='small'>{label}</Text>
                         <Text size='small'>
@@ -347,10 +360,12 @@ const OverviewView = ({
                           {percent == null ? '—' : `${percent.toFixed(1)}%`}
                         </Text>
                       </div>
-                      <Progress
-                        percent={Math.min(100, percent ?? 0)}
-                        showInfo={false}
-                      />
+                      {percent != null && (
+                        <Progress
+                          percent={Math.max(0, Math.min(100, percent))}
+                          showInfo={false}
+                        />
+                      )}
                     </div>
                   );
                 })}

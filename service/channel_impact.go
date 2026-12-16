@@ -17,6 +17,7 @@ import (
 
 type impactOptions struct {
 	SourceHealth                            bool
+	HealthScope                             *dto.ChannelAnalyticsQuery
 	Axis                                    string
 	Revision                                string
 	GroupKey                                string
@@ -35,7 +36,7 @@ func parseImpact(v url.Values, now int64) (ChannelObservabilityQuery, error) {
 	cutoff := ceilTimestamp(now-int64(settings.RetentionDays)*86400, bucket)
 	for key, values := range v {
 		switch key {
-		case "health_level", "health_start_timestamp", "health_end_timestamp", "baseline_start_timestamp":
+		case "health_level", "health_start_timestamp", "health_end_timestamp", "baseline_start_timestamp", "health_scope":
 			if v.Get("view") != "overview" {
 				return q, invalidChannelAnalyticsQuery("unsupported filter")
 			}
@@ -218,6 +219,33 @@ func parseImpact(v url.Values, now int64) (ChannelObservabilityQuery, error) {
 			}
 			o.SourceHealth = true
 			q.HealthWindow = dto.ChannelHealthWindow{CurrentStart: currentStart, CurrentEnd: currentEnd, BaselineStart: baselineStart, BaselineEnd: currentStart}
+		}
+		if v.Has("health_scope") {
+			if !o.SourceHealth {
+				return q, invalidChannelAnalyticsQuery("invalid health scope")
+			}
+			source, err := url.ParseQuery(v.Get("health_scope"))
+			if err != nil {
+				return q, invalidChannelAnalyticsQuery("invalid health scope")
+			}
+			for key, values := range source {
+				switch key {
+				case "groups", "requested_model_hashes", "requested_models", "upstream_model_hashes", "upstream_models", "channel_ids", "channel_types", "granularity", "traffic_source", "data_origin", "stream":
+				default:
+					return q, invalidChannelAnalyticsQuery("unsupported health scope filter")
+				}
+				if len(values) != 1 || strings.TrimSpace(values[0]) == "" {
+					return q, invalidChannelAnalyticsQuery("invalid health scope filter")
+				}
+			}
+			source.Set("start_timestamp", strconv.FormatInt(q.HealthWindow.CurrentStart, 10))
+			source.Set("end_timestamp", strconv.FormatInt(q.HealthWindow.CurrentEnd, 10))
+			source.Set("model_dimension", "requested")
+			parsed, err := parseChannelObservabilityQueryAt(source, ChannelObservabilityHealth, now)
+			if err != nil {
+				return q, err
+			}
+			o.HealthScope = &parsed.ChannelAnalyticsQuery
 		}
 	}
 	if (q.View == "series" || q.View == "windows" || o.Monitor) && o.Selected {

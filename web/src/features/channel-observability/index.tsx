@@ -84,7 +84,7 @@ export function ChannelObservability() {
     view: View
     filters: AnalyticsFilters
     dimension: string
-    health?: { level: HealthLevel; window: HealthWindow }
+    health?: { level: HealthLevel; window: HealthWindow; scope: string }
     scroll: { node: HTMLElement | null; top: number }
     focus: HTMLElement | null
   } | null>(null)
@@ -145,7 +145,19 @@ export function ChannelObservability() {
       view,
       filters,
       dimension: 'requested',
-      health: { level, window },
+      health: {
+        level,
+        window,
+        scope: createAnalyticsParams(
+          filters,
+          {},
+          {
+            omitWindow: true,
+            includeStatus: false,
+            includeOutcome: false,
+          }
+        ).toString(),
+      },
       scroll: sourceScrollState(),
       focus: document.activeElement as HTMLElement | null,
     })
@@ -209,6 +221,7 @@ export function ChannelObservability() {
         <Tabs
           value={view}
           onValueChange={(value) => {
+            if (returnContext) setFilters(returnContext.filters)
             setReturnContext(null)
             setView(value as View)
           }}
@@ -235,6 +248,7 @@ export function ChannelObservability() {
                 options={filtersQuery.data}
                 onChange={setFilters}
                 onReset={reset}
+                showResponseMode={view !== 'speed'}
               />
             )}
             {returnContext && (

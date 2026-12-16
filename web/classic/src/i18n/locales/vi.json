@@ -1,5 +1,9 @@
 {
   "translation": {
+    "Bars show a share of all recorded tokens.": "Các thanh thể hiện tỷ lệ trên tổng số token đã ghi nhận.",
+    "Cache reads": "Đọc bộ nhớ đệm",
+    "Only streaming requests are included.": "Chỉ thống kê các yêu cầu truyền luồng.",
+    "Cache writes": "Ghi bộ nhớ đệm",
     "All channels": "Tất cả kênh",
     "All response types": "Tất cả phản hồi",
     "Average total duration": "Tổng thời gian trung bình",

@@ -1,5 +1,9 @@
 {
   "translation": {
+    "Bars show a share of all recorded tokens.": "長條表示占全部已記錄 Token 的比例。",
+    "Cache reads": "快取讀取",
+    "Only streaming requests are included.": "僅統計串流請求。",
+    "Cache writes": "快取寫入",
     "All channels": "所有渠道",
     "All response types": "所有回應方式",
     "Average total duration": "平均總耗時",

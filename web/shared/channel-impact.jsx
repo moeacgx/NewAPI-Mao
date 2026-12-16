@@ -438,7 +438,7 @@ export function TokenCount({ value }) {
   )
 }
 
-function CacheBadge({ row, t }) {
+export function CacheBadge({ row, t }) {
   const ratio = Number.isFinite(row.cache_ratio) ? pct(row.cache_ratio) : '—'
   return (
     <span
@@ -1463,6 +1463,7 @@ const clearHealth = {
   health_start_timestamp: null,
   health_end_timestamp: null,
   baseline_start_timestamp: null,
+  health_scope: null,
 }
 const healthLabels = {
   abnormal: 'Abnormal',
@@ -1499,6 +1500,7 @@ function ModelOverview({
       health_start_timestamp: health?.window?.current_start_timestamp,
       health_end_timestamp: health?.window?.current_end_timestamp,
       baseline_start_timestamp: health?.window?.baseline_start_timestamp,
+      health_scope: health?.scope,
     })
   )
   const [layers, setLayers] = useState([])

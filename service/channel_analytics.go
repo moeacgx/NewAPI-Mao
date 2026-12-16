@@ -290,6 +290,10 @@ func GetChannelAnalyticsSummary(query dto.ChannelAnalyticsQuery) (dto.ChannelAna
 	if err != nil {
 		return dto.ChannelAnalyticsSummaryResponse{}, err
 	}
+	cachePairs, err := model.AggregateChannelMetricCachePairs(model.LOG_DB, attemptFilter)
+	if err != nil {
+		return dto.ChannelAnalyticsSummaryResponse{}, err
+	}
 	callTotal, err := model.AggregateChannelMetricTotals(model.LOG_DB, callFilter)
 	if err != nil {
 		return dto.ChannelAnalyticsSummaryResponse{}, err
@@ -328,6 +332,15 @@ func GetChannelAnalyticsSummary(query dto.ChannelAnalyticsQuery) (dto.ChannelAna
 		P95LatencyMs:              percentileLatency(attemptTotal.LatencyHistogram(), attemptTotal.LatencyCount, 0.95),
 		AvgTtftMs:                 averagePointer(attemptTotal.TtftSumMs, attemptTotal.TtftCount),
 		P95TtftMs:                 percentileLatency(attemptTotal.TtftHistogram(), attemptTotal.TtftCount, 0.95),
+	}
+	if cachePairs.Available && cachePairs.PairCount > 0 && cachePairs.PairedInput > 0 &&
+		cachePairs.PairedRead >= 0 && cachePairs.PairedRead <= cachePairs.PairedInput {
+		summary.CachePairedInputTokens = &cachePairs.PairedInput
+		summary.CachePairedReadTokens = &cachePairs.PairedRead
+		summary.CacheReadRatio = ratioPointer(cachePairs.PairedRead, cachePairs.PairedInput)
+	}
+	if cachePairs.Available && cachePairs.WriteCount > 0 {
+		summary.CacheReportedWriteTokens = &cachePairs.WriteTokens
 	}
 	meta, err := channelAnalyticsMeta(query, channelAnalyticsMetricFilter(query, ""), true)
 	if err != nil {

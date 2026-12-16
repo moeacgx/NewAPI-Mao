@@ -1,5 +1,9 @@
 {
   "translation": {
+    "Bars show a share of all recorded tokens.": "Полосы показывают долю от всех учтённых токенов.",
+    "Cache reads": "Чтение кэша",
+    "Only streaming requests are included.": "Учитываются только потоковые запросы.",
+    "Cache writes": "Запись в кэш",
     "All channels": "Все каналы",
     "All response types": "Все типы ответов",
     "Average total duration": "Среднее полное время",

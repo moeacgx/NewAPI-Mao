@@ -1,5 +1,9 @@
 {
   "translation": {
+    "Bars show a share of all recorded tokens.": "Bars show a share of all recorded tokens.",
+    "Cache reads": "Cache reads",
+    "Only streaming requests are included.": "Only streaming requests are included.",
+    "Cache writes": "Cache writes",
     "All channels": "All channels",
     "All response types": "All response types",
     "Average total duration": "Average total duration",
