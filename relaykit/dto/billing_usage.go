@@ -114,11 +114,20 @@ func NewEstimatedGeminiChatBillingUsage(usage *Usage) *BillingUsage {
 	if totalTokens == 0 {
 		totalTokens = usage.PromptTokens + usage.CompletionTokens
 	}
-	return newGeminiChatBillingUsage(&GeminiUsageMetadata{
+	metadata := &GeminiUsageMetadata{
 		PromptTokenCount:     usage.PromptTokens,
 		CandidatesTokenCount: usage.CompletionTokens,
 		TotalTokenCount:      totalTokens,
-	}, true)
+	}
+	metadata.PromptTokensDetails = nil
+	metadata.CandidatesTokensDetails = nil
+	if usage.PromptTokensDetails.AudioTokens > 0 {
+		metadata.PromptTokensDetails = append(metadata.PromptTokensDetails, GeminiPromptTokensDetails{Modality: "AUDIO", TokenCount: usage.PromptTokensDetails.AudioTokens})
+	}
+	if usage.CompletionTokenDetails.AudioTokens > 0 {
+		metadata.CandidatesTokensDetails = append(metadata.CandidatesTokensDetails, GeminiPromptTokensDetails{Modality: "AUDIO", TokenCount: usage.CompletionTokenDetails.AudioTokens})
+	}
+	return newGeminiChatBillingUsage(metadata, true)
 }
 
 func newGeminiChatBillingUsage(metadata *GeminiUsageMetadata, estimated bool) *BillingUsage {

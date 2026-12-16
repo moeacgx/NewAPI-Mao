@@ -16,6 +16,21 @@
 
 Claude 流式响应经 Chat 转为 Gemini 或 Responses 时，只有零写入标记且无其他输入明细的记录保持 `input_tokens_details: null`，用量快照仍可区分显式零与缺失。
 
+### Gemini 流式转换与结算边界
+
+基于本站 #456，选择性同步 QuantumNous/new-api 的四项修复。前三项可在 `v1.0.0-rc.52`（`04dfcbb71`）核对，结束块修复见其后的 `main`（`65e80c796`）。
+
+- [#7687](https://github.com/QuantumNous/new-api/pull/7687) 的提示、工具提示、候选三组明细分别按模态更新。转换响应中，同一帧的两项 IMAGE 500、589 保留，连续三帧重复后仍为 1089，后片仅报 AUDIO 时保留图片。与官方一致，仅正数明细参与替换。原生 SSE 逐片透传。结算已有末片选取逻辑，跨片补齐仅作用于转换响应的用量副本，避免把前片图片倍率或音频价格带入末片扣费。
+- [#8333](https://github.com/QuantumNous/new-api/pull/8333) 的 Chat 转 Gemini 响应在 `usageMetadata.cachedContentTokenCount` 返回缓存读取。提示明细优先，缺失时读取输入明细。独立用量 SSE 帧中，未上报时省略该字段，显式零与正数原样输出。输入 120 中缓存 60 仍返回提示 120，保留已有 Gemini 快照优先级。
+- [#8193](https://github.com/QuantumNous/new-api/pull/8193) 在上游缺输出且正文估算为零时，只按有效 Base64 的 16 位 PCM 样本累计时长估算音频，每秒 25 token 并向上取整一次。`audio/l16`、`audio/pcm` 要求采样率 8000 至 192000，声道数 1 至 8，缺省单声道。24 kHz 单声道 48000 字节分两片仍为 25 个音频输出 token，表达式可用 `ao`。无法测量的音频不计费。纯图片缺少 usage 时保持本站既有图片账单，不新增图片估算。真实 usage 优先于音频估算。
+- [#8522](https://github.com/QuantumNous/new-api/pull/8522) 的 Gemini 转 Chat 流先发送正文、推理或工具参数，再发一个空增量结束块。工具调用后 STOP 对应 `tool_calls`，显式 `MAX_TOKENS` 对应 `length`，后续用量仍可接收。Claude 结束时一并传递用量。
+
+`TextHelper` 根据返回用量的外层音频明细和模型音频倍率选择扣费入口。`PostAudioConsumeQuota` 直接读取外层文本和音频明细，因此只恢复内层 `billing_usage` 仍会误扣。Chat、Claude 终帧和 Responses 的 `response.completed` 使用独立展示副本。处理器返回的外层明细和内层快照均按最后有效分片构建，再按已有规则补估缺失输出。
+
+`TestTextHelperGeminiStreamAudioSettlement` 使用本地模拟上游和结算记录器。音频倍率为 2、其他倍率为 1 时，首片输入 AUDIO 20，末片输入 100、输出 TEXT 5，客户端仍能看到 AUDIO 20，文本结算为 105。若末片也上报输入 AUDIO 20，音频结算为 `20 × 2 + 5 = 45`，再上报输入 TEXT 80 时为 125。缺少用量时，估算输入 100 加一秒 16 位单声道 PCM 输出，有音频倍率 2 时为 150，无音频倍率时为 125。
+
+静态对照跨片标量合并时，若改用官方全量合并，提示 120、输出 5 后再报提示 120、缓存 60、输出 0 时会保留输出 5，输入权重变为 66。无图片与其他附加费、模型与分组及输出倍率均为 1 时合计 71。本站继续按末片和正文估算，合计 `120 + 估算输出`。跨片标量合并需单独决定。监控记录、重试隔离、分组和价格配置沿用 #456。
+
 ## 分组影响（事项 327）
 
 `GET /api/channel-analytics/impact` 复用管理员 ChannelRead，闭合半开桶，按 `view=groups|models|channels|errors|error_series|series|windows|samples` 查询。沿用流量筛选；`group_key` 是返回的稳定 ID 或完整哈希，模型按 `model_dimension` 和对应哈希，渠道按正 ID。查询只读，缓存用量采集依赖上文的日志库迁移。速度视图 `monitor=1` 叠加持久化范围；不写配置。

@@ -22,12 +22,15 @@ func ResponseOpenAI2Gemini(openAIResponse *dto.OpenAITextResponse, info convmeta
 		Candidates:       make([]dto.GeminiChatCandidate, 0, len(openAIResponse.Choices)),
 		HasUsageMetadata: true,
 		UsageMetadata: dto.GeminiUsageMetadata{
-			PromptTokenCount:     openAIResponse.Usage.PromptTokens,
-			CandidatesTokenCount: openAIResponse.Usage.CompletionTokens,
-			TotalTokenCount:      totalTokens,
-			BillingUsage:         openAIBillingUsageFromUsage(&openAIResponse.Usage),
+			PromptTokenCount:           openAIResponse.Usage.PromptTokens,
+			CandidatesTokenCount:       openAIResponse.Usage.CompletionTokens,
+			TotalTokenCount:            totalTokens,
+			CachedContentTokenCount:    geminiCachedContentTokenCount(&openAIResponse.Usage),
+			HasCachedContentTokenCount: geminiHasCachedContentTokenCount(&openAIResponse.Usage),
+			BillingUsage:               openAIBillingUsageFromUsage(&openAIResponse.Usage),
 		},
 	}
+	geminiResponse.UsageMetadata.OmitCachedContentTokenCount = true
 	if metadata, ok := geminiBillingMetadataFromOpenAIUsage(&openAIResponse.Usage); ok {
 		geminiResponse.UsageMetadata = metadata
 	}
@@ -104,7 +107,7 @@ func StreamResponseOpenAI2Gemini(openAIResponse *dto.ChatCompletionsStreamRespon
 	}
 
 	// 如果没有实际内容且没有结束标志，跳过。主要针对 openai 流响应开头的空数据
-	if !hasContent && !hasFinishReason {
+	if !hasContent && !hasFinishReason && (openAIResponse.Usage == nil || len(openAIResponse.Choices) > 0) {
 		return nil
 	}
 
@@ -126,9 +129,13 @@ func StreamResponseOpenAI2Gemini(openAIResponse *dto.ChatCompletionsStreamRespon
 		geminiResponse.UsageMetadata.PromptTokenCount = openAIResponse.Usage.PromptTokens
 		geminiResponse.UsageMetadata.CandidatesTokenCount = openAIResponse.Usage.CompletionTokens
 		geminiResponse.UsageMetadata.TotalTokenCount = openAIResponse.Usage.TotalTokens
+		geminiResponse.UsageMetadata.CachedContentTokenCount = geminiCachedContentTokenCount(openAIResponse.Usage)
+		geminiResponse.UsageMetadata.HasCachedContentTokenCount = geminiHasCachedContentTokenCount(openAIResponse.Usage)
 		geminiResponse.UsageMetadata.BillingUsage = openAIBillingUsageFromUsage(openAIResponse.Usage)
 		if metadata, ok := geminiBillingMetadataFromOpenAIUsage(openAIResponse.Usage); ok {
 			geminiResponse.UsageMetadata = metadata
+		} else {
+			geminiResponse.UsageMetadata.OmitCachedContentTokenCount = !geminiResponse.UsageMetadata.HasCachedContentTokenCount
 		}
 	}
 
@@ -196,6 +203,28 @@ func StreamResponseOpenAI2Gemini(openAIResponse *dto.ChatCompletionsStreamRespon
 	}
 
 	return geminiResponse
+}
+
+func geminiCachedContentTokenCount(usage *dto.Usage) int {
+	if usage == nil {
+		return 0
+	}
+	if usage.PromptTokensDetails.HasCachedTokens || usage.PromptTokensDetails.CachedTokens != 0 {
+		return usage.PromptTokensDetails.CachedTokens
+	}
+	if usage.InputTokensDetails != nil {
+		return usage.InputTokensDetails.CachedTokens
+	}
+	return 0
+}
+
+func geminiHasCachedContentTokenCount(usage *dto.Usage) bool {
+	if usage == nil {
+		return false
+	}
+	return usage.PromptTokensDetails.HasCachedTokens ||
+		usage.PromptTokensDetails.CachedTokens != 0 ||
+		(usage.InputTokensDetails != nil && (usage.InputTokensDetails.HasCachedTokens || usage.InputTokensDetails.CachedTokens != 0))
 }
 
 func appendOpenAIMessageContent(parts []dto.GeminiPart, message *dto.Message) []dto.GeminiPart {

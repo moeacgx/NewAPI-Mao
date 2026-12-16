@@ -494,11 +494,12 @@ type GeminiChatPromptFeedback struct {
 }
 
 type GeminiChatResponse struct {
-	Candidates       []GeminiChatCandidate     `json:"candidates"`
-	PromptFeedback   *GeminiChatPromptFeedback `json:"promptFeedback,omitempty"`
-	UsageMetadata    GeminiUsageMetadata       `json:"usageMetadata"`
-	ModelVersion     string                    `json:"modelVersion,omitempty"`
-	HasUsageMetadata bool                      `json:"-"`
+	Candidates                  []GeminiChatCandidate     `json:"candidates"`
+	PromptFeedback              *GeminiChatPromptFeedback `json:"promptFeedback,omitempty"`
+	UsageMetadata               GeminiUsageMetadata       `json:"usageMetadata"`
+	ModelVersion                string                    `json:"modelVersion,omitempty"`
+	HasUsageMetadata            bool                      `json:"-"`
+	OmitCachedContentTokenCount bool                      `json:"-"`
 }
 
 // UnmarshalJSON records whether Gemini returned usageMetadata while preserving
@@ -540,17 +541,43 @@ func (r *GeminiChatResponse) GetUsageMetadata() *GeminiUsageMetadata {
 }
 
 type GeminiUsageMetadata struct {
-	PromptTokenCount           int                         `json:"promptTokenCount"`
-	ToolUsePromptTokenCount    int                         `json:"toolUsePromptTokenCount"`
-	CandidatesTokenCount       int                         `json:"candidatesTokenCount"`
-	TotalTokenCount            int                         `json:"totalTokenCount"`
-	ThoughtsTokenCount         int                         `json:"thoughtsTokenCount"`
-	CachedContentTokenCount    int                         `json:"cachedContentTokenCount"`
-	HasCachedContentTokenCount bool                        `json:"-"`
-	PromptTokensDetails        []GeminiPromptTokensDetails `json:"promptTokensDetails"`
-	ToolUsePromptTokensDetails []GeminiPromptTokensDetails `json:"toolUsePromptTokensDetails"`
-	CandidatesTokensDetails    []GeminiPromptTokensDetails `json:"candidatesTokensDetails"`
-	BillingUsage               *BillingUsage               `json:"billing_usage,omitempty"`
+	PromptTokenCount            int                         `json:"promptTokenCount"`
+	ToolUsePromptTokenCount     int                         `json:"toolUsePromptTokenCount"`
+	CandidatesTokenCount        int                         `json:"candidatesTokenCount"`
+	TotalTokenCount             int                         `json:"totalTokenCount"`
+	ThoughtsTokenCount          int                         `json:"thoughtsTokenCount"`
+	CachedContentTokenCount     int                         `json:"cachedContentTokenCount"`
+	HasCachedContentTokenCount  bool                        `json:"-"`
+	OmitCachedContentTokenCount bool                        `json:"-"`
+	PromptTokensDetails         []GeminiPromptTokensDetails `json:"promptTokensDetails"`
+	ToolUsePromptTokensDetails  []GeminiPromptTokensDetails `json:"toolUsePromptTokensDetails"`
+	CandidatesTokensDetails     []GeminiPromptTokensDetails `json:"candidatesTokensDetails"`
+	BillingUsage                *BillingUsage               `json:"billing_usage,omitempty"`
+}
+
+func (m GeminiUsageMetadata) MarshalJSON() ([]byte, error) {
+	type metadataAlias GeminiUsageMetadata
+	if m.HasCachedContentTokenCount || !m.OmitCachedContentTokenCount {
+		return kitutil.Marshal(metadataAlias(m))
+	}
+	type metadataWithoutCache struct {
+		PromptTokenCount           int                         `json:"promptTokenCount"`
+		ToolUsePromptTokenCount    int                         `json:"toolUsePromptTokenCount"`
+		CandidatesTokenCount       int                         `json:"candidatesTokenCount"`
+		TotalTokenCount            int                         `json:"totalTokenCount"`
+		ThoughtsTokenCount         int                         `json:"thoughtsTokenCount"`
+		PromptTokensDetails        []GeminiPromptTokensDetails `json:"promptTokensDetails"`
+		ToolUsePromptTokensDetails []GeminiPromptTokensDetails `json:"toolUsePromptTokensDetails"`
+		CandidatesTokensDetails    []GeminiPromptTokensDetails `json:"candidatesTokensDetails"`
+		BillingUsage               *BillingUsage               `json:"billing_usage,omitempty"`
+	}
+	return kitutil.Marshal(metadataWithoutCache{
+		PromptTokenCount: m.PromptTokenCount, ToolUsePromptTokenCount: m.ToolUsePromptTokenCount,
+		CandidatesTokenCount: m.CandidatesTokenCount, TotalTokenCount: m.TotalTokenCount,
+		ThoughtsTokenCount: m.ThoughtsTokenCount, PromptTokensDetails: m.PromptTokensDetails,
+		ToolUsePromptTokensDetails: m.ToolUsePromptTokensDetails, CandidatesTokensDetails: m.CandidatesTokensDetails,
+		BillingUsage: m.BillingUsage,
+	})
 }
 
 func (m *GeminiUsageMetadata) UnmarshalJSON(data []byte) error {
