@@ -21,6 +21,31 @@
   white-space: normal;
   font-variant-numeric: tabular-nums;
 }
+.ci-token-value,
+.ci-token-pair,
+.ci-cache-write {
+  white-space: nowrap;
+}
+.ci-cache-read {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.ci-root .ci-cache-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+}
+.ci-cache-meta > span {
+  white-space: nowrap;
+}
+.ci-scroll td.ci-token-cell {
+  min-width: 175px;
+}
+.ci-cache-cell {
+  line-height: 1.5;
+}
 .ci-cache-detail {
   flex-direction: row;
   flex-wrap: wrap;
