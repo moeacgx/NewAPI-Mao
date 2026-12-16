@@ -63,6 +63,10 @@ const modelLabel = (row) =>
 const stamp = (s) => new Date(s * 1000).toLocaleString()
 const pct = (x) => (Number.isFinite(x) ? `${(100 * x).toFixed(2)}%` : '—')
 const num = (x) => (Number.isFinite(x) ? x.toLocaleString() : '—')
+const tokenFormatter = new Intl.NumberFormat('en', {
+  notation: 'compact',
+  maximumFractionDigits: 2,
+})
 const hash = (x) => /^[a-f0-9]{64}$/.test(x)
 const channel = (r) =>
   r.channel_id > 0
@@ -381,20 +385,35 @@ function Summary({ data, t }) {
   )
 }
 
-function CacheUsage({ row, t, wide = false }) {
+function TokenCount({ value }) {
+  const exact = `${num(value)} Token`
+  return (
+    <span className='ci-token-value' title={exact} aria-label={exact}>
+      {Number.isFinite(value) ? tokenFormatter.format(value) : '—'}
+    </span>
+  )
+}
+
+function CacheUsage({ row, t, wide = false, table = false }) {
   const ratio = Number.isFinite(row.cache_ratio) ? pct(row.cache_ratio) : '—'
   const coverage = `${num(row.cache_pair_count || 0)} / ${num(row.cache_usage_count || 0)}`
   return (
     <div className={wide ? 'ci-cache-detail' : 'ci-cache-cell'}>
-      <span>
-        {t('Input')} / {t('Output')}{' '}
+      <span className='ci-token-pair'>
+        {!table && (
+          <>
+            {t('Input')} / {t('Output')}{' '}
+          </>
+        )}
         <b>
-          {num(row.cache_input)} / {num(row.cache_output)}
+          <TokenCount value={row.cache_input} /> /{' '}
+          <TokenCount value={row.cache_output} />
         </b>{' '}
-        Token
       </span>
-      <span>
-        {t('Cache read')} ↓ {num(row.cache_read)}{' '}
+      <span className='ci-cache-read'>
+        <span>
+          {t('Cache read')} ↓ <TokenCount value={row.cache_read} />
+        </span>{' '}
         <span
           className='ci-cache-badge'
           aria-label={`${t('Cache read ratio')} ${ratio}`}
@@ -414,12 +433,16 @@ function CacheUsage({ row, t, wide = false }) {
           {ratio}
         </span>
       </span>
-      <span>
-        {t('Cache write')} ↑ {num(row.cache_write)} Token
+      <span className='ci-cache-write'>
+        {t('Cache write')} ↑ <TokenCount value={row.cache_write} />
       </span>
-      <small>
-        {t('Paired input')} {num(row.cache_paired_input)} · {t('Coverage')}{' '}
-        {coverage}
+      <small className='ci-cache-meta'>
+        <span>
+          {t('Paired input')} <TokenCount value={row.cache_paired_input} />
+        </span>
+        <span>
+          {t('Coverage')} {coverage}
+        </span>
       </small>
     </div>
   )
@@ -562,8 +585,8 @@ function Rates({ ctx, data, compact = false }) {
               )}
             </td>
             {showCache && (
-              <td>
-                <CacheUsage row={r} t={t} />
+              <td className='ci-token-cell'>
+                <CacheUsage row={r} t={t} table />
               </td>
             )}
             <td>
