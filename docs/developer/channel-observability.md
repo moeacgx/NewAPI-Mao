@@ -37,6 +37,12 @@ Claude 流式响应经 Chat 转为 Gemini 或 Responses 时，只有零写入标
 
 质量合格尝试为分母，重试独立。全部故障取合格数减合格成功数；类型和指纹只筛选分子，须对账后才显示比率；客户端等非合格事件只作记录。贡献除以上级全量故障数。真实流式首字及生成速度分别累加毫秒/样本及配对 token/毫秒。静态核对 10/100 与 9/900 合计 1.90%，前者贡献 52.63%；检查跨组同名、别名、低覆盖、过期和空页。固定窗口不是跨请求事务快照。
 
+`/impact` 的汇总、分组、模型、渠道、矩阵和趋势分别计算两项流式读数。窗口数据可核实且流式尝试的采集版本完整时，一条有效记录即可显示对应读数。只有首字计时也能显示首字，只有配对输出也能显示速度。首字总毫秒允许为零，生成耗时、配对输出量必须为正。没有有效样本或样本数超过对应分母时，该项返回 `null`。
+
+- 首字覆盖率为 `first / stream_successes`，分母为成功的流式请求数。速度覆盖率为 `generated / generation_candidates`，分母为已结算且有正输出量的流式候选数。两者都不使用全部尝试数、缓存配对数或对方的样本数。
+- `ttft_sample_sufficient` 和 `speed_sample_sufficient` 仅控制读数是否适合按阈值着色。分别检查 `alert_minimum_samples` 和 `health_minimum_coverage`，`monitor=1` 的非趋势视图还检查各自最新闭合桶。未达标保留窗口值，最近一桶无流式记录时保留 `Stale samples` 提示。故障率、健康规则、正式排名、持续告警和恢复条件沿用各自的判定。
+- 示例：1,000 次流式成功，8 条首字计时合计 12,000 毫秒，显示 1.50 秒，覆盖 0.80%。500 次候选输出中，6 条配对记录合计 120 token、3,000 毫秒，显示 40.0 token/s，覆盖 1.20%。两项均为参考值。新增字段只来自查询汇总，无需改表或回填。
+
 - 示例：`GET /api/channel-analytics/impact?view=groups&minutes=60&breakdown=1&issue_type=timeout&page=1&page_size=30`。`items`、`total`、`page`、`page_size` 是实体分页，`summary` 为整窗；`calls` 是质量合格尝试，`failures` 是所选合格故障，`records` 为已记录事件（可含不可归因事件）。`rate`、`share` 是 0–1 或 null。`first`、`generated` 分别是有效样本数，`ttft` 为秒，`speed` 为 token/s。类型构成、指纹用 `coverage.reasons` 解释缺口。`samples` 同一快照返回事件页、保留期提示和当前筛选的状态分布 `statuses`，`status_scope=client|upstream` 指定统计来源。
 - 下钻用 `locked=1`、`start_timestamp`、`end_timestamp` 代替 `minutes`，保留父筛选和 `model_dimension`，追加 `group_key`、相应的 `requested_model_hashes` 或 `upstream_model_hashes`、`channel_ids`。按 `sort_by=count|rate|calls|ttft|speed|recent` 排序。`errors` 用 `channel_page/channel_page_size` 翻列，`axis=models|channels` 切换列维度。`windows` 默认分组、`by_channel=1` 展开组内渠道；`series` 仅限具体组合，最多 12 个不重叠区间。
 - 详情用 `detail=1` 标明需要 `group_key`、模型维度和锁定起止；无组分页只传 `locked=1` 和起止。`error_series` 按同一事件筛选返回实际观测点。历史事件早于分组或别名创建时刻、身份冲突时归未知；精确筛选排除旧身份。指标以创建桶为界，无法区分桶内先后。单次查询最多处理 400 个需要按创建时刻拆分的历史标识。

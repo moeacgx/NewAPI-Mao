@@ -618,6 +618,16 @@
   min-width: 64px;
   font-weight: 600;
 }
+:where(.channel-quality-native) .ci-timing-samples {
+  margin-top: 3px;
+  font-variant-numeric: tabular-nums;
+}
+:where(.channel-quality-native) .ci-timing-samples span {
+  white-space: nowrap;
+}
+:where(.channel-quality-native) .ci-tone-reference {
+  --tone: var(--ci-muted);
+}
 :where(.channel-quality-native) .ci-tone-0 {
   --tone: #d55250;
 }

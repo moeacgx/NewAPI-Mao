@@ -254,64 +254,129 @@ function Pager({ ctx, data, onPage }) {
   )
 }
 
-function Metric({ row, field, data, t }) {
-  const x = row[field]
-  if (!Number.isFinite(x)) {
-    let reason = row.reason
-    if (field === 'rate' && !row.reason) {
-      reason = 'Insufficient samples or coverage'
-    }
-    if (!row.calls && !row.records && !reason) reason = 'No eligible attempts'
+function Metric({ row, field, data, t, summary = false }) {
+  const value = row[field]
+  if (field === 'rate') {
+    if (Number.isFinite(value)) return <b>{pct(value)}</b>
+    let reason = 'Insufficient samples or coverage'
+    if (!row.calls && !row.records) reason = 'No eligible attempts'
+    if (row.reason === 'attempts_unverified') reason = row.reason
     return (
       <>
-        —<small>{t(reason || 'Unknown')}</small>
+        —<small>{t(reason)}</small>
       </>
     )
   }
-  if (field === 'rate') return <b>{pct(x)}</b>
-  const c = data.config,
-    first = field === 'ttft'
+  const first = field === 'ttft'
+  const samples = first ? row.first : row.generated
+  const total = first ? row.stream_successes : row.generation_candidates
+  const hasCoverage =
+    Number.isFinite(total) &&
+    Number.isFinite(samples) &&
+    total > 0 &&
+    samples >= 0 &&
+    samples <= total
+  const coverage = hasCoverage && (
+    <small className='ci-timing-samples'>
+      <span>
+        {num(samples)} / {num(total)}
+      </span>
+      {' · '}
+      <span>{pct(samples / total)}</span>
+    </small>
+  )
+  if (!Number.isFinite(value)) {
+    const missing = first
+      ? t('No first-token timing')
+      : t('No paired generation timing')
+    return (
+      <>
+        {summary ? <strong>—</strong> : '—'}
+        {!row.reason && samples === 0 && coverage}
+        <small>{row.reason ? t(row.reason) : missing}</small>
+      </>
+    )
+  }
+  const sufficient = first
+    ? row.ttft_sample_sufficient
+    : row.speed_sample_sufficient
+  const reading = value.toFixed(first ? 2 : 1)
+  return (
+    <>
+      {summary ? (
+        <strong>{reading}</strong>
+      ) : (
+        <TimingGauge
+          first={first}
+          value={value}
+          reading={reading}
+          config={data.config}
+          reference={sufficient === false}
+        />
+      )}
+      {coverage || (
+        <small>
+          {t('Effective samples')} {num(samples)}
+        </small>
+      )}
+      {sufficient === false && (
+        <small>
+          {row.reason === 'Stale samples'
+            ? t('Stale samples')
+            : t('Reference only')}
+        </small>
+      )}
+    </>
+  )
+}
+
+function TimingGauge({ first, value, reading, config, reference }) {
   const cuts = first
     ? [
-        c.ttft_deep_green_seconds,
-        c.ttft_green_yellow_seconds,
-        c.ttft_yellow_red_seconds,
+        config.ttft_deep_green_seconds,
+        config.ttft_green_yellow_seconds,
+        config.ttft_yellow_red_seconds,
       ]
     : [
-        c.output_speed_red_yellow,
-        c.output_speed_yellow_green,
-        c.output_speed_green_deep,
+        config.output_speed_red_yellow,
+        config.output_speed_yellow_green,
+        config.output_speed_green_deep,
       ]
-  const level = cuts.filter((n) => x >= n).length
+  if (!cuts.every(Number.isFinite) || cuts[2] <= 0) return <b>{reading}</b>
+  const level = cuts.filter((boundary) => value >= boundary).length
+  const band = first ? 3 - level : level
+  const tone = reference ? 'reference' : band
   return (
-    <span className={`ci-gauge ci-tone-${first ? 3 - level : level}`}>
-      {x.toFixed(first ? 2 : 1)}
-      <i style={{ width: `${Math.min(100, (x * 80) / cuts[2])}%` }} />
+    <span className={`ci-gauge ci-tone-${tone}`}>
+      {reading}
+      <i style={{ width: `${Math.min(100, (value * 80) / cuts[2])}%` }} />
     </span>
   )
 }
 
 function Summary({ data, t }) {
-  const r = data.summary
+  const row = data.summary
   return (
     <div className='ci-kpis'>
-      {[
-        ['Channel attempts', num(r.calls)],
-        ['Failure rate', pct(r.rate), num(r.failures)],
-        ['First-token wait', r.ttft?.toFixed(2) ?? '—', num(r.first)],
-        ['Output speed', r.speed?.toFixed(1) ?? '—', num(r.generated)],
-      ].map(([label, value, count], i) => (
-        <div key={label}>
-          {t(label)} {i === 2 && t('Seconds')}
-          {i === 3 && 'token/s'}
-          <strong>{value}</strong>
-          {count && (
-            <small>
-              {t(i === 1 ? 'Failures' : 'Effective samples')} {count}
-            </small>
-          )}
-        </div>
-      ))}
+      <div>
+        {t('Channel attempts')}
+        <strong>{num(row.calls)}</strong>
+      </div>
+      <div>
+        {t('Failure rate')}
+        <strong>{pct(row.rate)}</strong>
+        <small>
+          {t('Failures')} {num(row.failures)}
+        </small>
+      </div>
+      <div>
+        {t('First-token wait')} {t('Seconds')}
+        <Metric field='ttft' row={row} data={data} t={t} summary />
+      </div>
+      <div>
+        {t('Output speed')} token/s
+        <Metric field='speed' row={row} data={data} t={t} summary />
+      </div>
     </div>
   )
 }
@@ -464,7 +529,6 @@ function Rates({ ctx, data, compact = false }) {
     t('Failure contribution'),
     `${t('First-token wait')} · ${t('Seconds')}`,
     `${t('Output speed')} · token/s`,
-    t('Effective samples'),
   ]
   const showCache =
     (ctx.tab === 'overview' || ctx.tab === 'models') && view !== 'series'
@@ -533,9 +597,6 @@ function Rates({ ctx, data, compact = false }) {
             </td>
             <td>
               <Metric field='speed' row={r} data={data} t={t} />
-            </td>
-            <td>
-              {num(r.first)} / {num(r.generated)}
             </td>
           </tr>
         )
@@ -836,7 +897,7 @@ function Windows({ ctx, data, metric }) {
                     extra={{ start_timestamp: start }}
                   >
                     <Metric field={metric} row={cell} data={data} t={t} />
-                    <small>{num(cell.calls)}</small>
+                    {metric === 'rate' && <small>{num(cell.calls)}</small>}
                   </RowLink>
                 </td>
               )
@@ -1230,10 +1291,16 @@ function Report({
               </small>
               {data.summary && (
                 <small>
-                  {t('Eligible attempts only')} ≥ {data.minimum} ·{' '}
-                  {t('Streaming')} ≥ {data.config.alert_minimum_samples} ·{' '}
-                  {t('Effective samples')}: {t('First-token wait')} /{' '}
-                  {t('Output speed')}
+                  {t('Eligible attempts only')} ≥ {data.minimum}
+                  {view !== 'errors' && (
+                    <>
+                      {' '}
+                      ·{' '}
+                      {t(
+                        'First-token samples / successful streams · Speed samples / eligible outputs'
+                      )}
+                    </>
+                  )}
                 </small>
               )}
               {data.summary && !data.reliable && (
