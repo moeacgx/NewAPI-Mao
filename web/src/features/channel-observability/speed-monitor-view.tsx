@@ -89,7 +89,6 @@ type MonitorItem = {
   channel_type_name?: string
   stream: boolean
   stream_tps: number | null
-  nonstream_tps: number | null
   generation_sample_count: number
   generation_candidate_count: number
   avg_ttft_ms: number | null
@@ -490,7 +489,7 @@ export function SpeedMonitorView({
     }
   }
 
-  const visibleItems = data?.items ?? []
+  const visibleItems = data?.items?.filter((item) => item.stream) ?? []
   const showRows = !configError && !error && !loading
   const scopeLabels = {
     group: t('All models and channels'),
@@ -526,6 +525,7 @@ export function SpeedMonitorView({
         <CardHeader>
           <CardTitle>{t('Channel speed and first-token wait')}</CardTitle>
           <CardDescription>
+            {t('Only streaming requests are included.')}{' '}
             {t(
               'Real streaming first-token delay and generation speed are measured independently. Missing or stale data stays unknown.'
             )}
@@ -688,9 +688,7 @@ export function SpeedMonitorView({
                 )}
                 {showRows &&
                   visibleItems.map((item) => {
-                    const speed = item.stream
-                      ? item.stream_tps
-                      : item.nonstream_tps
+                    const speed = item.stream_tps
                     const speedToneValue = speedTone(
                       speed,
                       config,
@@ -750,13 +748,7 @@ export function SpeedMonitorView({
                         </TableCell>
                         <TableCell>
                           <div className={toneClass(speedToneValue)}>
-                            {formatMetric(
-                              speed,
-                              item.stream
-                                ? 'token/s'
-                                : t('token/s · end-to-end'),
-                              1
-                            )}
+                            {formatMetric(speed, 'token/s', 1)}
                           </div>
                           <div className='csm-bar'>
                             <span

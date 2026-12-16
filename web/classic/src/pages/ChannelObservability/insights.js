@@ -109,7 +109,7 @@ export const shortenFingerprint = (value) =>
   value && value.length > 16 ? `${value.slice(0, 12)}…` : value || '—';
 
 export const channelTps = (channel) =>
-  channel.stream ? channel.stream_tps : channel.nonstream_tps;
+  channel.stream ? channel.stream_tps : null;
 
 export const statusSemantics = (present, code) => {
   if (present === false) {

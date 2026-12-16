@@ -28,6 +28,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 
+import { TokenCount } from '../../../shared/channel-impact'
 import {
   createAnalyticsParams,
   getHealth,
@@ -40,10 +41,11 @@ import type {
   ChannelDrill,
   HealthItem,
   HealthLevel,
+  HealthWindow,
   ModelPerformanceChannel,
   ModelPerformanceItem,
 } from './types'
-import { formatCompact, formatDateTime, formatInteger } from './utils'
+import { formatDateTime, formatInteger } from './utils'
 
 function rankingKey(model: ModelPerformanceItem) {
   return JSON.stringify([model.group, model.model_hash])
@@ -68,7 +70,11 @@ export function HealthSummary({
 }: {
   filters: AnalyticsFilters
   refreshKey: number
-  onOpenHealth: (level: HealthLevel) => void
+  onOpenHealth: (
+    level: HealthLevel,
+    window: HealthWindow,
+    channelId?: number
+  ) => void
 }) {
   const { t } = useTranslation()
   // 健康窗口独立于展示窗口：省略时间参数，使用后端默认的近 30 分钟对照此前 24 小时。
@@ -132,9 +138,9 @@ export function HealthSummary({
           <div>
             <CardTitle>{t('Channel health')}</CardTitle>
             <CardDescription>
-              {t(
-                'Reasons first, then evidence. Health compares the last 30 minutes with the previous 24 hours in the same group and model scope.'
-              )}
+              {t('Baseline')} ·{' '}
+              {formatDateTime(data.health_window?.baseline_start_timestamp)} –{' '}
+              {formatDateTime(data.health_window?.baseline_end_timestamp)}
             </CardDescription>
           </div>
           <Badge variant='outline'>
@@ -153,7 +159,7 @@ export function HealthSummary({
                 key={level}
                 type='button'
                 className={`cq-health-count cq-${meta.tone}`}
-                onClick={() => onOpenHealth(level)}
+                onClick={() => onOpenHealth(level, data.health_window)}
               >
                 <strong>{formatInteger(counts[level] ?? 0)}</strong>
                 <span>{t(meta.label)}</span>
@@ -189,7 +195,13 @@ export function HealthSummary({
                   <Button
                     variant='link'
                     size='sm'
-                    onClick={() => onOpenHealth(item.health_level)}
+                    onClick={() =>
+                      onOpenHealth(
+                        item.health_level,
+                        data.health_window,
+                        item.channel_id
+                      )
+                    }
                   >
                     {t('View models')}
                   </Button>
@@ -218,6 +230,7 @@ export function ModelRankings({
   onDrillChannel: ChannelDrill
 }) {
   const { t } = useTranslation()
+  const showSpeed = filters.stream !== 'false'
   const [modelHash, setModelHash] = useState('')
   const [channelPage, setChannelPage] = useState(1)
   const rankingFilters = useMemo<AnalyticsFilters>(() => {
@@ -266,10 +279,10 @@ export function ModelRankings({
       end_timestamp: listQuery.data?.end_timestamp,
       channel_page: channelPage,
       channel_page_size: 100,
-      sort_by: 'stream_tps',
+      sort_by: showSpeed ? 'stream_tps' : 'output_tokens',
       sort_order: 'desc',
     }).toString()
-  }, [rankingFilters, selected, listQuery.data, channelPage])
+  }, [rankingFilters, selected, listQuery.data, channelPage, showSpeed])
   const channelsQuery = useQuery({
     queryKey: [
       'channel-observability',
@@ -344,12 +357,20 @@ export function ModelRankings({
     <Card size='sm' className='min-w-0 shadow-none'>
       <CardHeader className='gap-2 border-b pb-3 sm:flex-row sm:items-end sm:justify-between'>
         <div>
-          <CardTitle>{t('Output speed and volume ranking')}</CardTitle>
-          <CardDescription>
+          <CardTitle>
             {t(
-              'Rankings compare channels inside the same model. Cross-model speed is not mixed; volume is shown separately.'
+              showSpeed
+                ? 'Output speed and volume ranking'
+                : 'Settled output tokens'
             )}
-          </CardDescription>
+          </CardTitle>
+          {showSpeed && (
+            <CardDescription>
+              {t(
+                'Rankings compare channels inside the same model. Cross-model speed is not mixed; volume is shown separately.'
+              )}
+            </CardDescription>
+          )}
         </div>
         <Select
           items={models.map((model) => ({
@@ -399,17 +420,19 @@ export function ModelRankings({
             }
           )}
         </p>
-        <p className='text-muted-foreground text-xs'>
-          {t(
-            'Model: {{model}} · {{count}} channels · timing coverage {{coverage}}. Rows below the speed sample threshold stay visible but are not ranked.',
-            {
-              model: item?.model_name || item?.model || '—',
-              count: channels.length,
-              coverage: formatRatio(coverage, 1),
-            }
-          )}{' '}
-          {t('Total')} {item?.channel_total ?? '—'}
-        </p>
+        {showSpeed && (
+          <p className='text-muted-foreground text-xs'>
+            {t(
+              'Model: {{model}} · {{count}} channels · timing coverage {{coverage}}. Rows below the speed sample threshold stay visible but are not ranked.',
+              {
+                model: item?.model_name || item?.model || '—',
+                count: channels.length,
+                coverage: formatRatio(coverage, 1),
+              }
+            )}{' '}
+            {t('Total')} {item?.channel_total ?? '—'}
+          </p>
+        )}
         {item && item.channel_total > 100 && (
           <div className='cq-toolbar'>
             <Button
@@ -440,54 +463,56 @@ export function ModelRankings({
           </div>
         )}
         <div className='cq-rankings'>
-          <div>
-            <h4 className='mb-2 text-sm font-medium'>
-              {t('Effective streaming speed (t/s)')}
-            </h4>
-            {speedEligible.map((channel) => (
-              <RankRow
-                key={`speed-${channel.channel_id}`}
-                channel={channel}
-                value={`${formatTps(channel.stream_tps)} t/s`}
-                width={((channel.stream_tps ?? 0) / maxSpeed) * 100}
-                onOpen={() =>
-                  onDrillChannel(channel.channel_id, {
-                    group: item?.group,
-                    modelHash: item?.model_hash,
-                    dimension: 'requested',
-                    stream: channel.stream,
-                    start: listQuery.data?.start_timestamp,
-                    end: listQuery.data?.end_timestamp,
-                  })
-                }
-              />
-            ))}
-            {speedExcluded.length > 0 ? (
-              <div className='cq-low-sample'>
-                <p className='text-muted-foreground text-xs'>
-                  {t('Not ranked (low sample or incomplete timing):')}
-                </p>
-                {speedExcluded.map((channel) => (
-                  <RankRow
-                    key={`speed-low-${channel.channel_id}`}
-                    channel={channel}
-                    value={formatTps(channel.stream_tps)}
-                    width={0}
-                    onOpen={() =>
-                      onDrillChannel(channel.channel_id, {
-                        group: item?.group,
-                        modelHash: item?.model_hash,
-                        dimension: 'requested',
-                        stream: channel.stream,
-                        start: listQuery.data?.start_timestamp,
-                        end: listQuery.data?.end_timestamp,
-                      })
-                    }
-                  />
-                ))}
-              </div>
-            ) : null}
-          </div>
+          {showSpeed && (
+            <div>
+              <h4 className='mb-2 text-sm font-medium'>
+                {t('Effective streaming speed (t/s)')}
+              </h4>
+              {speedEligible.map((channel) => (
+                <RankRow
+                  key={`speed-${channel.channel_id}`}
+                  channel={channel}
+                  value={`${formatTps(channel.stream_tps)} t/s`}
+                  width={((channel.stream_tps ?? 0) / maxSpeed) * 100}
+                  onOpen={() =>
+                    onDrillChannel(channel.channel_id, {
+                      group: item?.group,
+                      modelHash: item?.model_hash,
+                      dimension: 'requested',
+                      stream: channel.stream,
+                      start: listQuery.data?.start_timestamp,
+                      end: listQuery.data?.end_timestamp,
+                    })
+                  }
+                />
+              ))}
+              {speedExcluded.length > 0 ? (
+                <div className='cq-low-sample'>
+                  <p className='text-muted-foreground text-xs'>
+                    {t('Not ranked (low sample or incomplete timing):')}
+                  </p>
+                  {speedExcluded.map((channel) => (
+                    <RankRow
+                      key={`speed-low-${channel.channel_id}`}
+                      channel={channel}
+                      value={formatTps(channel.stream_tps)}
+                      width={0}
+                      onOpen={() =>
+                        onDrillChannel(channel.channel_id, {
+                          group: item?.group,
+                          modelHash: item?.model_hash,
+                          dimension: 'requested',
+                          stream: channel.stream,
+                          start: listQuery.data?.start_timestamp,
+                          end: listQuery.data?.end_timestamp,
+                        })
+                      }
+                    />
+                  ))}
+                </div>
+              ) : null}
+            </div>
+          )}
           <div>
             <h4 className='mb-2 text-sm font-medium'>
               {t('Settled output tokens')}
@@ -496,7 +521,7 @@ export function ModelRankings({
               <RankRow
                 key={`volume-${channel.channel_id}-${channel.stream}`}
                 channel={channel}
-                value={`${formatCompact(channel.output_tokens)} ${t('tokens')}`}
+                value={<TokenCount value={channel.output_tokens} />}
                 width={((channel.output_tokens ?? 0) / maxVolume) * 100}
                 onOpen={() =>
                   onDrillChannel(channel.channel_id, {
@@ -512,11 +537,6 @@ export function ModelRankings({
             ))}
           </div>
         </div>
-        <p className='text-muted-foreground text-xs'>
-          {t(
-            'Non-streaming end-to-end throughput is shown separately in the model cards and is not mixed into the streaming speed ranking.'
-          )}
-        </p>
       </CardContent>
     </Card>
   )
@@ -529,7 +549,7 @@ function RankRow({
   onOpen,
 }: {
   channel: ModelPerformanceChannel
-  value: string
+  value: React.ReactNode
   width: number
   onOpen: () => void
 }) {

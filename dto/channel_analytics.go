@@ -108,6 +108,10 @@ type ChannelAnalyticsSummary struct {
 	TotalTokens               int64    `json:"total_tokens"`
 	CacheReadTokens           int64    `json:"cache_read_tokens"`
 	CacheWriteTokens          int64    `json:"cache_write_tokens"`
+	CachePairedInputTokens    *int64   `json:"cache_paired_input_tokens"`
+	CachePairedReadTokens     *int64   `json:"cache_paired_read_tokens"`
+	CacheReadRatio            *float64 `json:"cache_read_ratio"`
+	CacheReportedWriteTokens  *int64   `json:"cache_reported_write_tokens"`
 	CacheRequestHitRate       *float64 `json:"cache_request_hit_rate"`
 	CacheTokenHitRate         *float64 `json:"cache_token_hit_rate"`
 	ChargedQuota              int64    `json:"charged_quota"`

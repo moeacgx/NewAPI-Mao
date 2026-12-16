@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 
+import { TokenCount } from '../../../../shared/channel-impact';
 import React, {
   useCallback,
   useEffect,
@@ -45,7 +46,6 @@ import {
   PAGE_SIZE,
   STABILITY_WINDOWS,
   TREE_PLANS,
-  formatCompact,
   formatDuration,
   formatInteger,
   formatPercent,
@@ -655,15 +655,12 @@ const OperationsView = ({
           return (
             <div>
               <Text strong>
-                {t('Token {{count}}', {
-                  count: formatCompact(detail.total_tokens),
-                })}
+                Token <TokenCount value={detail.total_tokens} />
               </Text>
               <div>
                 <Text type='tertiary' size='small'>
-                  {t('缓存读取 {{count}}', {
-                    count: formatCompact(detail.cache_read_tokens),
-                  })}
+                  {t('缓存读取')}{' '}
+                  <TokenCount value={detail.cache_read_tokens} />
                 </Text>
               </div>
               <div>

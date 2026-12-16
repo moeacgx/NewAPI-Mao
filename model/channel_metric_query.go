@@ -9,6 +9,7 @@ import (
 
 // ChannelMetricBucketFilter 统一表达指标桶的半开时间区间和维度过滤。
 type ChannelMetricBucketFilter struct {
+	Overview       *ChannelOverviewScope
 	GroupValidFrom map[string]int64
 	StartTs        int64
 	EndTs          int64

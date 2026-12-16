@@ -46,6 +46,7 @@ import {
 } from '@/components/ui/table'
 import { cn } from '@/lib/utils'
 
+import { TokenCount } from '../../../shared/channel-impact'
 import { createAnalyticsParams, getStability } from './api'
 import {
   PageControls,
@@ -174,7 +175,7 @@ function WindowCell({ window }: { window?: StabilityWindow }) {
       </div>
       <div className='text-muted-foreground text-xs'>
         P95 {formatDuration(window.p95_latency_ms)} ·{' '}
-        {formatCompact(window.total_tokens)} Token
+        <TokenCount value={window.total_tokens} /> Token
       </div>
     </div>
   )

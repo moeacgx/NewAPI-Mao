@@ -43,6 +43,7 @@ import {
   TableRow,
 } from '@/components/ui/table'
 
+import { TokenCount } from '../../../shared/channel-impact'
 import { createAnalyticsParams, getChannelModels, getChannels } from './api'
 import {
   PageControls,
@@ -385,12 +386,12 @@ export function ChannelsView({
                         </div>
                       </TableCell>
                       <TableCell>
-                        {formatCompact(channel.input_tokens_total)} /{' '}
-                        {formatCompact(channel.output_tokens)}
+                        <TokenCount value={channel.input_tokens_total} /> /{' '}
+                        <TokenCount value={channel.output_tokens} />
                       </TableCell>
                       <TableCell>
-                        {formatCompact(channel.cache_read_tokens)} /{' '}
-                        {formatCompact(channel.cache_write_tokens)}
+                        <TokenCount value={channel.cache_read_tokens} /> /{' '}
+                        <TokenCount value={channel.cache_write_tokens} />
                         <div className='text-muted-foreground text-xs'>
                           {t('{{rate}} token hit rate', {
                             rate: formatPercent(channel.cache_token_hit_rate),
@@ -548,12 +549,12 @@ function ModelRows({
               </div>
             </TableCell>
             <TableCell>
-              {formatCompact(model.input_tokens_total)} /{' '}
-              {formatCompact(model.output_tokens)}
+              <TokenCount value={model.input_tokens_total} /> /{' '}
+              <TokenCount value={model.output_tokens} />
             </TableCell>
             <TableCell>
-              {formatCompact(model.cache_read_tokens)} /{' '}
-              {formatCompact(model.cache_write_tokens)}
+              <TokenCount value={model.cache_read_tokens} /> /{' '}
+              <TokenCount value={model.cache_write_tokens} />
             </TableCell>
             <TableCell>
               {formatDuration(model.avg_latency_ms)} /{' '}

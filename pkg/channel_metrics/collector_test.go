@@ -8,7 +8,19 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/assert"
 )
+
+func TestNonStreamUsageDoesNotImplyGenerationTiming(t *testing.T) {
+	var counters MetricCounters
+	counters.addSample(Sample{Outcome: OutcomeSuccess, UsagePresent: true, OutputTokens: 120, LatencyPresent: true, LatencyMs: 500, GenerationDurationMs: 500}, false)
+	assert.EqualValues(t, 120, counters.OutputTokens)
+	assert.EqualValues(t, 500, counters.LatencySumMs)
+	assert.Zero(t, counters.GenerationCandidateCount)
+	assert.Zero(t, counters.GenerationSampleCount)
+	assert.Zero(t, counters.GenerationDurationMs)
+}
 
 func TestCollectorAggregatesUsageAndHistograms(t *testing.T) {
 	now := time.Unix(1_700_000_123, 0)

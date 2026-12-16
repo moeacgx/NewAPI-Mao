@@ -79,9 +79,7 @@ func ChannelImpactMetrics(db *gorm.DB, options ChannelPerformanceQuery, starts [
 	cols := "MIN(bucket_ts) AS first_bucket, group_hash, MIN(" + channelMetricQuotedGroupColumn(db) + ") AS group_code, " + prefix + "_hash AS model_hash, MIN(" + prefix + ") AS model_name, channel_id, MAX(channel_name_snapshot) AS channel_name, stream, " + band + ` AS bucket_ts,
  SUM(event_count) AS attempts, SUM(quality_eligible_count) AS quality_eligible, SUM(quality_success_count) AS quality_success,
  SUM(observability_v2_count) AS v2_attempts, SUM(success_count) AS successes,
- SUM(generation_candidate_count) AS candidates, SUM(generation_sample_count) AS generation_samples,
- SUM(generation_output_tokens) AS generation_tokens, SUM(generation_duration_ms) AS generation_ms,
- SUM(real_ttft_count) AS real_ttft_samples, SUM(real_ttft_sum_ms) AS real_ttft_ms,
+ ` + streamTimingColumns + ", " + nonStreamDurationColumns + `,
  SUM(usage_sample_count) AS usage_samples`
 	if cacheReady {
 		for _, column := range channelMetricCacheColumns {

@@ -68,7 +68,7 @@ function SelectField({
         value={value || null}
         onValueChange={(next) => onChange(next ?? '')}
       >
-        <SelectTrigger className='w-full'>
+        <SelectTrigger className='w-full' aria-label={label}>
           <SelectValue />
         </SelectTrigger>
         <SelectContent alignItemWithTrigger={false}>
@@ -183,11 +183,13 @@ export function FilterBar({
   options,
   onChange,
   onReset,
+  showResponseMode = true,
 }: {
   filters: AnalyticsFilters
   options?: FilterResponse
   onChange: (filters: AnalyticsFilters) => void
   onReset: () => void
+  showResponseMode?: boolean
 }) {
   const { t } = useTranslation()
   const [advanced, setAdvanced] = useState(false)
@@ -381,16 +383,18 @@ export function FilterBar({
                   placeholder={t('For example: 429 or 5xx')}
                 />
               </Field>
-              <SelectField
-                label={t('Response mode')}
-                value={filters.stream}
-                placeholder={t('All')}
-                options={[
-                  { value: 'true', label: t('Streaming') },
-                  { value: 'false', label: t('Non-streaming') },
-                ]}
-                onChange={(value) => update('stream', value)}
-              />
+              {showResponseMode && (
+                <SelectField
+                  label={t('Response mode')}
+                  value={filters.stream}
+                  placeholder={t('All')}
+                  options={[
+                    { value: 'true', label: t('Streaming') },
+                    { value: 'false', label: t('Non-streaming') },
+                  ]}
+                  onChange={(value) => update('stream', value)}
+                />
+              )}
               <SelectField
                 label={t('Data origin')}
                 value={filters.dataOrigin}

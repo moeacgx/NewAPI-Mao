@@ -96,6 +96,10 @@ export type AnalyticsSummary = {
   total_tokens: number
   cache_read_tokens: number
   cache_write_tokens: number
+  cache_paired_input_tokens: number | null
+  cache_paired_read_tokens: number | null
+  cache_read_ratio: number | null
+  cache_reported_write_tokens: number | null
   cache_request_hit_rate: number | null
   cache_token_hit_rate: number | null
   charged_quota: number

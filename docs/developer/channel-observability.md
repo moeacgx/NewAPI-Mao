@@ -1,5 +1,27 @@
 # 渠道可观测性统计口径
 
+## 模型与渠道总表（事项 364）
+
+`GET /api/channel-analytics/impact?view=overview&axis=models&minutes=1440&sort_by=calls&page=1&page_size=30` 沿用 `ChannelRead`。`axis` 支持 `models`、`channels`、`groups`、`records`、`attention`。先按实际分组、模型哈希、渠道 ID、响应方式计算每个组合的健康证据，再按所选维度全窗合并、排序、分页。`q` 匹配模型、渠道或分组显示名称。`attention` 仅包含需关注和异常组合，同一组合有多条原因也只计一次。表头与行都使用合计分子、分母计算比例。`sort_by` 可选 `calls`、`count`、`rate`、`output`、`attention`。
+
+统计窗口与健康窗口分开显示。复用服务器返回的 `start_timestamp`、`end_timestamp` 和 `locked=1` 固定统计窗口。普通入口的健康窗口截至统计结束桶，基准窗口紧邻健康窗口。旧桶非流式生成计数和计时在读取时排除，保留成功非流式总耗时与结算用量。无需迁移或清理数据。验证跨组同名、别名、低覆盖、旧非流式桶、关注组合排序、翻页和详情返回。
+
+从 `/health` 下钻时，`view=overview` 在 `health_level` 筛选下成组接收 `health_start_timestamp`、`health_end_timestamp` 和 `baseline_start_timestamp`，对应来源 `health_window` 的当前起止和基准起点，基准终点为当前起点。三者须按桶对齐，健康期最大 24 小时，基准最大 72 小时（允许向下对齐起点的桶误差）。在同一读取快照中按来源窗口确定健康组合，按有效分组身份、模型哈希、渠道 ID 和响应方式关联所选时段统计。今天出现异常且昨天没有请求的组合保留健康证据，昨天尝试数为零，用量未知。清除健康筛选同步解除来源窗口，`series` 和 `samples` 只接收统计窗口与具体组合。
+
+`summary` 和 `items` 共用 `calls`、`failures`、`rate`、`group_count`、`models`、`channels`、`attention`、`abnormal`、`streaming` 及影响分析的缓存和计时字段。`duration` 为成功非流式延迟总毫秒除以对应样本数再转秒，无样本时省略。`records`、`attention` 返回 `group_key`、`group_name`、`model_hash`、`channel_id`、`stream`、`health_level` 和 `health_reasons`。超过 400 个需映射的别名及创建边界，或展示统计、健康证据任一查询超过 50,000 个聚合组合时需缩小范围，无截断结果。分页锁定时间边界，不能阻止迟到的桶写入。
+
+`/api/channel-analytics/summary` 保留原有累计缓存 Token 和命中率字段，并附带 `cache_paired_input_tokens`、`cache_paired_read_tokens`、`cache_read_ratio` 与独立的 `cache_reported_write_tokens`。写入只在明确上报时返回数值，缺报或缺列返回 `null`，显式零返回 `0`。健康概览卡片只用同一条请求同时明确上报的输入量和缓存读取量计算占比，汇总分子、分母后再相除。缺少新桶列、无配对样本或分母为零时，读取配对字段返回 `null`，前端显示未知；显式读取零且分母为正时显示 `0%`。旧累计读取字段继续用于原有接口消费者，不参与配对占比。
+
+速度监控查询始终限定实时流式样本。切换到速度监控时隐藏通用响应方式筛选，但保留用户在其他统计页的选项。健康等级卡片点击后，按其来源 `/health` 完整窗口与原有筛选锁定渠道集合，再关联统计窗口中的模型和分组组合；渠道等级不受模型分页或维度切换影响。有效别名组按原始分组分别判级，再以最严重来源等级筛选，统计指标仍合并全范围数据。
+
+健康下钻携带 `health_scope`，值为原始流量筛选的 URL 查询串，不含统计窗口或下钻追加的模型、分组、渠道。后端验证来源筛选，在同一快照内先按请求模型确定完整渠道集合，再读取当前展示维度的组合证据。渠道等级只决定入选，组合保留自身等级与原因，`attention` 只列实际异常或关注组合。旧调用缺少 `health_scope` 时沿用当前筛选作为来源。回归包含单渠道两个非流式模型成功率 80/100 与 100/100、分页与换轴、请求和上游模型、昨天用量、别名证据，以及缓存缺报、显式零、缺列降级。
+
+健康判级沿用 `/health` 的原始分组哈希，各自匹配基准窗口。判级后合并有效别名，按异常、需关注、数据不足、正常的顺序取最严重等级，再筛选 `health_level` 和分页。每个展示组合只计一次关注，原因按 `code` 与 `metric` 去重，优先保留严重等级更高的原始证据。统计窗口独立合并全部有效别名，故障率、用量和速度仍按各自分子分母汇总。
+
+`TestChannelOverviewAliasPreservesOriginalHealthBeforePaging` 覆盖旧标识成功 80/100、当前标识成功 900/900 的同一模型和渠道。异常筛选返回一行、一次关注，证据为原始 80% 成功率，统计仍为 1,000 次尝试、20 次故障、2% 故障率和 600 Token / 10 秒。
+
+核对 `TestChannelOverviewCombinesBeforePaging`：两个分组 10/100 与 9/900 合并为 19/1000，配对缓存读取 30/1000。`TestChannelObservabilityWindowAggregatesBeforePaging` 通过 Gin 检查一个组合多种健康原因只计一次，以及实际窗口与显示名称。
+
 ## 缓存用量与滚动升级
 
 成功的渠道尝试按同一条用量记录配对读取量与输入量，写入独立统计。窗口读取占比为配对读取之和除以配对输入之和。字段存在标记只在进程内传递，保留上游显式零值。正分母、明确读取零时返回 `0`，读取缺失、无配对或分母为零时返回 `null`。Default 和 Classic 共用蓝色徽标，零值显示 `0.00%`，未知显示 `—`。
@@ -33,7 +55,7 @@ Claude 流式响应经 Chat 转为 Gemini 或 Responses 时，只有零写入标
 
 ## 分组影响（事项 327）
 
-`GET /api/channel-analytics/impact` 复用管理员 ChannelRead，闭合半开桶，按 `view=groups|models|channels|errors|error_series|series|windows|samples` 查询。沿用流量筛选；`group_key` 是返回的稳定 ID 或完整哈希，模型按 `model_dimension` 和对应哈希，渠道按正 ID。查询只读，缓存用量采集依赖上文的日志库迁移。速度视图 `monitor=1` 叠加持久化范围；不写配置。
+`GET /api/channel-analytics/impact` 复用管理员 ChannelRead，闭合半开桶，按 `view=overview|groups|models|channels|errors|error_series|series|windows|samples` 查询。沿用流量筛选；`group_key` 是返回的稳定 ID 或完整哈希，模型按 `model_dimension` 和对应哈希，渠道按正 ID。查询只读，缓存用量采集依赖上文的日志库迁移。速度视图 `monitor=1` 叠加持久化范围；不写配置。
 
 质量合格尝试为分母，重试独立。全部故障取合格数减合格成功数；类型和指纹只筛选分子，须对账后才显示比率；客户端等非合格事件只作记录。贡献除以上级全量故障数。真实流式首字及生成速度分别累加毫秒/样本及配对 token/毫秒。静态核对 10/100 与 9/900 合计 1.90%，前者贡献 52.63%；检查跨组同名、别名、低覆盖、过期和空页。固定窗口不是跨请求事务快照。
 
@@ -56,7 +78,7 @@ Claude 流式响应经 Chat 转为 Gemini 或 Responses 时，只有零写入标
 - `model-performance` 在外层分页前过滤分组、模型和渠道；内层按渠道 ID 与流式模式隔离并分页。`q` 匹配模型时保留其所有符合筛选的渠道，只匹配渠道时保留命中的行。按 `stream_tps` 或 `output_tokens` 分别查速度或输出量榜；按 `health_level` 查异常优先的列表。
 - `performance-trend` 要求一个精确模型或模型哈希，按时间桶、组、渠道及流式模式分别返回。按 `page`、`page_size` 获取完整时间范围内的已观测点；无观测的桶不是零速度。
 - `health` 返回按最严重原因排序的渠道列表。`model-performance` 同时返回行级原因，展示时间窗不替代 `health_window` 指定的判断时间窗。当前和基准时间窗不重叠；健康总览每渠道最多返回 30 条组合的证据，`affected_model_count` 和分页前的统计不截断。
-- 模型页先确定本页分组与模型，再用一次查询批量聚合这些组合的渠道表现；健康页同样按本页渠道批量读取证据，不为每个模型或渠道单独计数和查询。数据库完成窗口聚合与排序，游标仅消费本页实体的聚合行，逐组计数并只保留指定渠道页或每渠道 30 条健康证据；不会把原始历史事件加载到内存。分页相等项以渠道、流式、分组及模型身份稳定排序，不依赖 MySQL 8 才支持的窗口函数。
+- `model-performance` 先确定本页分组与模型，再用一次查询批量聚合这些组合的渠道表现；健康页同样按本页渠道批量读取证据，不为每个模型或渠道单独计数和查询。数据库完成窗口聚合与排序，游标仅消费本页实体的聚合行，逐组计数并只保留指定渠道页或每渠道 30 条健康证据；不会把原始历史事件加载到内存。分页相等项以渠道、流式、分组及模型身份稳定排序，不依赖 MySQL 8 才支持的窗口函数。
 - `issues` 切换 `view=types|channels|models` 并按 `issue_type` 下钻；`errors` 切换 `view=errors|channels|models|matrix`，使用 `fingerprint` 和/或 `channel_ids` 互查。稀疏矩阵按命中的指纹与渠道单元分页，未返回单元不是零。`error-trend` 返回相同筛选的时间分布。`failures` 支持 `fingerprint`、`issue_type`、`q`、`stream` 和 `classification=unclassified`。
 - 过滤仍使用稳定分组 code 和模型哈希；名称单独返回。范围为返回的 Unix 秒 `[start_timestamp,end_timestamp)`，按配置的桶粒度对齐。新接口查询宽度同时受保留期、31 天和 20000 个桶限制。报错聚合省略结束时间时使用过两倍刷写间隔的完整桶；显式结束时间仍沿用原规则。翻页和明细应复用响应边界。
 
@@ -71,8 +93,8 @@ Claude 流式响应经 Chat 转为 Gemini 或 Responses 时，只有零写入标
 
 - 终态渠道尝试是性能和错误的统计单位。上游调用和最终请求保持独立，只有成功且完成结算的渠道尝试携带输出用量。
 - 流式计时从识别到首个文本片段开始，到同一上游响应协议完成结束，涵盖共用扫描器上的兼容 Chat/Completions、Responses、Anthropic Messages、Gemini 文本候选。通过 `[DONE]`、协议完成事件或所有已观测候选显式终态后的 EOF 判断完成。角色、思考、心跳、工具参数和用量帧不作为首字。专用非 SSE 路径、不能证明配对的多调用尝试、混合媒体及超过 64 KiB 的帧不推断生成速度。
-- 速度只聚合成功、正输出且正时长的配对事实：`SUM(配对输出 Token) / SUM(配对毫秒) * 1000`。缺计时、未达到毫秒精度的成功样本仍保留原有结算输出量。非流式只以确认输出正文的文本路径采集端到端耗时，使用独立字段。旧接口的 TTFT 保持兼容，新视图只使用从尝试开始到首个真实文本片段的 TTFT，不用响应头替代。
-- 候选量为结算后成功且有正输出量的样本，其中的未配对样本计入 `missing_timing`；未结算、输出量为零分别计为 `missing_usage`、`no_output_tokens`，不属于候选分母。新版计数不齐时覆盖返回 `null`，即便存在少数可用速度值也不参与正式排名。
+- 速度只聚合成功、正输出且正时长的配对事实：`SUM(配对输出 Token) / SUM(配对毫秒) * 1000`。缺计时、未达到毫秒精度的成功样本仍保留原有结算输出量。非流式只保留用量、成败与总耗时，`nonstream_tps` 字段返回 `null`，历史同名排序参数按尝试量处理。旧接口的 TTFT 保持兼容，新视图只使用从尝试开始到首个真实文本片段的 TTFT，不用响应头替代。
+- 候选量为结算后成功且有正输出量的流式样本，其中的未配对样本计入 `missing_timing`；未结算、输出量为零分别计为 `missing_usage`、`no_output_tokens`，不属于候选分母。新版计数不齐时覆盖返回 `null`，即便存在少数可用速度值也不参与正式排名。
 - 报错分组读失败事件库，使用稳定事件 ID 去重，并与同过滤条件下尝试桶的终态失败数对账。记录过期、异步写入、保留或采集缺口会使精确比例不可用。只返回规范化的脱敏错误摘要，查询仅对管理员开放。
 - 指纹使用版本化 SHA-256，包含结构化错误码、责任归因、失败阶段、终态、真实上游状态和有界消息模板；归一化请求 ID、UUID 和时间戳等动态字段。持久化和返回的可读摘要只包含稳定中文标签、允许的错误码及允许的真实原文前缀；任意上游或用户原文不返回。相似词不分类，未知 429 不自动当作限流。上游状态 `present=true,code=0` 明确表示无 HTTP 响应；HTTP 200 之后的流中断不是成功完成。
 - 每进程每小时最多收录 `max_error_fingerprints_per_hour=4096` 种指纹。超过上限的新指纹不进入具体报错聚合；脱敏明细与问题类型仍保留，并计入未分类数、返回 `fingerprint_cardinality_limit` 原因。不同进程不竞争写同一指纹目录，重启后上限从新进程计。

@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 
+import { TokenCount } from '../../../../shared/channel-impact';
 import {
   Button,
   ButtonGroup,
@@ -49,7 +50,6 @@ import {
   worstHealth,
 } from './insights';
 import {
-  formatCompact,
   formatDateTime,
   formatDuration,
   formatInteger,
@@ -339,11 +339,7 @@ const ModelsView = ({
   const sortChannels = (rows) => {
     const list = [...rows];
     if (sort === 'speed')
-      return list.sort(
-        (a, b) =>
-          ((b.stream ? b.stream_tps : b.nonstream_tps) ?? -1) -
-          ((a.stream ? a.stream_tps : a.nonstream_tps) ?? -1),
-      );
+      return list.sort((a, b) => (channelTps(b) ?? -1) - (channelTps(a) ?? -1));
     if (sort === 'health')
       return list.sort(
         (a, b) => healthRank(a.health_level) - healthRank(b.health_level),
@@ -568,7 +564,10 @@ const ModelsView = ({
                   })}
                 </span>
                 <span>
-                  {t('输出合计')} <b>{formatCompact(outputTotal)}</b>{' '}
+                  {t('输出合计')}{' '}
+                  <b>
+                    <TokenCount value={outputTotal} />
+                  </b>{' '}
                   {t('Token')}
                 </span>
                 <span>
@@ -606,42 +605,48 @@ const ModelsView = ({
                           {t(healthMeta(channel.health_level).label)}
                         </span>
                       </div>
-                      <span className='cq-rate'>
-                        {formatTps(tps)}{' '}
-                        <small>
-                          {(() => {
-                            if (!channel.stream) return t('端到端 t/s');
-                            if (tps === null) return t('无可靠样本');
-                            return 't/s';
-                          })()}
-                        </small>
-                      </span>
+                      {channel.stream && (
+                        <span className='cq-rate'>
+                          {formatTps(tps)}{' '}
+                          <small>
+                            {tps === null ? t('无可靠样本') : 't/s'}
+                          </small>
+                        </span>
+                      )}
                     </div>
-                    <div className='cq-track'>
-                      <div
-                        className='cq-bar'
-                        style={{
-                          width: `${eligible && tps ? Math.max(2, (tps / maxSpeed) * 100) : 0}%`,
-                        }}
-                      />
-                    </div>
-                    {!eligible ? (
-                      <p className='cq-note'>
-                        {t('样本不足或计时不完整，未参与正式速度排名。')}
-                      </p>
-                    ) : null}
+                    {channel.stream && (
+                      <>
+                        <div className='cq-track'>
+                          <div
+                            className='cq-bar'
+                            style={{
+                              width: `${eligible && tps ? Math.max(2, (tps / maxSpeed) * 100) : 0}%`,
+                            }}
+                          />
+                        </div>
+                        {!eligible ? (
+                          <p className='cq-note'>
+                            {t('样本不足或计时不完整，未参与正式速度排名。')}
+                          </p>
+                        ) : null}
+                      </>
+                    )}
                     <div className='cq-stats'>
                       <div>
                         <span>{t('成功率')}</span>
                         <b>{formatRatio(channel.attempt_success_rate)}</b>
                       </div>
-                      <div>
-                        <span>{t('首字等待')}</span>
-                        <b>{formatDuration(channel.avg_ttft_ms)}</b>
-                      </div>
+                      {channel.stream && (
+                        <div>
+                          <span>{t('首字等待')}</span>
+                          <b>{formatDuration(channel.avg_ttft_ms)}</b>
+                        </div>
+                      )}
                       <div>
                         <span>{t('输出量')}</span>
-                        <b>{formatCompact(channel.output_tokens)}</b>
+                        <b>
+                          <TokenCount value={channel.output_tokens} />
+                        </b>
                       </div>
                     </div>
                     <div className='cq-reason'>
@@ -821,7 +826,7 @@ const ModelDetail = ({
         point.channel_id === channel.channel_id &&
         Boolean(point.stream) === Boolean(channel.stream),
     )
-    .map((point) => (channel.stream ? point.stream_tps : point.nonstream_tps));
+    .map((point) => (channel.stream ? point.stream_tps : null));
   const baseline = (channel.health_reasons || []).find(
     (reason) => reason.code === 'stream_speed_decline',
   )?.baseline_value;
@@ -861,58 +866,62 @@ const ModelDetail = ({
           </Button>
         </Space>
       </div>
-      <div className='cq-detail-grid' style={{ marginTop: 12 }}>
-        <div>
-          <span>{t('当前输出速度')}</span>
-          <strong>{formatTps(channelTps(channel))} t/s</strong>
+      {channel.stream && (
+        <div className='cq-detail-grid' style={{ marginTop: 12 }}>
+          <div>
+            <span>{t('当前输出速度')}</span>
+            <strong>{formatTps(channelTps(channel))} t/s</strong>
+          </div>
+          <div>
+            <span>{t('健康窗口基准')}</span>
+            <strong>
+              {baseline === null || baseline === undefined
+                ? '—'
+                : `${formatTps(baseline)} t/s`}
+            </strong>
+          </div>
+          <div>
+            <span>{t('配对速度样本')}</span>
+            <strong>
+              {formatInteger(channel.generation_sample_count)} /{' '}
+              {formatInteger(channel.generation_candidate_count)}
+            </strong>
+          </div>
+          <div>
+            <span>{t('计时覆盖')}</span>
+            <strong>{formatRatio(channel.generation_coverage, 1)}</strong>
+          </div>
         </div>
-        <div>
-          <span>{t('健康窗口基准')}</span>
-          <strong>
-            {baseline === null || baseline === undefined
-              ? '—'
-              : `${formatTps(baseline)} t/s`}
-          </strong>
-        </div>
-        <div>
-          <span>{t('配对速度样本')}</span>
-          <strong>
-            {formatInteger(channel.generation_sample_count)} /{' '}
-            {formatInteger(channel.generation_candidate_count)}
-          </strong>
-        </div>
-        <div>
-          <span>{t('计时覆盖')}</span>
-          <strong>{formatRatio(channel.generation_coverage, 1)}</strong>
-        </div>
-      </div>
+      )}
       <p className='cq-guidance' style={{ marginTop: 10 }}>
         {t('该结论只针对当前模型与渠道；同一渠道在其他模型下的表现独立判断。')}
       </p>
-      <div style={{ marginTop: 10 }}>
-        <Text strong>{t('当前窗口速度趋势')}</Text>
-        {trendTotal > 100 && (
-          <Pagination
-            currentPage={trendPage}
-            total={trendTotal}
-            pageSize={100}
-            onPageChange={setTrendPage}
-            showSizeChanger={false}
-          />
-        )}
-        {loading && (
-          <div>
-            <Spin />
-          </div>
-        )}
-        {!loading && error && <Text type='danger'>{error}</Text>}
-        {!loading && !error && series.length > 0 && (
-          <Sparkline values={series} label={t('输出速度趋势')} />
-        )}
-        {!loading && !error && series.length === 0 && (
-          <Text type='tertiary'>{t('当前窗口没有配对趋势样本。')}</Text>
-        )}
-      </div>
+      {channel.stream && (
+        <div style={{ marginTop: 10 }}>
+          <Text strong>{t('当前窗口速度趋势')}</Text>
+          {trendTotal > 100 && (
+            <Pagination
+              currentPage={trendPage}
+              total={trendTotal}
+              pageSize={100}
+              onPageChange={setTrendPage}
+              showSizeChanger={false}
+            />
+          )}
+          {loading && (
+            <div>
+              <Spin />
+            </div>
+          )}
+          {!loading && error && <Text type='danger'>{error}</Text>}
+          {!loading && !error && series.length > 0 && (
+            <Sparkline values={series} label={t('输出速度趋势')} />
+          )}
+          {!loading && !error && series.length === 0 && (
+            <Text type='tertiary'>{t('当前窗口没有配对趋势样本。')}</Text>
+          )}
+        </div>
+      )}
     </Card>
   );
 };

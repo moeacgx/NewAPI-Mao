@@ -35,6 +35,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 
+import { TokenCount } from '../../../shared/channel-impact'
 import {
   createAnalyticsParams,
   getModelPerformance,
@@ -68,12 +69,7 @@ import type {
   ModelPerformanceResponse,
   PerformanceTrendPoint,
 } from './types'
-import {
-  formatCompact,
-  formatDateTime,
-  formatDuration,
-  formatInteger,
-} from './utils'
+import { formatDateTime, formatDuration, formatInteger } from './utils'
 
 const MODEL_PAGE_SIZE = 12
 
@@ -86,7 +82,7 @@ export type HealthFilter =
   | 'insufficient_data'
 
 function channelTps(channel: ModelPerformanceChannel) {
-  return channel.stream ? channel.stream_tps : channel.nonstream_tps
+  return channel.stream ? channel.stream_tps : null
 }
 
 function addParams(
@@ -357,11 +353,7 @@ export function ModelsView({
   const sortChannels = (items: ModelPerformanceChannel[]) => {
     const rows = [...items]
     if (sort === 'speed') {
-      return rows.sort(
-        (a, b) =>
-          ((b.stream ? b.stream_tps : b.nonstream_tps) ?? -1) -
-          ((a.stream ? a.stream_tps : a.nonstream_tps) ?? -1)
-      )
+      return rows.sort((a, b) => (channelTps(b) ?? -1) - (channelTps(a) ?? -1))
     }
     if (sort === 'health') {
       return rows.sort(
@@ -565,7 +557,10 @@ export function ModelsView({
                   })}
                 </span>
                 <span>
-                  {t('Output total')} <b>{formatCompact(outputTotal)}</b>{' '}
+                  {t('Output total')}{' '}
+                  <b>
+                    <TokenCount value={outputTotal} />
+                  </b>{' '}
                   {t('tokens')}
                 </span>
                 <span>
@@ -609,52 +604,58 @@ export function ModelsView({
                           {t(healthMeta(channel.health_level).label)}
                         </span>
                       </div>
-                      <span className='cq-rate'>
-                        {formatTps(tps)}{' '}
-                        <small>
-                          {(() => {
-                            if (!channel.stream) return t('end-to-end t/s')
-                            if (tps === null) return t('no reliable sample')
-                            return t('t/s')
-                          })()}
-                        </small>
-                      </span>
-                    </div>
-                    <div
-                      className='cq-track'
-                      aria-label={t(
-                        'Output speed {{value}} tokens per second',
-                        {
-                          value: formatTps(tps),
-                        }
+                      {channel.stream && (
+                        <span className='cq-rate'>
+                          {formatTps(tps)}{' '}
+                          <small>
+                            {tps === null ? t('no reliable sample') : t('t/s')}
+                          </small>
+                        </span>
                       )}
-                    >
-                      <div
-                        className='cq-bar'
-                        style={{
-                          width: `${eligible && tps ? Math.max(2, (tps / maxSpeed) * 100) : 0}%`,
-                        }}
-                      />
                     </div>
-                    {!eligible && (
-                      <p className='cq-note'>
-                        {t(
-                          'This row has too few paired samples or incomplete timing, so it is excluded from the formal speed ranking.'
+                    {channel.stream && (
+                      <>
+                        <div
+                          className='cq-track'
+                          aria-label={t(
+                            'Output speed {{value}} tokens per second',
+                            {
+                              value: formatTps(tps),
+                            }
+                          )}
+                        >
+                          <div
+                            className='cq-bar'
+                            style={{
+                              width: `${eligible && tps ? Math.max(2, (tps / maxSpeed) * 100) : 0}%`,
+                            }}
+                          />
+                        </div>
+                        {!eligible && (
+                          <p className='cq-note'>
+                            {t(
+                              'This row has too few paired samples or incomplete timing, so it is excluded from the formal speed ranking.'
+                            )}
+                          </p>
                         )}
-                      </p>
+                      </>
                     )}
                     <div className='cq-stats'>
                       <div>
                         <span>{t('Success rate')}</span>
                         <b>{formatRatio(channel.attempt_success_rate)}</b>
                       </div>
-                      <div>
-                        <span>{t('First-token wait')}</span>
-                        <b>{formatDuration(channel.avg_ttft_ms)}</b>
-                      </div>
+                      {channel.stream && (
+                        <div>
+                          <span>{t('First-token wait')}</span>
+                          <b>{formatDuration(channel.avg_ttft_ms)}</b>
+                        </div>
+                      )}
                       <div>
                         <span>{t('Output')}</span>
-                        <b>{formatCompact(channel.output_tokens)}</b>
+                        <b>
+                          <TokenCount value={channel.output_tokens} />
+                        </b>
                       </div>
                     </div>
                     <div className='cq-reason'>
@@ -891,7 +892,7 @@ function ModelChannelDetail({
 
   const series = trendPoints.map((point) => ({
     time: formatDateTime(point.bucket_ts),
-    tps: channel.stream ? point.stream_tps : point.nonstream_tps,
+    tps: channel.stream ? point.stream_tps : null,
   }))
   const chartConfig = {
     tps: { label: t('Output tokens per second'), color: 'var(--chart-1)' },
@@ -938,31 +939,33 @@ function ModelChannelDetail({
         </div>
       </CardHeader>
       <CardContent className='flex flex-col gap-3 pt-3'>
-        <div className='cq-detail-grid'>
-          <div>
-            <span>{t('Current output speed')}</span>
-            <strong>{formatTps(channelTps(channel))} t/s</strong>
+        {channel.stream && (
+          <div className='cq-detail-grid'>
+            <div>
+              <span>{t('Current output speed')}</span>
+              <strong>{formatTps(channelTps(channel))} t/s</strong>
+            </div>
+            <div>
+              <span>{t('Baseline before the health window')}</span>
+              <strong>
+                {baseline === null || baseline === undefined
+                  ? '—'
+                  : `${formatTps(baseline)} t/s`}
+              </strong>
+            </div>
+            <div>
+              <span>{t('Paired speed samples')}</span>
+              <strong>
+                {formatInteger(channel.generation_sample_count)} /{' '}
+                {formatInteger(channel.generation_candidate_count)}
+              </strong>
+            </div>
+            <div>
+              <span>{t('Timing coverage')}</span>
+              <strong>{formatRatio(channel.generation_coverage, 1)}</strong>
+            </div>
           </div>
-          <div>
-            <span>{t('Baseline before the health window')}</span>
-            <strong>
-              {baseline === null || baseline === undefined
-                ? '—'
-                : `${formatTps(baseline)} t/s`}
-            </strong>
-          </div>
-          <div>
-            <span>{t('Paired speed samples')}</span>
-            <strong>
-              {formatInteger(channel.generation_sample_count)} /{' '}
-              {formatInteger(channel.generation_candidate_count)}
-            </strong>
-          </div>
-          <div>
-            <span>{t('Timing coverage')}</span>
-            <strong>{formatRatio(channel.generation_coverage, 1)}</strong>
-          </div>
-        </div>
+        )}
         <p className='text-muted-foreground text-xs'>
           {t(
             'This conclusion applies only to this model and channel in the selected group. The same channel under another model is judged separately.'
@@ -990,72 +993,74 @@ function ModelChannelDetail({
             {formatDateTime(healthWindow.baseline_end_timestamp)}
           </p>
         ) : null}
-        <div>
-          <h4 className='mb-2 text-sm font-medium'>
-            {t('Speed trend in the selected window')}
-          </h4>
-          {trendLoading && series.length === 0 && (
-            <p className='text-muted-foreground text-sm'>
-              {t('Loading trend…')}
-            </p>
-          )}
-          {!trendLoading && trendError && (
-            <p className='text-destructive text-sm'>{trendError}</p>
-          )}
-          {!trendLoading && !trendError && series.length === 0 && (
-            <p className='text-muted-foreground text-sm'>
-              {t('No paired trend samples in this window.')}
-            </p>
-          )}
-          {!trendLoading && !trendError && series.length > 0 && (
-            <>
-              <ChartContainer
-                config={chartConfig}
-                className='aspect-auto h-56 w-full'
-              >
-                <LineChart data={series} margin={{ left: 4, right: 12 }}>
-                  <CartesianGrid vertical={false} />
-                  <XAxis
-                    dataKey='time'
-                    tickLine={false}
-                    axisLine={false}
-                    minTickGap={42}
-                  />
-                  <YAxis tickLine={false} axisLine={false} width={46} />
-                  <ChartTooltip content={<ChartTooltipContent />} />
-                  <Line
-                    dataKey='tps'
-                    type='monotone'
-                    stroke='var(--color-tps)'
-                    strokeWidth={2}
-                    dot={false}
-                    connectNulls={false}
-                  />
-                </LineChart>
-              </ChartContainer>
-              <p className='text-muted-foreground mt-1 text-xs'>
-                {t('Loaded {{loaded}} of {{total}} trend points.', {
-                  loaded: trendPoints.length,
-                  total: trendTotal || trendPoints.length,
-                })}{' '}
-                {t(
-                  'Unloaded segments stay empty and are not connected or filled with zero.'
-                )}
+        {channel.stream && (
+          <div>
+            <h4 className='mb-2 text-sm font-medium'>
+              {t('Speed trend in the selected window')}
+            </h4>
+            {trendLoading && series.length === 0 && (
+              <p className='text-muted-foreground text-sm'>
+                {t('Loading trend…')}
               </p>
-              {trendTotal > trendPoints.length && (
-                <Button
-                  variant='outline'
-                  size='sm'
-                  className='mt-2'
-                  disabled={trendLoading}
-                  onClick={() => void loadMoreTrend()}
+            )}
+            {!trendLoading && trendError && (
+              <p className='text-destructive text-sm'>{trendError}</p>
+            )}
+            {!trendLoading && !trendError && series.length === 0 && (
+              <p className='text-muted-foreground text-sm'>
+                {t('No paired trend samples in this window.')}
+              </p>
+            )}
+            {!trendLoading && !trendError && series.length > 0 && (
+              <>
+                <ChartContainer
+                  config={chartConfig}
+                  className='aspect-auto h-56 w-full'
                 >
-                  {trendLoading ? t('Loading…') : t('Load more trend points')}
-                </Button>
-              )}
-            </>
-          )}
-        </div>
+                  <LineChart data={series} margin={{ left: 4, right: 12 }}>
+                    <CartesianGrid vertical={false} />
+                    <XAxis
+                      dataKey='time'
+                      tickLine={false}
+                      axisLine={false}
+                      minTickGap={42}
+                    />
+                    <YAxis tickLine={false} axisLine={false} width={46} />
+                    <ChartTooltip content={<ChartTooltipContent />} />
+                    <Line
+                      dataKey='tps'
+                      type='monotone'
+                      stroke='var(--color-tps)'
+                      strokeWidth={2}
+                      dot={false}
+                      connectNulls={false}
+                    />
+                  </LineChart>
+                </ChartContainer>
+                <p className='text-muted-foreground mt-1 text-xs'>
+                  {t('Loaded {{loaded}} of {{total}} trend points.', {
+                    loaded: trendPoints.length,
+                    total: trendTotal || trendPoints.length,
+                  })}{' '}
+                  {t(
+                    'Unloaded segments stay empty and are not connected or filled with zero.'
+                  )}
+                </p>
+                {trendTotal > trendPoints.length && (
+                  <Button
+                    variant='outline'
+                    size='sm'
+                    className='mt-2'
+                    disabled={trendLoading}
+                    onClick={() => void loadMoreTrend()}
+                  >
+                    {trendLoading ? t('Loading…') : t('Load more trend points')}
+                  </Button>
+                )}
+              </>
+            )}
+          </div>
+        )}
       </CardContent>
     </Card>
   )

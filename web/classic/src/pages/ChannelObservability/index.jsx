@@ -16,7 +16,6 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-
 import {
   Button,
   Card,
@@ -49,7 +48,6 @@ import { useTranslation } from 'react-i18next';
 import { ImpactExplorer } from '../../../../shared/channel-impact';
 import { API } from '../../helpers';
 import { HealthSummary, ModelRankings } from './HealthInsights';
-import ModelsView from './ModelsView';
 import OverviewView from './OverviewView';
 import ProbeView from './ProbeView';
 import SpeedMonitorView from './SpeedMonitorView';
@@ -83,7 +81,6 @@ const DEFAULT_FILTERS = {
 
 const VIEW_HINTS = {
   overview: '总览显示客户端请求与渠道尝试趋势；状态码详情见原始失败记录。',
-  models: '模型按分组与请求/上游维度区分；模型内渠道分页，榜单标注已加载范围。',
   errors: '错误指纹按记录数查看；错误趋势与明细沿用同一闭合时间范围。',
   failures: '失败记录与状态码分布共享来源、筛选条件和统计窗口。',
   speed: '显示阈值与 Root 告警设置分开；速度窗口按完整流量范围排序分页。',
@@ -109,7 +106,7 @@ const sourceScrollState = () => {
 };
 
 const ChannelObservability = () => {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const [activeView, setActiveView] = useState('overview');
   const [range, setRange] = useState('24h');
   const [customRange, setCustomRange] = useState([]);
@@ -117,7 +114,6 @@ const ChannelObservability = () => {
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [filters, setFilters] = useState(DEFAULT_FILTERS);
   const [returnContext, setReturnContext] = useState(null);
-  const [modelsHealth, setModelsHealth] = useState('');
   const [filterOptions, setFilterOptions] = useState({
     channels: [],
     channelTypes: [],
@@ -261,10 +257,6 @@ const ChannelObservability = () => {
       }),
     [customRange, filters, granularity, range],
   );
-  const groupName =
-    filterOptions.groups.find(
-      (group) => group.code === (returnContext?.filters ?? filters).group,
-    )?.name || '';
 
   const makeParams = useCallback(
     (extra = {}, options = {}) => {
@@ -406,6 +398,7 @@ const ChannelObservability = () => {
     freshness = t('数据更新于 {{time}}', {
       time: formatRelativeTime(
         visibleStatus.meta.last_flushed_at || visibleStatus.meta.generated_at,
+        i18n?.language,
       ),
     });
   }
@@ -457,6 +450,12 @@ const ChannelObservability = () => {
             type='line'
             activeKey={activeView}
             onChange={(next) => {
+              if (returnContext) {
+                setFilters(returnContext.filters);
+                setRange(returnContext.range);
+                setCustomRange(returnContext.customRange);
+                setGranularity(returnContext.granularity);
+              }
               setReturnContext(null);
               setActiveView(next);
             }}
@@ -475,202 +474,206 @@ const ChannelObservability = () => {
           </Tabs>
         </div>
 
-        <Card bodyStyle={{ padding: 12 }} className='mb-4'>
-          <div className='flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between'>
-            <Space wrap>
-              {[
-                ['1h', '最近 1 小时'],
-                ['6h', 'Last 6 hours'],
-                ['24h', '最近 24 小时'],
-                ['today', '今天'],
-                ['yesterday', '昨天'],
-                ['7d', '最近 7 天'],
-                ['custom', '自定义'],
-              ].map(([value, label]) => (
-                <Button
-                  key={value}
+        {activeView !== 'models' && (
+          <Card bodyStyle={{ padding: 12 }} className='mb-4'>
+            <div className='flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between'>
+              <Space wrap>
+                {[
+                  ['1h', '最近 1 小时'],
+                  ['6h', 'Last 6 hours'],
+                  ['24h', '最近 24 小时'],
+                  ['today', '今天'],
+                  ['yesterday', '昨天'],
+                  ['7d', '最近 7 天'],
+                  ['custom', '自定义'],
+                ].map(([value, label]) => (
+                  <Button
+                    key={value}
+                    size='small'
+                    type={range === value ? 'primary' : 'tertiary'}
+                    theme={range === value ? 'solid' : 'light'}
+                    onClick={() => chooseRange(value)}
+                  >
+                    {t(label)}
+                  </Button>
+                ))}
+              </Space>
+              <Space wrap>
+                <Text type='tertiary' size='small'>
+                  {t('统计粒度')}
+                </Text>
+                <Select
                   size='small'
-                  type={range === value ? 'primary' : 'tertiary'}
-                  theme={range === value ? 'solid' : 'light'}
-                  onClick={() => chooseRange(value)}
-                >
-                  {t(label)}
-                </Button>
-              ))}
-            </Space>
-            <Space wrap>
-              <Text type='tertiary' size='small'>
-                {t('统计粒度')}
-              </Text>
-              <Select
-                size='small'
-                value={granularity}
-                onChange={setGranularity}
-                style={{ width: 110 }}
-                optionList={[
-                  { value: 'auto', label: t('自动') },
-                  { value: '5m', label: t('5 分钟') },
-                ]}
-              />
-              <Button
-                size='small'
-                icon={<SlidersHorizontal size={15} />}
-                onClick={() => setAdvancedOpen((value) => !value)}
-              >
-                {t('高级筛选')}
-                <ChevronDown
-                  size={14}
-                  style={{
-                    transform: advancedOpen ? 'rotate(180deg)' : 'none',
-                  }}
+                  value={granularity}
+                  onChange={setGranularity}
+                  style={{ width: 110 }}
+                  optionList={[
+                    { value: 'auto', label: t('自动') },
+                    { value: '5m', label: t('5 分钟') },
+                  ]}
                 />
-              </Button>
-              <Button
-                size='small'
-                theme='borderless'
-                type='tertiary'
-                icon={<RotateCcw size={15} />}
-                onClick={resetFilters}
+                <Button
+                  size='small'
+                  icon={<SlidersHorizontal size={15} />}
+                  onClick={() => setAdvancedOpen((value) => !value)}
+                >
+                  {t('高级筛选')}
+                  <ChevronDown
+                    size={14}
+                    style={{
+                      transform: advancedOpen ? 'rotate(180deg)' : 'none',
+                    }}
+                  />
+                </Button>
+                <Button
+                  size='small'
+                  theme='borderless'
+                  type='tertiary'
+                  icon={<RotateCcw size={15} />}
+                  onClick={resetFilters}
+                >
+                  {t('重置')}
+                </Button>
+              </Space>
+            </div>
+
+            {range === 'custom' && (
+              <div className='mt-3 max-w-xl'>
+                <DatePicker
+                  type='dateTimeRange'
+                  value={customRange}
+                  onChange={changeCustomRange}
+                  style={{ width: '100%' }}
+                  placeholder={[t('开始时间'), t('结束时间')]}
+                />
+              </div>
+            )}
+
+            <Collapsible isOpen={advancedOpen} keepDOM>
+              <div
+                className='mt-3 grid grid-cols-1 gap-3 border-t pt-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5'
+                style={{ borderColor: 'var(--semi-color-border)' }}
               >
-                {t('重置')}
-              </Button>
-            </Space>
-          </div>
-
-          {range === 'custom' && (
-            <div className='mt-3 max-w-xl'>
-              <DatePicker
-                type='dateTimeRange'
-                value={customRange}
-                onChange={changeCustomRange}
-                style={{ width: '100%' }}
-                placeholder={[t('开始时间'), t('结束时间')]}
-              />
+                <Select
+                  loading={filterLoading}
+                  showClear
+                  filter
+                  value={filters.group || undefined}
+                  placeholder={t('全部请求分组')}
+                  optionList={filterOptions.groups.map((item) => ({
+                    value: item.code,
+                    label: item.name || item.code,
+                  }))}
+                  onChange={(value) => updateFilter('group', value || '')}
+                />
+                <Select
+                  loading={filterLoading}
+                  showClear
+                  filter
+                  value={filters.channelId || undefined}
+                  placeholder={t('全部渠道')}
+                  optionList={filterOptions.channels.map((item) => ({
+                    value: String(item.channel_id),
+                    label: `${item.channel_name} (#${item.channel_id})`,
+                  }))}
+                  onChange={(value) => updateFilter('channelId', value || '')}
+                />
+                <Select
+                  loading={filterLoading}
+                  showClear
+                  value={filters.channelType || undefined}
+                  placeholder={t('全部渠道类型')}
+                  optionList={filterOptions.channelTypes.map((item) => ({
+                    value: String(item.value),
+                    label: item.label,
+                  }))}
+                  onChange={(value) => updateFilter('channelType', value || '')}
+                />
+                <Select
+                  remote
+                  showClear
+                  filter
+                  value={filters.requestedModelValue || undefined}
+                  placeholder={t('全部请求模型')}
+                  optionList={filterOptions.requestedModels}
+                  onSearch={(value) => searchModels('requested', value)}
+                  onChange={(value) => changeModel('requested', value)}
+                />
+                <Select
+                  remote
+                  showClear
+                  filter
+                  value={filters.upstreamModelValue || undefined}
+                  placeholder={t('全部上游模型')}
+                  optionList={filterOptions.upstreamModels}
+                  onSearch={(value) => searchModels('upstream', value)}
+                  onChange={(value) => changeModel('upstream', value)}
+                />
+                <Select
+                  showClear
+                  value={filters.outcome || undefined}
+                  placeholder={t('全部结果')}
+                  optionList={(filterOptions.outcomes.length
+                    ? filterOptions.outcomes
+                    : Object.keys(OUTCOME_LABELS)
+                  ).map((value) => ({
+                    value,
+                    label: t(OUTCOME_LABELS[value] || value),
+                  }))}
+                  onChange={(value) => updateFilter('outcome', value || '')}
+                />
+                <Input
+                  value={filters.statusCode}
+                  showClear
+                  placeholder={t('状态码，如 429 或 5xx')}
+                  onChange={(value) => updateFilter('statusCode', value.trim())}
+                />
+                {activeView !== 'speed' && (
+                  <Select
+                    value={filters.stream}
+                    placeholder={t('响应方式')}
+                    optionList={[
+                      { value: '', label: t('全部响应方式') },
+                      { value: 'true', label: t('流式') },
+                      { value: 'false', label: t('非流式') },
+                    ]}
+                    onChange={(value) => updateFilter('stream', value)}
+                  />
+                )}
+                <Select
+                  value={filters.dataOrigin}
+                  placeholder={t('数据来源')}
+                  optionList={[
+                    { value: 'live,legacy', label: t('实时 + 历史') },
+                    { value: 'live', label: t('仅实时精确采集') },
+                    { value: 'legacy', label: t('仅历史日志推导') },
+                  ]}
+                  onChange={(value) => updateFilter('dataOrigin', value)}
+                />
+                <Select
+                  value={filters.trafficSource}
+                  placeholder={t('流量来源')}
+                  optionList={[
+                    { value: 'relay', label: t('真实转发') },
+                    { value: 'playground', label: t('后台调试') },
+                    { value: 'task', label: t('异步任务') },
+                  ]}
+                  onChange={(value) => updateFilter('trafficSource', value)}
+                />
+              </div>
+            </Collapsible>
+            <div className='mt-2'>
+              <Text type='tertiary' size='small'>
+                {t(VIEW_HINTS[activeView])}
+              </Text>
             </div>
-          )}
+          </Card>
+        )}
 
-          <Collapsible isOpen={advancedOpen} keepDOM>
-            <div
-              className='mt-3 grid grid-cols-1 gap-3 border-t pt-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5'
-              style={{ borderColor: 'var(--semi-color-border)' }}
-            >
-              <Select
-                loading={filterLoading}
-                showClear
-                filter
-                value={filters.group || undefined}
-                placeholder={t('全部请求分组')}
-                optionList={filterOptions.groups.map((item) => ({
-                  value: item.code,
-                  label: item.name || item.code,
-                }))}
-                onChange={(value) => updateFilter('group', value || '')}
-              />
-              <Select
-                loading={filterLoading}
-                showClear
-                filter
-                value={filters.channelId || undefined}
-                placeholder={t('全部渠道')}
-                optionList={filterOptions.channels.map((item) => ({
-                  value: String(item.channel_id),
-                  label: `${item.channel_name} (#${item.channel_id})`,
-                }))}
-                onChange={(value) => updateFilter('channelId', value || '')}
-              />
-              <Select
-                loading={filterLoading}
-                showClear
-                value={filters.channelType || undefined}
-                placeholder={t('全部渠道类型')}
-                optionList={filterOptions.channelTypes.map((item) => ({
-                  value: String(item.value),
-                  label: item.label,
-                }))}
-                onChange={(value) => updateFilter('channelType', value || '')}
-              />
-              <Select
-                remote
-                showClear
-                filter
-                value={filters.requestedModelValue || undefined}
-                placeholder={t('全部请求模型')}
-                optionList={filterOptions.requestedModels}
-                onSearch={(value) => searchModels('requested', value)}
-                onChange={(value) => changeModel('requested', value)}
-              />
-              <Select
-                remote
-                showClear
-                filter
-                value={filters.upstreamModelValue || undefined}
-                placeholder={t('全部上游模型')}
-                optionList={filterOptions.upstreamModels}
-                onSearch={(value) => searchModels('upstream', value)}
-                onChange={(value) => changeModel('upstream', value)}
-              />
-              <Select
-                showClear
-                value={filters.outcome || undefined}
-                placeholder={t('全部结果')}
-                optionList={(filterOptions.outcomes.length
-                  ? filterOptions.outcomes
-                  : Object.keys(OUTCOME_LABELS)
-                ).map((value) => ({
-                  value,
-                  label: t(OUTCOME_LABELS[value] || value),
-                }))}
-                onChange={(value) => updateFilter('outcome', value || '')}
-              />
-              <Input
-                value={filters.statusCode}
-                showClear
-                placeholder={t('状态码，如 429 或 5xx')}
-                onChange={(value) => updateFilter('statusCode', value.trim())}
-              />
-              <Select
-                value={filters.stream}
-                placeholder={t('响应方式')}
-                optionList={[
-                  { value: '', label: t('全部响应方式') },
-                  { value: 'true', label: t('流式') },
-                  { value: 'false', label: t('非流式') },
-                ]}
-                onChange={(value) => updateFilter('stream', value)}
-              />
-              <Select
-                value={filters.dataOrigin}
-                placeholder={t('数据来源')}
-                optionList={[
-                  { value: 'live,legacy', label: t('实时 + 历史') },
-                  { value: 'live', label: t('仅实时精确采集') },
-                  { value: 'legacy', label: t('仅历史日志推导') },
-                ]}
-                onChange={(value) => updateFilter('dataOrigin', value)}
-              />
-              <Select
-                value={filters.trafficSource}
-                placeholder={t('流量来源')}
-                optionList={[
-                  { value: 'relay', label: t('真实转发') },
-                  { value: 'playground', label: t('后台调试') },
-                  { value: 'task', label: t('异步任务') },
-                ]}
-                onChange={(value) => updateFilter('trafficSource', value)}
-              />
-            </div>
-          </Collapsible>
-          <div className='mt-2'>
-            <Text type='tertiary' size='small'>
-              {t(VIEW_HINTS[activeView])}
-            </Text>
-          </div>
-        </Card>
-
-        {activeView === 'failures' && returnContext && (
+        {returnContext && (
           <Button onClick={returnToSource}>{t('Back to source view')}</Button>
         )}
-        {activeView !== 'probe' && (
+        {activeView !== 'probe' && activeView !== 'models' && (
           <ImpactExplorer
             key={statusIdentity}
             tab={activeView}
@@ -696,8 +699,33 @@ const ChannelObservability = () => {
             <HealthSummary
               makeParams={returnContext?.makeParams ?? makeParams}
               refreshKey={refreshKey}
-              onOpenHealth={(level) => {
-                setModelsHealth(level);
+              onOpenHealth={(level, window, channelId) => {
+                setReturnContext({
+                  range,
+                  customRange,
+                  granularity,
+                  queryKey,
+                  makeParams,
+                  dimension: 'requested',
+                  health: {
+                    level,
+                    window,
+                    scope: makeParams(
+                      {},
+                      {
+                        omitWindow: true,
+                        includeStatus: false,
+                        includeOutcome: false,
+                      },
+                    ).toString(),
+                  },
+                  view: activeView,
+                  filters,
+                  scroll: sourceScrollState(),
+                  focus: document.activeElement,
+                });
+                if (channelId)
+                  setFilters({ ...filters, channelId: String(channelId) });
                 setActiveView('models');
               }}
             />
@@ -714,18 +742,25 @@ const ChannelObservability = () => {
             />
           </div>
         )}
-        {(activeView === 'models' || returnContext?.view === 'models') && (
-          <div hidden={activeView !== 'models'}>
-            <ModelsView
-              makeParams={returnContext?.makeParams ?? makeParams}
-              queryKey={returnContext?.queryKey ?? queryKey}
-              refreshKey={refreshKey}
-              range={returnContext?.range ?? range}
-              groupName={groupName}
-              healthPreset={modelsHealth}
-              onDrillChannel={drillChannel}
-            />
-          </div>
+        {activeView === 'models' && (
+          <ImpactExplorer
+            refreshKey={refreshKey}
+            tab='models'
+            Button={Button}
+            load={loadImpact}
+            range={returnContext?.health ? range : '24h'}
+            health={returnContext?.health}
+            options={filterOptions}
+            onStatus={handleViewStatus}
+            params={
+              returnContext?.health
+                ? makeParams(
+                    {},
+                    { includeStatus: false, includeOutcome: false },
+                  )
+                : new URLSearchParams('traffic_source=relay&data_origin=live')
+            }
+          />
         )}
         {activeView === 'probe' && (
           <ProbeView
