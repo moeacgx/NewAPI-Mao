@@ -369,7 +369,6 @@ func beginChannelMetricAttempt(c *gin.Context, info *relaycommon.RelayInfo, chan
 	info.ChannelMetricStreamMedia = false
 	info.ChannelMetricTextStreams = 0
 	info.ChannelMetricPreviousStatus = info.StreamStatus
-	info.ChannelMetricNonStreamText = false
 	info.ChannelMetricGemini = relaycommon.GeminiStreamMetrics{}
 	info.ChannelEventCaptureModels = currentChannelEventWriter() != nil
 	info.ChannelEventOverrideModel = nil
@@ -644,9 +643,6 @@ func finishChannelMetricAttempt(c *gin.Context, info *relaycommon.RelayInfo, rel
 		applyChannelMetricUsage(&attemptSample, *attempt.usage)
 		if info.IsStream && len(attempt.calls) <= 1 {
 			applyGeminiStreamMetrics(&attemptSample, info.ChannelMetricGemini)
-		}
-		if !info.IsStream && info.ChannelMetricNonStreamText && len(attempt.calls) <= 1 && attemptSample.OutputTokens > 0 && !attempt.usage.NonTextOutput {
-			attemptSample.GenerationDurationMs = latency
 		}
 	}
 	if outcome == channelmetrics.OutcomeSuccess && info.IsStream && len(attempt.calls) <= 1 && info.ChannelMetricTextStreams <= 1 &&

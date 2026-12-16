@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-
+import { TokenCount } from '../../../../shared/channel-impact';
 import {
   Button,
   Card,
@@ -37,12 +37,7 @@ import {
   formatTps,
   healthMeta,
 } from './insights';
-import {
-  formatCompact,
-  formatDateTime,
-  formatInteger,
-  getErrorMessage,
-} from './utils';
+import { formatDateTime, formatInteger, getErrorMessage } from './utils';
 
 const { Text } = Typography;
 
@@ -116,7 +111,9 @@ export const HealthSummary = ({ makeParams, refreshKey, onOpenHealth }) => {
         <div>
           <Text strong>{t('渠道健康')}</Text>
           <div className='text-xs text-[var(--semi-color-text-2)]'>
-            {t('先说明原因与影响模型，再看证据；近 30 分钟对照此前 24 小时。')}
+            {t('Baseline')} ·{' '}
+            {formatDateTime(data.health_window?.baseline_start_timestamp)} –{' '}
+            {formatDateTime(data.health_window?.baseline_end_timestamp)}
           </div>
         </div>
         <Tag>
@@ -134,7 +131,7 @@ export const HealthSummary = ({ makeParams, refreshKey, onOpenHealth }) => {
                 key={level}
                 type='button'
                 className={`cq-health-count cq-${meta.tone}`}
-                onClick={() => onOpenHealth?.(level)}
+                onClick={() => onOpenHealth?.(level, data.health_window)}
               >
                 <strong>{formatInteger(counts[level] || 0)}</strong>
                 <span>{t(meta.label)}</span>
@@ -169,7 +166,13 @@ export const HealthSummary = ({ makeParams, refreshKey, onOpenHealth }) => {
                 <Button
                   theme='borderless'
                   size='small'
-                  onClick={() => onOpenHealth?.(item.health_level)}
+                  onClick={() =>
+                    onOpenHealth?.(
+                      item.health_level,
+                      data.health_window,
+                      item.channel_id,
+                    )
+                  }
                 >
                   {t('查看模型')}
                 </Button>
@@ -281,7 +284,10 @@ export const ModelRankings = ({ makeParams, refreshKey, onDrillChannel }) => {
               end_timestamp: selected.end,
               channel_page: channelPage,
               channel_page_size: 100,
-              sort_by: 'stream_tps',
+              sort_by:
+                listParams.get('stream') === 'false'
+                  ? 'output_tokens'
+                  : 'stream_tps',
               sort_order: 'desc',
             },
             { includeOutcome: false, includeStatus: false },
@@ -300,7 +306,7 @@ export const ModelRankings = ({ makeParams, refreshKey, onDrillChannel }) => {
     };
     load();
     return () => controller.abort();
-  }, [makeParams, modelHash, models, refreshKey, t, channelPage]);
+  }, [makeParams, modelHash, models, refreshKey, t, channelPage, listParams]);
 
   if (loading) {
     return (
@@ -321,6 +327,7 @@ export const ModelRankings = ({ makeParams, refreshKey, onDrillChannel }) => {
   }
 
   const selected = models.find((row) => rankingKey(row) === modelHash);
+  const showSpeed = listParams.get('stream') !== 'false';
   const speed = channels
     .filter((channel) => channel.stream && channel.stream_tps !== null)
     .sort((left, right) => right.stream_tps - left.stream_tps);
@@ -356,12 +363,16 @@ export const ModelRankings = ({ makeParams, refreshKey, onDrillChannel }) => {
     <Card bodyStyle={{ padding: 16 }}>
       <div className='flex flex-wrap items-start justify-between gap-2'>
         <div>
-          <Text strong>{t('输出速度与总量双榜')}</Text>
-          <div className='text-xs text-[var(--semi-color-text-2)]'>
-            {t(
-              '默认在同一模型内比较渠道；跨模型速度不混算，输出总量单独展示。',
-            )}
-          </div>
+          <Text strong>
+            {t(showSpeed ? '输出速度与总量双榜' : '结算输出 Token 总量')}
+          </Text>
+          {showSpeed && (
+            <div className='text-xs text-[var(--semi-color-text-2)]'>
+              {t(
+                '默认在同一模型内比较渠道；跨模型速度不混算，输出总量单独展示。',
+              )}
+            </div>
+          )}
         </div>
         <Select
           value={modelHash}
@@ -376,21 +387,23 @@ export const ModelRankings = ({ makeParams, refreshKey, onDrillChannel }) => {
           }))}
         />
       </div>
-      <div
-        className='text-xs text-[var(--semi-color-text-2)]'
-        style={{ marginTop: 8 }}
-      >
-        {t(
-          '模型：{{model}} · {{count}} 条渠道 · 计时覆盖 {{coverage}}。未达门槛的行保留但不排名。',
-          {
-            model:
-              models.find((model) => rankingKey(model) === modelHash)
-                ?.model_name || '—',
-            count: `${channels.length}/${channelTotal}`,
-            coverage: formatRatio(coverage, 1),
-          },
-        )}
-      </div>
+      {showSpeed && (
+        <div
+          className='text-xs text-[var(--semi-color-text-2)]'
+          style={{ marginTop: 8 }}
+        >
+          {t(
+            '模型：{{model}} · {{count}} 条渠道 · 计时覆盖 {{coverage}}。未达门槛的行保留但不排名。',
+            {
+              model:
+                models.find((model) => rankingKey(model) === modelHash)
+                  ?.model_name || '—',
+              count: `${channels.length}/${channelTotal}`,
+              coverage: formatRatio(coverage, 1),
+            },
+          )}
+        </div>
+      )}
       <div
         className='text-xs text-[var(--semi-color-text-2)]'
         style={{ marginTop: 8 }}
@@ -415,54 +428,56 @@ export const ModelRankings = ({ makeParams, refreshKey, onDrillChannel }) => {
         />
       )}
       <div className='cq-rankings' style={{ marginTop: 10 }}>
-        <div>
-          <Text strong>{t('有效流式速度（t/s）')}</Text>
-          {eligible.map((channel) => (
-            <button
-              key={`speed-${channel.channel_id}`}
-              type='button'
-              className='cq-rank-row'
-              onClick={() =>
-                onDrillChannel?.(channel.channel_id, {
-                  group: selected?.group,
-                  modelHash: selected?.model_hash,
-                  start: selected?.start,
-                  end: selected?.end,
-                  dimension: 'requested',
-                  stream: channel.stream,
-                })
-              }
-            >
-              <span className='cq-rank-label'>
-                <strong>
-                  {channel.channel_name || `#${channel.channel_id}`}
-                </strong>
-                <span>{formatTps(channel.stream_tps)} t/s</span>
-              </span>
-              <span className='cq-track'>
-                <span
-                  className='cq-bar'
-                  style={{
-                    width: `${Math.max(2, ((channel.stream_tps || 0) / maxSpeed) * 100)}%`,
-                  }}
-                />
-              </span>
-            </button>
-          ))}
-          {excluded.length ? (
-            <div className='cq-low-sample'>
-              <Text type='tertiary' size='small'>
-                {t('未参与排名（低样本或计时不完整）：')}
-              </Text>
-              {excluded.map((channel) => (
-                <div key={`low-${channel.channel_id}`} className='text-xs'>
-                  {channel.channel_name || `#${channel.channel_id}`}：
-                  {formatTps(channel.stream_tps)}
-                </div>
-              ))}
-            </div>
-          ) : null}
-        </div>
+        {showSpeed && (
+          <div>
+            <Text strong>{t('有效流式速度（t/s）')}</Text>
+            {eligible.map((channel) => (
+              <button
+                key={`speed-${channel.channel_id}`}
+                type='button'
+                className='cq-rank-row'
+                onClick={() =>
+                  onDrillChannel?.(channel.channel_id, {
+                    group: selected?.group,
+                    modelHash: selected?.model_hash,
+                    start: selected?.start,
+                    end: selected?.end,
+                    dimension: 'requested',
+                    stream: channel.stream,
+                  })
+                }
+              >
+                <span className='cq-rank-label'>
+                  <strong>
+                    {channel.channel_name || `#${channel.channel_id}`}
+                  </strong>
+                  <span>{formatTps(channel.stream_tps)} t/s</span>
+                </span>
+                <span className='cq-track'>
+                  <span
+                    className='cq-bar'
+                    style={{
+                      width: `${Math.max(2, ((channel.stream_tps || 0) / maxSpeed) * 100)}%`,
+                    }}
+                  />
+                </span>
+              </button>
+            ))}
+            {excluded.length ? (
+              <div className='cq-low-sample'>
+                <Text type='tertiary' size='small'>
+                  {t('未参与排名（低样本或计时不完整）：')}
+                </Text>
+                {excluded.map((channel) => (
+                  <div key={`low-${channel.channel_id}`} className='text-xs'>
+                    {channel.channel_name || `#${channel.channel_id}`}：
+                    {formatTps(channel.stream_tps)}
+                  </div>
+                ))}
+              </div>
+            ) : null}
+          </div>
+        )}
         <div>
           <Text strong>{t('结算输出 Token 总量')}</Text>
           {volume.map((channel) => (
@@ -485,7 +500,9 @@ export const ModelRankings = ({ makeParams, refreshKey, onDrillChannel }) => {
                 <strong>
                   {channel.channel_name || `#${channel.channel_id}`}
                 </strong>
-                <span>{formatCompact(channel.output_tokens)} Token</span>
+                <span>
+                  <TokenCount value={channel.output_tokens} /> Token
+                </span>
               </span>
               <span className='cq-track'>
                 <span
@@ -498,12 +515,6 @@ export const ModelRankings = ({ makeParams, refreshKey, onDrillChannel }) => {
             </button>
           ))}
         </div>
-      </div>
-      <div
-        className='text-xs text-[var(--semi-color-text-2)]'
-        style={{ marginTop: 8 }}
-      >
-        {t('非流式端到端吞吐在模型卡片中单独展示，不混入流式速度榜。')}
       </div>
     </Card>
   );

@@ -26,6 +26,7 @@ import {
   ProgressValue,
 } from '@/components/ui/progress'
 
+import { TokenCount } from '../../../shared/channel-impact'
 import {
   createAnalyticsParams,
   getStatusCodes,
@@ -35,12 +36,10 @@ import {
 import { QualityNotice, ViewEmpty, ViewError, ViewSkeleton } from './shared'
 import type { AnalyticsFilters } from './types'
 import {
-  formatCompact,
   formatDuration,
   formatInteger,
   formatMoney,
   formatPercent,
-  getStatusLabel,
   percentValue,
 } from './utils'
 
@@ -143,14 +142,14 @@ export function OverviewView({
     },
     {
       label: t('Recorded tokens'),
-      value: formatCompact(summary.total_tokens),
+      value: <TokenCount value={summary.total_tokens} />,
       detail: t('{{count}} usage samples', {
         count: formatInteger(summary.usage_sample_count),
       }),
     },
     {
       label: t('Cache reads'),
-      value: formatCompact(summary.cache_read_tokens),
+      value: <TokenCount value={summary.cache_read_tokens} />,
       detail: t('{{rate}} token hit rate', {
         rate: formatPercent(summary.cache_token_hit_rate),
       }),
@@ -236,7 +235,37 @@ export function OverviewView({
                   minTickGap={48}
                 />
                 <YAxis tickLine={false} axisLine={false} width={46} />
-                <ChartTooltip content={<ChartTooltipContent />} />
+                <YAxis
+                  yAxisId='tokens'
+                  orientation='right'
+                  tickFormatter={TokenCount.format}
+                  tickLine={false}
+                  axisLine={false}
+                  width={62}
+                />
+                <ChartTooltip
+                  content={
+                    <ChartTooltipContent
+                      formatter={(value, name, item) => {
+                        const key = item.dataKey as keyof typeof chartConfig
+                        return (
+                          <div className='flex w-full justify-between gap-3'>
+                            <span style={{ color: item.color }}>
+                              {chartConfig[key]?.label ?? String(name)}
+                            </span>
+                            <strong>
+                              {key === 'total_tokens' ? (
+                                <TokenCount value={Number(value)} />
+                              ) : (
+                                formatInteger(Number(value))
+                              )}
+                            </strong>
+                          </div>
+                        )
+                      }}
+                    />
+                  }
+                />
                 <ChartLegend content={<ChartLegendContent />} />
                 <Line
                   dataKey='final_request_count'
@@ -254,6 +283,7 @@ export function OverviewView({
                 />
                 <Line
                   dataKey='total_tokens'
+                  yAxisId='tokens'
                   type='monotone'
                   stroke='var(--color-total_tokens)'
                   strokeWidth={2}
@@ -275,7 +305,9 @@ export function OverviewView({
                 value={percentValue(value / Math.max(1, summary.total_tokens))}
               >
                 <ProgressLabel>{label}</ProgressLabel>
-                <ProgressValue>{() => formatCompact(value)}</ProgressValue>
+                <ProgressValue>
+                  {() => <TokenCount value={value} />}
+                </ProgressValue>
               </Progress>
             ))}
           </CardContent>
@@ -338,7 +370,11 @@ export function OverviewView({
                   key={`${item.status_present}-${item.status_code}`}
                   value={(item.count / statusMax) * 100}
                 >
-                  <ProgressLabel>{getStatusLabel(item)}</ProgressLabel>
+                  <ProgressLabel>
+                    {item.status_present
+                      ? item.status_code || t('No HTTP response')
+                      : t('Unknown status')}
+                  </ProgressLabel>
                   <ProgressValue>
                     {() => formatInteger(item.count)}
                   </ProgressValue>

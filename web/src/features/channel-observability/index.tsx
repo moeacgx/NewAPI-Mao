@@ -30,11 +30,15 @@ import { createAnalyticsParams, getAnalyticsFilters } from './api'
 import { FilterBar } from './filter-bar'
 import { HealthSummary, ModelRankings } from './health-summary'
 import { defaultFilters } from './insight-window'
-import { ModelsView, type HealthFilter } from './models-view'
 import { OverviewView } from './overview-view'
 import { ProbeView } from './probe-view'
 import { SpeedMonitorView } from './speed-monitor-view'
-import type { AnalyticsFilters, ChannelDrill, HealthLevel } from './types'
+import type {
+  AnalyticsFilters,
+  ChannelDrill,
+  HealthLevel,
+  HealthWindow,
+} from './types'
 import { formatDateTime } from './utils'
 
 type View =
@@ -75,12 +79,12 @@ export function ChannelObservability() {
   const { t } = useTranslation()
   const [view, setView] = useState<View>('overview')
   const [filters, setFilters] = useState<AnalyticsFilters>(defaultFilters)
-  const [modelsHealth, setModelsHealth] = useState<HealthFilter>('')
   const [refreshKey, setRefreshKey] = useState(0)
   const [returnContext, setReturnContext] = useState<{
     view: View
     filters: AnalyticsFilters
     dimension: string
+    health?: { level: HealthLevel; window: HealthWindow }
     scroll: { node: HTMLElement | null; top: number }
     focus: HTMLElement | null
   } | null>(null)
@@ -95,10 +99,6 @@ export function ChannelObservability() {
     setRefreshKey((value) => value + 1)
   }
   const sourceFilters = returnContext?.filters ?? filters
-  const groupName =
-    filtersQuery.data?.groups.find(
-      (group) => group.code === sourceFilters.group
-    )?.name ?? ''
   const drillChannel: ChannelDrill = (channelId, context) => {
     if (!channelId || !context.group || !context.modelHash) return
     const scroll = sourceScrollState()
@@ -136,8 +136,20 @@ export function ChannelObservability() {
     })
     setReturnContext(null)
   }
-  const openHealth = (level: HealthLevel) => {
-    setModelsHealth(level)
+  const openHealth = (
+    level: HealthLevel,
+    window: HealthWindow,
+    channelId?: number
+  ) => {
+    setReturnContext({
+      view,
+      filters,
+      dimension: 'requested',
+      health: { level, window },
+      scroll: sourceScrollState(),
+      focus: document.activeElement as HTMLElement | null,
+    })
+    if (channelId) setFilters({ ...filters, channelId: String(channelId) })
     setView('models')
   }
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
@@ -217,18 +229,20 @@ export function ChannelObservability() {
                 ))}
               </TabsList>
             </div>
-            <FilterBar
-              filters={filters}
-              options={filtersQuery.data}
-              onChange={setFilters}
-              onReset={reset}
-            />
-            {view === 'failures' && returnContext && (
+            {view !== 'models' && (
+              <FilterBar
+                filters={filters}
+                options={filtersQuery.data}
+                onChange={setFilters}
+                onReset={reset}
+              />
+            )}
+            {returnContext && (
               <Button variant='outline' onClick={returnToSource}>
                 {t('Back to source view')}
               </Button>
             )}
-            {view !== 'probe' && (
+            {view !== 'probe' && view !== 'models' && (
               <ImpactExplorer
                 key={JSON.stringify([view, filters, refreshKey])}
                 tab={view}
@@ -271,19 +285,23 @@ export function ChannelObservability() {
                 />
               </div>
             </TabsContent>
-            <TabsContent
-              value='models'
-              keepMounted={returnContext?.view === 'models'}
-            >
-              <ModelsView
-                filters={sourceFilters}
-                refreshKey={refreshKey}
-                groupName={groupName}
-                healthFilter={modelsHealth}
-                onHealthFilterChange={setModelsHealth}
-                onReset={reset}
-                onDrillChannel={drillChannel}
-              />
+            <TabsContent value='models'>
+              {view === 'models' && (
+                <ImpactExplorer
+                  refreshKey={refreshKey}
+                  tab='models'
+                  Button={Button}
+                  load={loadImpact}
+                  range={returnContext?.health ? filters.range : '24h'}
+                  health={returnContext?.health}
+                  options={filtersQuery.data}
+                  params={createAnalyticsParams(
+                    returnContext?.health ? filters : defaultFilters(),
+                    {},
+                    { includeStatus: false, includeOutcome: false }
+                  )}
+                />
+              )}
             </TabsContent>
             <TabsContent value='issues' />
             <TabsContent value='errors' />

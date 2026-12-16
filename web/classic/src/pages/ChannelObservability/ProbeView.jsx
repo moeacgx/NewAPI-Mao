@@ -87,7 +87,7 @@ const ProbeView = ({
   channelType,
   requestedModel,
 }) => {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const [channels, setChannels] = useState([]);
   const [keyword, setKeyword] = useState('');
   const [probeFilter, setProbeFilter] = useState('All');
@@ -304,6 +304,7 @@ const ProbeView = ({
           resultFor(record)?.testedAt
             ? Math.floor(resultFor(record).testedAt / 1000)
             : record.testTime,
+          i18n?.language,
         ),
     },
     {

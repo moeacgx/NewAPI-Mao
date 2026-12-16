@@ -44,7 +44,6 @@ const orders = {
 }
 const titles = {
   overview: 'Group impact',
-  models: 'Models and channels',
   issues: 'Failure analysis',
   errors: 'Error × group',
   failures: 'Raw failures',
@@ -177,6 +176,30 @@ function valid(data, params) {
     return false
   }
   if (view === 'samples') return data.items.every((r) => r.created_at && r.key)
+  if (view === 'overview') {
+    const health = data.health_window
+    if (params.has('health_end_timestamp')) {
+      if (
+        health?.current_start_timestamp !==
+          Number(params.get('health_start_timestamp')) ||
+        health?.current_end_timestamp !==
+          Number(params.get('health_end_timestamp')) ||
+        health?.baseline_start_timestamp !==
+          Number(params.get('baseline_start_timestamp')) ||
+        health?.baseline_end_timestamp !== health?.current_start_timestamp
+      ) {
+        return false
+      }
+    } else if (health?.current_end_timestamp !== data.end_timestamp) {
+      return false
+    }
+    return (
+      data.axis === params.get('axis') &&
+      data.model_dimension === params.get('model_dimension') &&
+      Number.isInteger(data.summary?.attention) &&
+      data.items.every((row) => row.key && Number.isInteger(row.attention))
+    )
+  }
   return (
     data.summary &&
     data.items.every((r) => {
@@ -358,12 +381,12 @@ function TimingGauge({ first, value, reading, config, reference }) {
   )
 }
 
-function Summary({ data, t }) {
+function Summary({ data, t, timing = true }) {
   const row = data.summary
   return (
     <div className='ci-kpis'>
       <div>
-        {t('Channel attempts')}
+        {t('Eligible attempts')}
         <strong>{num(row.calls)}</strong>
       </div>
       <div>
@@ -373,29 +396,73 @@ function Summary({ data, t }) {
           {t('Failures')} {num(row.failures)}
         </small>
       </div>
-      <div>
-        {t('First-token wait')} {t('Seconds')}
-        <Metric field='ttft' row={row} data={data} t={t} summary />
-      </div>
-      <div>
-        {t('Output speed')} token/s
-        <Metric field='speed' row={row} data={data} t={t} summary />
-      </div>
+      {timing ? (
+        <>
+          <div>
+            {t('First-token wait')} {t('Seconds')}
+            <Metric field='ttft' row={row} data={data} t={t} summary />
+          </div>
+          <div>
+            {t('Output speed')} token/s
+            <Metric field='speed' row={row} data={data} t={t} summary />
+          </div>
+        </>
+      ) : (
+        <>
+          <div>
+            {t('Average total duration')} · {t('Seconds')}
+            <strong>{row.duration?.toFixed(2) ?? '—'}</strong>
+          </div>
+          <div>
+            {t('Output tokens')}
+            <strong>
+              <TokenCount value={row.cache_output} />
+            </strong>
+          </div>
+        </>
+      )}
     </div>
   )
 }
 
-function TokenCount({ value }) {
+TokenCount.format = function formatTokens(value) {
+  return Number.isFinite(value) ? tokenFormatter.format(value) : '—'
+}
+
+export function TokenCount({ value }) {
   const exact = `${num(value)} Token`
   return (
     <span className='ci-token-value' title={exact} aria-label={exact}>
-      {Number.isFinite(value) ? tokenFormatter.format(value) : '—'}
+      {TokenCount.format(value)}
+    </span>
+  )
+}
+
+function CacheBadge({ row, t }) {
+  const ratio = Number.isFinite(row.cache_ratio) ? pct(row.cache_ratio) : '—'
+  return (
+    <span
+      className='ci-cache-badge'
+      aria-label={`${t('Cache read ratio')} ${ratio}`}
+    >
+      <svg
+        viewBox='0 0 24 24'
+        width='12'
+        height='12'
+        fill='none'
+        stroke='currentColor'
+        strokeWidth='2'
+        aria-hidden='true'
+      >
+        <ellipse cx='12' cy='5' rx='9' ry='3' />
+        <path d='M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5M3 12c0 1.66 4 3 9 3s9-1.34 9-3' />
+      </svg>
+      {ratio}
     </span>
   )
 }
 
 function CacheUsage({ row, t, wide = false, table = false }) {
-  const ratio = Number.isFinite(row.cache_ratio) ? pct(row.cache_ratio) : '—'
   const coverage = `${num(row.cache_pair_count || 0)} / ${num(row.cache_usage_count || 0)}`
   return (
     <div className={wide ? 'ci-cache-detail' : 'ci-cache-cell'}>
@@ -414,24 +481,7 @@ function CacheUsage({ row, t, wide = false, table = false }) {
         <span>
           {t('Cache read')} ↓ <TokenCount value={row.cache_read} />
         </span>{' '}
-        <span
-          className='ci-cache-badge'
-          aria-label={`${t('Cache read ratio')} ${ratio}`}
-        >
-          <svg
-            viewBox='0 0 24 24'
-            width='12'
-            height='12'
-            fill='none'
-            stroke='currentColor'
-            strokeWidth='2'
-            aria-hidden='true'
-          >
-            <ellipse cx='12' cy='5' rx='9' ry='3' />
-            <path d='M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5M3 12c0 1.66 4 3 9 3s9-1.34 9-3' />
-          </svg>
-          {ratio}
-        </span>
+        <CacheBadge row={row} t={t} />
       </span>
       <span className='ci-cache-write'>
         {t('Cache write')} ↑ <TokenCount value={row.cache_write} />
@@ -513,7 +563,6 @@ function RowLink({ ctx, row, children, extra = {}, axis = 'models', label }) {
     hasChannel && channel(row),
     extra.fingerprint && row.summary,
   ].filter(Boolean)
-  if (ctx.cardTitle) path.splice(1, 0, ctx.cardTitle)
   return (
     <button
       type='button'
@@ -522,23 +571,16 @@ function RowLink({ ctx, row, children, extra = {}, axis = 'models', label }) {
       aria-label={[...path, typeof children === 'string' ? children : '']
         .filter(Boolean)
         .join(', ')}
-      onClick={() =>
-        open(
-          selected,
-          path,
-          hasModel || ctx.kind === 'card',
-          hasChannel || ctx.kind === 'card',
-          axis
-        )
-      }
+      onClick={() => open(selected, path, hasModel, hasChannel, axis)}
     >
       {children}
     </button>
   )
 }
 
-function Rates({ ctx, data, compact = false }) {
+function Rates({ ctx, data }) {
   const { view, t } = ctx
+  const timing = ctx.timing
   const records =
     ctx.params.has('issue_type') &&
     (!data.coverage?.complete ||
@@ -550,13 +592,15 @@ function Rates({ ctx, data, compact = false }) {
     t('Failure rate'),
     `${t(records ? 'Recorded events' : 'Failures')} / ${t('Channel attempts')}`,
     t('Failure contribution'),
-    `${t('First-token wait')} · ${t('Seconds')}`,
-    `${t('Output speed')} · token/s`,
+    ...(timing
+      ? [
+          `${t('First-token wait')} · ${t('Seconds')}`,
+          `${t('Output speed')} · token/s`,
+        ]
+      : [`${t('Average total duration')} · ${t('Seconds')}`]),
   ]
-  const showCache =
-    (ctx.tab === 'overview' || ctx.tab === 'models') && view !== 'series'
+  const showCache = ctx.tab === 'overview' || ctx.tab === 'models'
   if (showCache) headers.splice(1, 0, t('Tokens · input / output'))
-  if (compact) headers.splice(showCache ? 3 : 2, 2)
   return (
     <Grid headers={headers}>
       {data.items.map((r) => {
@@ -592,83 +636,40 @@ function Rates({ ctx, data, compact = false }) {
             <td>
               <Metric field='rate' row={r} data={data} t={t} />
             </td>
-            {!compact && (
+            <td>
+              {num(records ? r.records : r.failures)} / {num(r.calls)}
+              {r.last_seen_at > 0 && (
+                <small>
+                  {t('Most recent')} {stamp(r.last_seen_at)}
+                </small>
+              )}
+              {!records && ctx.params.has('issue_type') && (
+                <small>
+                  {t('Recorded events')} {num(r.records)}
+                </small>
+              )}
+            </td>
+            <td>
+              {pct(r.share)}
+              {r.share != null && (
+                <i className='ci-share' style={{ width: pct(r.share) }} />
+              )}
+            </td>
+            {timing && (
               <>
                 <td>
-                  {num(records ? r.records : r.failures)} / {num(r.calls)}
-                  {r.last_seen_at > 0 && (
-                    <small>
-                      {t('Most recent')} {stamp(r.last_seen_at)}
-                    </small>
-                  )}
-                  {!records && ctx.params.has('issue_type') && (
-                    <small>
-                      {t('Recorded events')} {num(r.records)}
-                    </small>
-                  )}
+                  <Metric field='ttft' row={r} data={data} t={t} />
                 </td>
                 <td>
-                  {pct(r.share)}
-                  {r.share != null && (
-                    <i className='ci-share' style={{ width: pct(r.share) }} />
-                  )}
+                  <Metric field='speed' row={r} data={data} t={t} />
                 </td>
               </>
             )}
-            <td>
-              <Metric field='ttft' row={r} data={data} t={t} />
-            </td>
-            <td>
-              <Metric field='speed' row={r} data={data} t={t} />
-            </td>
+            {!timing && <td>{r.duration?.toFixed(2) ?? '—'}</td>}
           </tr>
         )
       })}
     </Grid>
-  )
-}
-
-function Cards({ ctx, data }) {
-  const { view, t, params } = ctx
-  return (
-    <div className='ci-cards'>
-      {data.items.map((row) => {
-        const model = view === 'models'
-        const key = model
-          ? `${params.get('model_dimension')}_model_hashes`
-          : 'channel_ids'
-        const value = model ? row.model_hash : row.channel_id
-        return (
-          <section className='ci-panel' key={row.key}>
-            <div className='ci-line'>
-              <small>{row.group_name}</small>
-              <RowLink ctx={ctx} row={row}>
-                {(model ? modelLabel(row) : channel(row)) || t('Unknown')}
-              </RowLink>
-              <span>
-                {num(row.failures)} / {num(row.calls)} · {pct(row.rate)}
-              </span>
-            </div>
-            {(ctx.tab === 'overview' || ctx.tab === 'models') && (
-              <CacheUsage row={row} t={t} />
-            )}
-            {row.group_key && (model ? hash(value) : value > 0) && (
-              <Report
-                {...ctx}
-                cardTitle={model ? modelLabel(row) : channel(row)}
-                base={paramsWith(params, {
-                  group_key: row.group_key,
-                  detail: 1,
-                  [key]: value,
-                })}
-                kind='card'
-                initial={model ? 'channels' : 'models'}
-              />
-            )}
-          </section>
-        )
-      })}
-    </div>
   )
 }
 
@@ -716,9 +717,7 @@ function Samples({ ctx, data }) {
           </td>
           <td>{t(stages[r.stage] || 'Unknown stage')}</td>
           <td>
-            <small>
-              {t(outcomes[r.outcome] || r.outcome || 'Unknown cause')}
-            </small>
+            <small>{t(outcomes[r.outcome] || 'Unknown cause')}</small>
             {ctx.kind === 'samples' ? (
               r.summary || t('Unclassified')
             ) : (
@@ -959,7 +958,6 @@ function Report({
   sort,
   open,
   canSwitch = false,
-  cardTitle,
   onStatus,
 }) {
   const main = kind === 'main'
@@ -993,7 +991,7 @@ function Report({
     status,
     statusScope,
   } = state
-  const order = kind === 'expanded' || kind === 'card' ? sort : state.sort
+  const order = kind === 'expanded' ? sort : state.sort
   const [locked, pin] = useState(null)
   const change = (fields) => set({ ...state, page: 1, column: 1, ...fields })
   const breakdown = main && ['overview', 'issues'].includes(tab)
@@ -1001,7 +999,7 @@ function Report({
   let params = paramsWith(locked || base, {
     view,
     page,
-    page_size: main && tab === 'models' ? 4 : 30,
+    page_size: 30,
     sort_by: order,
     channel_page: column,
     channel_page_size: 6,
@@ -1058,7 +1056,15 @@ function Report({
     client_status_codes: params.get('client_status_codes'),
     upstream_status_codes: params.get('upstream_status_codes'),
   })
+  const timing =
+    stream !== 'false' &&
+    !(
+      tab === 'overview' &&
+      (data?.summary?.reason === 'No streaming samples' ||
+        Number.isFinite(data?.summary?.duration))
+    )
   const ctx = {
+    timing,
     load,
     Button,
     t,
@@ -1067,7 +1073,6 @@ function Report({
     view,
     tab,
     axis,
-    cardTitle,
     sort: order,
     open: (p, path, m, c, next) => {
       const frozen = paramsWith(p, {
@@ -1082,7 +1087,7 @@ function Report({
     },
   }
   const windowed = view === 'windows'
-  const compact = ['card', 'expanded', 'samples'].includes(kind)
+  const compact = ['expanded', 'samples'].includes(kind)
   let labels = orders
   if (windowed) {
     labels = {
@@ -1093,8 +1098,14 @@ function Report({
   }
   if (tab === 'speed') labels = { ttft: orders.ttft, speed: orders.speed }
   if (tab === 'issues') labels = { ...orders, recent: 'Most recent' }
-  const switchable =
-    canSwitch || (main && (tab === 'models' || tab === 'issues'))
+  if (stream === 'false') {
+    labels = Object.fromEntries(
+      Object.entries(labels).filter(
+        ([key]) => key !== 'speed' && key !== 'ttft'
+      )
+    )
+  }
+  const switchable = canSwitch || (main && tab === 'issues')
   const opts = switchable ? ['models', 'channels'] : []
   if (main && tab === 'issues') opts.unshift('groups')
   return (
@@ -1315,7 +1326,7 @@ function Report({
               {data.summary && (
                 <small>
                   {t('Eligible attempts only')} ≥ {data.minimum}
-                  {view !== 'errors' && (
+                  {view !== 'errors' && timing && (
                     <>
                       {' '}
                       ·{' '}
@@ -1340,7 +1351,7 @@ function Report({
           )}
           {data.summary &&
             (kind === 'detail' || (main && tab === 'overview')) && (
-              <Summary data={data} t={t} />
+              <Summary data={data} t={t} timing={timing} />
             )}
           {data.summary && (tab === 'overview' || tab === 'models') && (
             <CacheUsage row={data.summary} t={t} wide />
@@ -1403,13 +1414,9 @@ function Report({
             />
           )}
           {windowed && <Windows ctx={ctx} data={data} metric={order} />}
-          {main && tab === 'models' && <Cards ctx={ctx} data={data} />}
           {axes[view] &&
             view !== 'error_series' &&
-            !(main && tab === 'models') &&
-            !(main && tab === 'errors') && (
-              <Rates ctx={ctx} data={data} compact={kind === 'card'} />
-            )}
+            !(main && tab === 'errors') && <Rates ctx={ctx} data={data} />}
           {!data.items.length && (
             <div className='ci-line'>{t('No matching records')}</div>
           )}
@@ -1450,15 +1457,796 @@ function Report({
   )
 }
 
+const overviewAxes = ['models', 'channels', 'groups']
+const clearHealth = {
+  health_level: null,
+  health_start_timestamp: null,
+  health_end_timestamp: null,
+  baseline_start_timestamp: null,
+}
+const healthLabels = {
+  abnormal: 'Abnormal',
+  attention: 'Needs attention',
+  normal: 'Healthy',
+  insufficient_data: 'Insufficient data',
+}
+const overviewSorts = {
+  calls: 'Eligible attempts',
+  count: 'Failures',
+  rate: 'Failure rate',
+  output: 'Output tokens',
+  attention: 'Needs attention',
+}
+
+function ModelOverview({
+  base,
+  Button,
+  t,
+  load,
+  options,
+  health,
+  onStatus,
+  refreshKey,
+}) {
+  const [scope, setScope] = useState(() =>
+    paramsWith(base, {
+      // 健康概览以请求模型判级，即使上游模型也参与了流量筛选。
+      model_dimension: health
+        ? 'requested'
+        : base.get('model_dimension') ||
+          (base.has('upstream_model_hashes') ? 'upstream' : 'requested'),
+      health_level: health?.level,
+      health_start_timestamp: health?.window?.current_start_timestamp,
+      health_end_timestamp: health?.window?.current_end_timestamp,
+      baseline_start_timestamp: health?.window?.baseline_start_timestamp,
+    })
+  )
+  const [layers, setLayers] = useState([])
+  const [display, setDisplay] = useState({
+    axis: 'models',
+    tokens: false,
+    sort: 'calls',
+  })
+  const [query, setQuery] = useState('')
+  useEffect(() => {
+    if (query.trim() === (scope.get('q') || '')) return
+    const timer = setTimeout(
+      () => setScope(paramsWith(scope, { q: query.trim() })),
+      260
+    )
+    return () => clearTimeout(timer)
+  }, [scope, query])
+  function reset() {
+    setQuery('')
+    setDisplay({ axis: 'models', tokens: false, sort: 'calls' })
+    setScope(
+      new URLSearchParams(
+        'minutes=1440&model_dimension=requested&traffic_source=relay&data_origin=live'
+      )
+    )
+  }
+  const change = (fields) => setScope(paramsWith(scope, fields))
+  const open = (layer) => {
+    const source = document.activeElement
+    setLayers((stack) => [...stack, { ...layer, source }])
+  }
+  const ctx = { Button, t, load, open }
+  const period = scope.get('minutes') || ''
+  const pending = query.trim() !== (scope.get('q') || '')
+  return (
+    <div className='ci-root ci-overview'>
+      <div>
+        <div className='ci-line ci-panel ci-filters'>
+          <input
+            type='search'
+            aria-label={t('Search')}
+            placeholder={t('Search models, channels or groups')}
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+          <select
+            aria-label={t('Time range')}
+            value={period}
+            onChange={(e) =>
+              change({
+                minutes: e.target.value,
+                start_timestamp: null,
+                end_timestamp: null,
+              })
+            }
+          >
+            {!period && <option value=''>{t('Custom')}</option>}
+            <option value='60'>{t('Last hour')}</option>
+            <option value='360'>{t('Last 6 hours')}</option>
+            <option value='1440'>{t('Last 24 hours')}</option>
+            <option value='10080'>{t('Last 7 days')}</option>
+          </select>
+          <select
+            aria-label={t('Group')}
+            value={scope.get('groups') || ''}
+            onChange={(e) => change({ groups: e.target.value })}
+          >
+            <option value=''>{t('All groups')}</option>
+            {options?.groups?.map((group) => (
+              <option key={group.code} value={group.code}>
+                {group.name}
+              </option>
+            ))}
+          </select>
+          <select
+            aria-label={t('Channel')}
+            value={scope.get('channel_ids') || ''}
+            onChange={(e) => change({ channel_ids: e.target.value })}
+          >
+            <option value=''>{t('All channels')}</option>
+            {options?.channels?.map((item) => (
+              <option key={item.channel_id} value={item.channel_id}>
+                {channel(item)}
+              </option>
+            ))}
+          </select>
+          <select
+            aria-label={t('Response type')}
+            value={scope.get('stream') || ''}
+            onChange={(e) => change({ stream: e.target.value })}
+          >
+            <option value=''>{t('All response types')}</option>
+            <option value='true'>{t('Streaming')}</option>
+            <option value='false'>{t('Non-streaming')}</option>
+          </select>
+          <select
+            aria-label={t('Model dimension')}
+            value={scope.get('model_dimension')}
+            onChange={(e) => change({ model_dimension: e.target.value })}
+          >
+            <option value='requested'>{t('Requested model')}</option>
+            <option value='upstream'>{t('Upstream model')}</option>
+          </select>
+          {scope.has('health_level') && (
+            <Button onClick={() => change(clearHealth)}>
+              {t(healthLabels[scope.get('health_level')])} ×
+            </Button>
+          )}
+          <Button onClick={reset}>{t('Reset')}</Button>
+        </div>
+        {pending ? (
+          <div className='ci-panel ci-line' role='status'>
+            {t('Loading')}
+          </div>
+        ) : (
+          <OverviewPanel
+            key={`${scope}-${refreshKey}`}
+            ctx={ctx}
+            base={scope}
+            onStatus={onStatus}
+            display={display}
+            onDisplay={setDisplay}
+          />
+        )}
+      </div>
+      {layers.length > 0 && (
+        <ImpactDialog
+          layers={layers}
+          t={t}
+          Button={Button}
+          close={() => setLayers([])}
+          back={() => setLayers(layers.slice(0, -1))}
+        >
+          {layers.map((layer, i) => (
+            <div
+              className='ci-body'
+              key={`${layer.kind}-${layer.base}`}
+              hidden={i !== layers.length - 1}
+            >
+              <OverviewLayer ctx={ctx} layer={layer} />
+            </div>
+          ))}
+        </ImpactDialog>
+      )}
+    </div>
+  )
+}
+
+function OverviewLayer({ ctx, layer }) {
+  switch (layer.kind) {
+    case 'usage':
+      return <ExactUsage row={layer.row} t={ctx.t} />
+    case 'single':
+      return <CombinationDetail ctx={ctx} {...layer} />
+    case 'samples':
+    case 'series':
+      return (
+        <Report
+          {...ctx}
+          tab='models'
+          base={layer.base}
+          initial={layer.kind}
+          kind={layer.kind === 'samples' ? 'samples' : 'detail'}
+        />
+      )
+    default:
+      return <OverviewPanel ctx={ctx} {...layer} />
+  }
+}
+
+function OverviewPanel({
+  ctx,
+  base,
+  kind = 'main',
+  parent,
+  onStatus,
+  display,
+  onDisplay,
+}) {
+  const { t, Button, load, open } = ctx
+  const main = kind === 'main'
+  const attention = kind === 'attention'
+  const choices = main
+    ? overviewAxes
+    : [...overviewAxes.filter((key) => key !== parent), 'records']
+  const initialAxis = parent === 'groups' ? 'models' : 'groups'
+  const [local, setLocal] = useState({
+    axis: kind === 'compare' ? initialAxis : kind,
+    tokens: false,
+    sort: 'calls',
+  })
+  const { axis, tokens, sort } = display || local
+  const setDisplay = onDisplay || setLocal
+  const [page, setPage] = useState(1)
+  const [locked, pin] = useState(null)
+  const params = paramsWith(locked || base, {
+    view: 'overview',
+    axis,
+    sort_by: sort,
+    page,
+    page_size: main ? 30 : 10,
+  })
+  const { data, error, retry, loading } = useReport(load, params)
+  useEffect(() => {
+    onStatus?.({
+      loading,
+      error: error || '',
+      meta: data?.meta || null,
+      empty: data?.total === 0,
+    })
+  }, [onStatus, loading, error, data])
+  const frozen =
+    data &&
+    paramsWith(base, {
+      locked: 1,
+      minutes: null,
+      start_timestamp: data.start_timestamp,
+      end_timestamp: data.end_timestamp,
+    })
+  function update(nextPage, nextAxis = axis, nextSort = sort) {
+    if (!locked && frozen) pin(frozen)
+    setPage(nextPage)
+    setDisplay({ axis: nextAxis, sort: nextSort, tokens })
+  }
+  const row = data?.summary
+  const window = data?.health_window
+  return (
+    <section className='ci-panel' aria-busy={loading}>
+      {data && (
+        <>
+          <div className='ci-line'>
+            <b>
+              {t('Groups')} {num(row.group_count)} · {t('Models')}{' '}
+              {num(row.models)} · {t('Channels')} {num(row.channels)}
+            </b>
+            {attention ? (
+              <strong>
+                {t('Abnormal')} {num(row.abnormal)}
+              </strong>
+            ) : (
+              <button
+                type='button'
+                className='ci-attention'
+                disabled={!row.attention}
+                onClick={() =>
+                  open({
+                    kind: 'attention',
+                    base: frozen,
+                    title: t('Needs attention'),
+                  })
+                }
+              >
+                {t('Needs attention')} {num(row.attention)}
+              </button>
+            )}
+          </div>
+          <div className='ci-line ci-period'>
+            <small>
+              {t('Time range')} · {stamp(data.start_timestamp)} –{' '}
+              {stamp(data.end_timestamp)}
+            </small>
+            <small>
+              {t('Health window')} · {stamp(window.current_start_timestamp)} –{' '}
+              {stamp(window.current_end_timestamp)}
+            </small>
+          </div>
+          {!attention && data.total > 0 && (
+            <>
+              <Summary data={data} t={t} timing={row.streaming} />
+              <div className='ci-summary-usage'>
+                <CacheUsage row={row} t={t} wide />
+                <button
+                  className='ci-link'
+                  type='button'
+                  onClick={() =>
+                    open({
+                      kind: 'usage',
+                      title: t('Usage details'),
+                      base: frozen,
+                      row,
+                    })
+                  }
+                >
+                  {t('Usage details')}
+                </button>
+              </div>
+            </>
+          )}
+        </>
+      )}
+      {(main || kind === 'compare') && (
+        <div className='ci-line ci-tools'>
+          <div className='ci-segment' role='group' aria-label={t('Compare by')}>
+            {choices.map((key) => (
+              <button
+                type='button'
+                key={key}
+                aria-pressed={axis === key}
+                onClick={() => update(1, key)}
+              >
+                {t(axes[key] || 'Individual records')}
+              </button>
+            ))}
+          </div>
+          <div className='ci-segment' role='group' aria-label={t('Metrics')}>
+            <button
+              type='button'
+              aria-pressed={!tokens}
+              onClick={() => setDisplay({ axis, sort, tokens: false })}
+            >
+              {t('Performance view')}
+            </button>
+            <button
+              type='button'
+              aria-pressed={tokens}
+              onClick={() => setDisplay({ axis, sort, tokens: true })}
+            >
+              {t('Token usage')}
+            </button>
+          </div>
+          <select
+            aria-label={t('Sort')}
+            value={sort}
+            onChange={(e) => update(1, axis, e.target.value)}
+          >
+            {Object.entries(overviewSorts).map(([key, label]) => (
+              <option key={key} value={key}>
+                {t(label)}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+      {error && (
+        <div className='ci-line' role='alert'>
+          {translatedError(error, t)}
+          <Button onClick={retry}>{t('Retry')}</Button>
+        </div>
+      )}
+      {loading && (
+        <div className='ci-line' role='status'>
+          {t('Loading')}
+        </div>
+      )}
+      {data && (
+        <>
+          {data.items.length ? (
+            <OverviewTable
+              {...{ data, axis, tokens, ctx, main }}
+              base={frozen}
+            />
+          ) : (
+            <div className='ci-line'>{t('No matching records')}</div>
+          )}
+          <Pager ctx={ctx} data={data} onPage={update} />
+          {main && row.streaming && !tokens && (
+            <small className='ci-line'>{t('Streaming timing only')}</small>
+          )}
+        </>
+      )}
+    </section>
+  )
+}
+
+function OverviewTable({ data, axis, tokens, ctx, main, base }) {
+  const { t, open } = ctx
+  const [media] = useState(() => window.matchMedia?.('(max-width: 700px)'))
+  const [narrow, setNarrow] = useState(!!media?.matches)
+  useEffect(() => {
+    const resize = () => setNarrow(media.matches)
+    media?.addEventListener?.('change', resize)
+    return () => media?.removeEventListener?.('change', resize)
+  }, [media])
+  const streaming = data.summary.streaming
+  const attention = axis === 'attention'
+  const records = attention || axis === 'records'
+  const headers = [t(axes[axis] || 'Model')]
+  const volume = `${t('Input')} / ${t('Output')}`
+  const cache = t('Cache read · ratio')
+  if (attention) {
+    headers.push(t('Channel'), t('Reason'), t('Details'))
+  } else if (tokens) {
+    headers.push(
+      volume,
+      cache,
+      t('Cache write'),
+      t('Paired input'),
+      t('Coverage')
+    )
+  } else {
+    headers.push(
+      `${t('Failures')} / ${t('Eligible attempts')}`,
+      t('Failure rate')
+    )
+    if (streaming && !narrow) {
+      headers.push(`${t('First-token wait')} · ${t('Seconds')}`)
+    }
+    if (streaming) headers.push(`${t('Output speed')} · token/s`)
+    else headers.push(`${t('Average total duration')} · ${t('Seconds')}`)
+    headers.push(volume, cache, t('Needs attention'))
+  }
+  return (
+    <Grid headers={headers}>
+      {data.items.map((row) => {
+        const title =
+          { groups: row.group_name, channels: channel(row) }[axis] ||
+          row.model_name ||
+          t('Unknown')
+        const mode = t(row.stream ? 'Streaming' : 'Non-streaming')
+        const subtitle = records
+          ? `${row.group_name || t('Unknown')} · ${mode}`
+          : [
+              axis !== 'groups' && `${t('Groups')} ${num(row.group_count)}`,
+              axis !== 'models' && `${t('Models')} ${num(row.models)}`,
+              axis !== 'channels' && `${t('Channels')} ${num(row.channels)}`,
+            ]
+              .filter(Boolean)
+              .join(' · ')
+        const selected = new URLSearchParams(base)
+        if (records || axis === 'groups') {
+          selected.set('group_key', row.group_key)
+        }
+        if (records || axis === 'models') {
+          selected.set(`${data.model_dimension}_model_hashes`, row.model_hash)
+        }
+        if (records || axis === 'channels') {
+          selected.set('channel_ids', row.channel_id)
+        }
+        if (records) selected.set('stream', row.stream)
+        const eligible =
+          (!(records || axis === 'groups') || !!row.group_key) &&
+          (!(records || axis === 'models') || hash(row.model_hash))
+        const next = main ? 'compare' : 'records'
+        const detail = () =>
+          open({
+            kind: records ? 'single' : next,
+            base: selected,
+            title: records ? `${title} · ${channel(row)}` : title,
+            parent: axis,
+            row,
+            data,
+            eligible,
+          })
+        const usage = (
+          <td>
+            <button
+              className='ci-link'
+              type='button'
+              onClick={() =>
+                open({
+                  kind: 'usage',
+                  title: `${title} · ${t('Usage details')}`,
+                  base: selected,
+                  row,
+                })
+              }
+            >
+              <TokenCount value={row.cache_input} /> /{' '}
+              <TokenCount value={row.cache_output} />
+            </button>
+          </td>
+        )
+        const read = (
+          <td>
+            <span className='ci-cache-read'>
+              <TokenCount value={row.cache_read} />
+              <CacheBadge row={row} t={t} />
+            </span>
+          </td>
+        )
+        return (
+          <tr
+            key={row.key}
+            onClick={(e) => {
+              if (!e.target.closest('button') && (eligible || records)) {
+                e.currentTarget
+                  .querySelector('button')
+                  ?.focus({ preventScroll: true })
+                detail()
+              }
+            }}
+          >
+            <td>
+              <button
+                className='ci-link'
+                type='button'
+                disabled={!eligible && !records}
+                onClick={detail}
+              >
+                {records && !attention
+                  ? `${title} · ${channel(row)}`
+                  : title || t('Unknown')}
+              </button>
+              <small>{subtitle}</small>
+              {narrow && row.streaming && !tokens && !attention && (
+                <div className='ci-inline-first'>
+                  <small>
+                    {t('First-token wait')} · {t('Seconds')}
+                  </small>
+                  <Metric field='ttft' row={row} data={data} t={t} />
+                </div>
+              )}
+            </td>
+            {attention && (
+              <>
+                <td>{channel(row)}</td>
+                <td>
+                  <Evidence row={row} t={t} />
+                </td>
+                <td>
+                  <button className='ci-link' type='button' onClick={detail}>
+                    {t('Details')}
+                  </button>
+                </td>
+              </>
+            )}
+            {tokens && (
+              <>
+                {usage}
+                {read}
+                <td>
+                  <TokenCount value={row.cache_write} />
+                </td>
+                <td>
+                  <TokenCount value={row.cache_paired_input} />
+                </td>
+                <td>
+                  {num(row.cache_pair_count)} / {num(row.cache_usage_count)}
+                </td>
+              </>
+            )}
+            {!attention && !tokens && (
+              <>
+                <td>
+                  {num(row.failures)} / {num(row.calls)}
+                </td>
+                <td>
+                  <Metric field='rate' row={row} data={data} t={t} />
+                </td>
+                {row.streaming ? (
+                  <>
+                    {!narrow && (
+                      <td>
+                        <Metric field='ttft' row={row} data={data} t={t} />
+                      </td>
+                    )}
+                    <td>
+                      <Metric field='speed' row={row} data={data} t={t} />
+                    </td>
+                  </>
+                ) : (
+                  <td
+                    className='ci-duration'
+                    colSpan={streaming && !narrow ? 2 : 1}
+                  >
+                    {streaming && (
+                      <small>
+                        {t('Average total duration')} · {t('Seconds')}
+                      </small>
+                    )}
+                    {row.duration?.toFixed(2) ?? '—'}
+                  </td>
+                )}
+                {usage}
+                {read}
+                <td>
+                  {row.attention > 0 ? (
+                    <button
+                      type='button'
+                      className={
+                        row.abnormal
+                          ? 'ci-attention ci-critical'
+                          : 'ci-attention'
+                      }
+                      aria-label={`${title} · ${t('Needs attention')} ${row.attention}`}
+                      disabled={!eligible && !records}
+                      onClick={
+                        records
+                          ? detail
+                          : () =>
+                              open({
+                                kind: 'attention',
+                                title: `${title} · ${t('Needs attention')}`,
+                                base: selected,
+                              })
+                      }
+                    >
+                      {num(row.attention)}
+                    </button>
+                  ) : (
+                    '—'
+                  )}
+                </td>
+              </>
+            )}
+          </tr>
+        )
+      })}
+    </Grid>
+  )
+}
+
+function Evidence({ row, t }) {
+  return (
+    <div className='ci-evidence'>
+      <b>{t(healthLabels[row.health_level] || 'Unknown')}</b>
+      {row.health_reasons?.map((reason) => {
+        const quality = reason.metric === 'quality_success_rate'
+        const speed = reason.metric === 'stream_tps'
+        const value = (n) => {
+          if (quality) return pct(n)
+          if (!Number.isFinite(n)) return '—'
+          return `${n.toFixed(2)} ${speed ? 'token/s' : 'ms'}`
+        }
+        const metric = {
+          quality_success_rate: 'Success rate',
+          stream_tps: 'Output speed',
+          ttft: 'First-token wait',
+        }[reason.metric]
+        const threshold = {
+          quality_success_rate: `< ${pct(reason.threshold)}`,
+          stream_tps: `↓ ${pct(reason.threshold)}`,
+          ttft: `≥ ${reason.threshold}× · ≥ ${reason.minimum_current_value} ms`,
+        }[reason.metric]
+        return (
+          <div key={reason.metric}>
+            {t(metric || 'Unknown')} · {value(reason.current_value)}
+            {!quality && (
+              <small>
+                {t('Baseline')} {value(reason.baseline_value)} ·{' '}
+                {num(reason.baseline_samples)} · {pct(reason.baseline_coverage)}
+              </small>
+            )}
+            <small>
+              {t('Effective samples')} {num(reason.current_samples)} ·{' '}
+              {pct(reason.current_coverage)}
+            </small>
+            {reason.threshold != null && (
+              <small>
+                {t('Threshold')} {threshold}
+              </small>
+            )}
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
+function ExactUsage({ row, t }) {
+  return (
+    <div className='ci-panel ci-exact'>
+      {Object.entries({
+        cache_input: 'Input',
+        cache_output: 'Output',
+        cache_read: 'Cache read',
+        cache_write: 'Cache write',
+        cache_paired_input: 'Paired input',
+      }).map(([key, label]) => (
+        <div key={key}>
+          <small>{t(label)}</small>
+          <strong>
+            <TokenCount value={row[key]} />
+          </strong>{' '}
+          {key === 'cache_read' && <CacheBadge row={row} t={t} />}
+          {row[key] >= 1000 && <small>{num(row[key])}</small>}
+        </div>
+      ))}
+      <div>
+        <small>{t('Paired reads / usage records')}</small>
+        <strong>
+          {num(row.cache_pair_count)} / {num(row.cache_usage_count)}
+        </strong>
+      </div>
+    </div>
+  )
+}
+
+function CombinationDetail({ ctx, row, data, base, eligible }) {
+  const { Button, t, open } = ctx
+  const window = data.health_window
+  const exact = paramsWith(base, { q: null, ...clearHealth, detail: 1 })
+  return (
+    <>
+      <div className='ci-line'>
+        <b>
+          {row.group_name || t('Unknown')} ·{' '}
+          {t(row.stream ? 'Streaming' : 'Non-streaming')}
+        </b>
+      </div>
+      <section className='ci-panel ci-line'>
+        <div>
+          <small>
+            {t('Health window')} · {stamp(window.current_start_timestamp)} –{' '}
+            {stamp(window.current_end_timestamp)}
+          </small>
+          {window.baseline_start_timestamp && (
+            <small>
+              {t('Baseline')} · {stamp(window.baseline_start_timestamp)} –{' '}
+              {stamp(window.baseline_end_timestamp)}
+            </small>
+          )}
+        </div>
+        <Evidence row={row} t={t} />
+      </section>
+      <div className='ci-line'>
+        <b>
+          {t('Time range')} · {stamp(data.start_timestamp)} –{' '}
+          {stamp(data.end_timestamp)}
+        </b>
+      </div>
+      <Summary data={{ ...data, summary: row }} t={t} timing={row.stream} />
+      <ExactUsage row={row} t={t} />
+      <div className='ci-line'>
+        {eligible ? (
+          <>
+            <Button
+              onClick={() =>
+                open({ kind: 'series', title: t('Trend'), base: exact })
+              }
+            >
+              {t('Trend')}
+            </Button>
+            <Button
+              onClick={() =>
+                open({ kind: 'samples', title: t('Raw failures'), base: exact })
+              }
+            >
+              {t('Raw failures')}
+            </Button>
+          </>
+        ) : (
+          t('Unknown identity')
+        )}
+      </div>
+    </>
+  )
+}
+
 function ImpactDialog({ layers, close, back, children, t, Button }) {
   const ref = useRef(null)
   const previous = useRef(null)
   const current = layers.at(-1)
+  const origin = layers[0].source
   useEffect(() => {
     const priorBodyOverflow = document.body.style.overflow
     document.body.style.overflow = 'hidden'
-    const origin = document.activeElement,
-      root = ref.current.closest('.ci-root'),
+    const root = ref.current.closest('.ci-root'),
       siblings = []
     let scrollNode = root.parentElement
     while (scrollNode && scrollNode !== document.body) {
@@ -1503,12 +2291,12 @@ function ImpactDialog({ layers, close, back, children, t, Button }) {
       }
       origin?.focus({ preventScroll: true })
     }
-  }, [])
+  }, [origin])
   useEffect(() => {
     const source = previous.current?.source
     if (
       source?.isConnected &&
-      source.getClientRects().length &&
+      !source.closest('[hidden]') &&
       ref.current.contains(source)
     ) {
       source.focus({ preventScroll: true })
@@ -1561,7 +2349,17 @@ function ImpactDialog({ layers, close, back, children, t, Button }) {
   )
 }
 
-export function ImpactExplorer({ tab, params, range, Button, load, onStatus }) {
+export function ImpactExplorer({
+  tab,
+  params,
+  range,
+  Button,
+  load,
+  onStatus,
+  options,
+  health,
+  refreshKey,
+}) {
   const { t } = useTranslation()
   const [base] = useState(() => {
     const p = new URLSearchParams(params)
@@ -1581,8 +2379,16 @@ export function ImpactExplorer({ tab, params, range, Button, load, onStatus }) {
   const [minutes, setMinutes] = useState(15)
   const [layers, setLayers] = useState([])
   const speed = tab === 'speed'
+  if (tab === 'models') {
+    return (
+      <ModelOverview
+        {...{ base, Button, t, load, options, health, onStatus, refreshKey }}
+      />
+    )
+  }
   const selected = paramsWith(base, { model_dimension: dimension })
   if (speed) {
+    selected.set('stream', 'true')
     selected.delete('start_timestamp')
     selected.delete('end_timestamp')
     selected.set('minutes', minutes)
@@ -1629,7 +2435,6 @@ export function ImpactExplorer({ tab, params, range, Button, load, onStatus }) {
   const shared = { tab, Button, t, load, open, onStatus }
   const initial =
     {
-      models: 'models',
       errors: 'errors',
       failures: 'samples',
       operations: 'windows',

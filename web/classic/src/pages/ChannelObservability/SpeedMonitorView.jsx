@@ -418,7 +418,7 @@ const SpeedMonitorView = ({ onConfigSaved }) => {
       title: t('输出速度'),
       dataIndex: 'stream_tps',
       render: (_, row) => {
-        const value = row.stream ? row.stream_tps : row.nonstream_tps;
+        const value = row.stream_tps;
         const tone = metricTone(
           value,
           'speed',
@@ -438,9 +438,7 @@ const SpeedMonitorView = ({ onConfigSaved }) => {
         return (
           <div>
             <div className={`csm-value csm-${tone}`}>
-              {value == null
-                ? '—'
-                : `${Number(value).toFixed(1)} ${row.stream ? 'token/s' : t('token/s · end-to-end')}`}
+              {value == null ? '—' : `${Number(value).toFixed(1)} token/s`}
             </div>
             <div className='csm-bar'>
               <span
@@ -610,7 +608,7 @@ const SpeedMonitorView = ({ onConfigSaved }) => {
         {!error && !configError && (
           <Table
             columns={columns}
-            dataSource={data?.items || []}
+            dataSource={data?.items?.filter((item) => item.stream) || []}
             rowKey={(row) =>
               `${row.group}-${row.model_hash}-${row.channel_id}-${row.stream}`
             }

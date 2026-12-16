@@ -506,6 +506,8 @@ func getChannelSpeedMonitorData(ctx context.Context, page, pageSize, windowMinut
 		return dto.ChannelSpeedMonitorResponse{}, errors.New("channel speed monitor window unavailable")
 	}
 	query, display := channelSpeedMonitorMetaQuery(windowStart, stableEnd, settings)
+	stream := true
+	display.Stream = &stream
 	meta, err := channelAnalyticsMeta(query, display, false)
 	if err != nil {
 		return dto.ChannelSpeedMonitorResponse{}, err
@@ -682,7 +684,7 @@ func getChannelSpeedMonitorData(ctx context.Context, page, pageSize, windowMinut
 			ChannelObservabilityIdentity: identity, GroupId: byHash[channelmetrics.SHA256String(row.GroupCode)],
 			ChannelId: row.ChannelID, ChannelName: performance.ChannelName, ChannelType: row.ChannelType,
 			ChannelTypeName: constant.GetChannelTypeName(row.ChannelType), Stream: row.Stream,
-			OutputTokens: row.GenerationTokens, SpeedFresh: speedFresh, TTFTFresh: ttftFresh, StreamTps: performance.StreamTps, NonstreamTps: performance.NonstreamTps,
+			OutputTokens: row.GenerationTokens, SpeedFresh: speedFresh, TTFTFresh: ttftFresh, StreamTps: performance.StreamTps,
 			GenerationSampleCount: row.GenerationSamples, GenerationCandidateCount: row.Candidates,
 			GenerationDurationMs: row.GenerationMs, AvgTtftMs: performance.AvgTtftMs, TtftSampleCount: row.RealTtftSamples,
 			SpeedSampleSufficient: reliable && speedFresh && row.GenerationSamples >= int64(config.AlertMinimumSamples) && row.GenerationMs > 0,

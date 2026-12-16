@@ -12,6 +12,325 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestChannelOverviewAliasPreservesOriginalHealthBeforePaging(t *testing.T) {
+	installChannelMetricTestRuntime(t)
+	db := setupChannelAnalyticsTestDB(t)
+	require.NoError(t, db.AutoMigrate(&model.Group{}, &model.GroupAlias{}, &model.AutoGroupMember{}, &model.ChannelSpeedMonitorConfig{}))
+	require.NoError(t, model.EnsureChannelSpeedMonitorConfig())
+	end := time.Now().Unix()/300*300 - 600
+	group := model.Group{Code: "current", Name: "企业组", CreatedTime: end - 172800}
+	require.NoError(t, db.Create(&group).Error)
+	require.NoError(t, db.Create(&model.GroupAlias{GroupId: group.Id, Alias: "former", CreatedAt: end - 172800}).Error)
+	require.NoError(t, db.Create(&model.Channel{Id: 7, Name: "渠道甲", Key: "fixture", Type: 1}).Error)
+	for _, sample := range []struct {
+		code             string
+		attempts, ok     int64
+		output, duration int64
+	}{
+		{"former", 100, 80, 240, 2000},
+		{"current", 900, 900, 360, 8000},
+	} {
+		row := channelAnalyticsTestBucket(end-300, sample.code, "channel_attempt", "success", sample.attempts, sample.ok)
+		row.ChannelPresent, row.ChannelId, row.ChannelType, row.Stream = true, 7, 1, true
+		row.Group, row.GroupHash = sample.code, channelmetrics.SHA256String(sample.code)
+		row.RequestedModelPresent, row.RequestedModel, row.RequestedModelHash = true, "alpha", channelmetrics.SHA256String("alpha")
+		row.QualityEligibleCount, row.QualitySuccessCount, row.ObservabilityV2Count = sample.attempts, sample.ok, sample.attempts
+		row.CacheUsageOutput, row.CacheUsageOutputCount, row.UsageSampleCount = sample.output, sample.ok, sample.ok
+		row.GenerationCandidateCount, row.GenerationSampleCount = sample.ok, sample.ok
+		row.GenerationOutputTokens, row.GenerationDurationMs = sample.output, sample.duration
+		row.RealTtftCount, row.RealTtftSumMs = sample.ok, sample.ok*500
+		require.NoError(t, db.Create(&row).Error)
+		baseline := row
+		baseline.Id, baseline.BucketTs = 0, end-2100
+		baseline.EventCount, baseline.SuccessCount, baseline.ObservabilityV2Count = 100, 100, 100
+		baseline.QualityEligibleCount, baseline.QualitySuccessCount = 100, 100
+		baseline.GenerationCandidateCount, baseline.GenerationSampleCount = 100, 100
+		baseline.GenerationOutputTokens, baseline.GenerationDurationMs = 450, 10000
+		baseline.RealTtftCount, baseline.RealTtftSumMs = 100, 50000
+		require.NoError(t, db.Create(&baseline).Error)
+	}
+	query, err := ParseChannelObservabilityQuery(url.Values{"end_timestamp": {strconv.FormatInt(end, 10)}, "data_origin": {"live"}}, ChannelObservabilityHealth)
+	require.NoError(t, err)
+	health, err := GetChannelHealthOverview(query)
+	require.NoError(t, err)
+	require.Len(t, health.Items, 1)
+	require.Equal(t, "abnormal", health.Items[0].HealthLevel)
+	performance, err := GetChannelModelPerformance(query)
+	require.NoError(t, err)
+	require.Len(t, performance.Items, 2)
+	levels := map[string]string{}
+	for _, item := range performance.Items {
+		require.Len(t, item.Channels, 1)
+		levels[item.Group] = item.Channels[0].HealthLevel
+	}
+	assert.Equal(t, map[string]string{"former": "abnormal", "current": "normal"}, levels)
+	read := func(axis string, source bool, page int) impactResult {
+		t.Helper()
+		params := url.Values{
+			"view": {"overview"}, "axis": {axis}, "locked": {"1"}, "page": {strconv.Itoa(page)}, "page_size": {"1"},
+			"channel_ids": {"7"}, "data_origin": {"live"}, "start_timestamp": {strconv.FormatInt(end-300, 10)}, "end_timestamp": {strconv.FormatInt(end, 10)},
+		}
+		if source {
+			params.Set("groups", "current")
+			params.Set("health_level", health.Items[0].HealthLevel)
+			params.Set("health_start_timestamp", strconv.FormatInt(health.HealthWindow.CurrentStart, 10))
+			params.Set("health_end_timestamp", strconv.FormatInt(health.HealthWindow.CurrentEnd, 10))
+			params.Set("baseline_start_timestamp", strconv.FormatInt(health.HealthWindow.BaselineStart, 10))
+		}
+		q, err := ParseChannelObservabilityQuery(params, ChannelObservabilityImpact)
+		require.NoError(t, err)
+		response, err := GetChannelImpact(q)
+		require.NoError(t, err)
+		return response.(impactResult)
+	}
+	for _, source := range []bool{true, false} {
+		result := read("attention", source, 1)
+		require.Len(t, result.Items, 1)
+		assert.EqualValues(t, 1, result.Total)
+		assert.Equal(t, 1, result.Summary.Attention)
+		assert.Equal(t, 1, result.Summary.Abnormal)
+		item := result.Items[0]
+		assert.Equal(t, "企业组", item.GroupName)
+		assert.Equal(t, "alpha", item.ModelName)
+		assert.Equal(t, 7, item.ChannelID)
+		assert.Equal(t, "abnormal", item.HealthLevel)
+		require.Len(t, item.HealthReasons, 1)
+		assert.Equal(t, "quality_success_rate_low", item.HealthReasons[0].Code)
+		assert.EqualValues(t, 100, item.HealthReasons[0].CurrentSamples)
+		require.NotNil(t, item.HealthReasons[0].CurrentValue)
+		assert.InDelta(t, 0.8, *item.HealthReasons[0].CurrentValue, 1e-8)
+		assert.EqualValues(t, 1000, item.Calls)
+		assert.EqualValues(t, 20, item.Failures)
+		require.NotNil(t, item.Rate)
+		assert.InDelta(t, 0.02, *item.Rate, 1e-8)
+		require.NotNil(t, item.CacheOutput)
+		assert.EqualValues(t, 600, *item.CacheOutput)
+		require.NotNil(t, item.Speed)
+		assert.Equal(t, 60.0, *item.Speed)
+	}
+	next := read("attention", true, 2)
+	assert.Empty(t, next.Items)
+	assert.EqualValues(t, 1, next.Total)
+	assert.EqualValues(t, 1000, next.Summary.Calls)
+	assert.Equal(t, 1, read("models", false, 1).Summary.Attention)
+}
+
+func TestChannelOverviewHealthDrillKeepsCurrentEvidenceAndYesterdayUsage(t *testing.T) {
+	installChannelMetricTestRuntime(t)
+	db := setupChannelAnalyticsTestDB(t)
+	require.NoError(t, db.AutoMigrate(&model.Group{}, &model.GroupAlias{}, &model.AutoGroupMember{}, &model.ChannelSpeedMonitorConfig{}))
+	require.NoError(t, model.EnsureChannelSpeedMonitorConfig())
+	end := time.Now().Unix()/300*300 - 600
+	yesterday := end - 86400
+	require.NoError(t, db.Create(&model.Group{Code: "vip", Name: "企业组", CreatedTime: yesterday - 86400}).Error)
+	require.NoError(t, db.Create(&model.Channel{Id: 7, Name: "渠道甲", Key: "fixture", Type: 1}).Error)
+	for _, sample := range []struct {
+		model string
+		at    int64
+		n, ok int64
+	}{
+		{"alpha", yesterday, 200, 200},
+		{"alpha", end - 300, 100, 80},
+		{"new", end - 300, 50, 30},
+		{"old", yesterday, 600, 300},
+	} {
+		row := channelAnalyticsTestBucket(sample.at, sample.model+strconv.FormatInt(sample.at, 10), "channel_attempt", "success", sample.n, sample.ok)
+		row.ChannelPresent, row.ChannelId, row.ChannelType = true, 7, 1
+		row.Group, row.GroupHash = "vip", channelmetrics.SHA256String("vip")
+		row.RequestedModelPresent, row.RequestedModel, row.RequestedModelHash = true, sample.model, channelmetrics.SHA256String(sample.model)
+		row.QualityEligibleCount, row.QualitySuccessCount, row.ObservabilityV2Count = sample.n, sample.ok, sample.n
+		row.CacheUsageOutput, row.CacheUsageOutputCount, row.UsageSampleCount = sample.ok*5, sample.ok, sample.ok
+		require.NoError(t, db.Create(&row).Error)
+	}
+	query, err := ParseChannelObservabilityQuery(url.Values{"end_timestamp": {strconv.FormatInt(end, 10)}, "data_origin": {"live"}}, ChannelObservabilityHealth)
+	require.NoError(t, err)
+	health, err := GetChannelHealthOverview(query)
+	require.NoError(t, err)
+	require.Len(t, health.Items, 1)
+	require.Equal(t, "abnormal", health.Items[0].HealthLevel)
+	params := url.Values{
+		"view": {"overview"}, "axis": {"attention"}, "locked": {"1"}, "health_level": {health.Items[0].HealthLevel},
+		"channel_ids": {"7"}, "groups": {"vip"}, "data_origin": {"live"}, "page_size": {"1"},
+		"start_timestamp": {strconv.FormatInt(yesterday, 10)}, "end_timestamp": {strconv.FormatInt(yesterday+300, 10)},
+		"health_start_timestamp":   {strconv.FormatInt(health.HealthWindow.CurrentStart, 10)},
+		"health_end_timestamp":     {strconv.FormatInt(health.HealthWindow.CurrentEnd, 10)},
+		"baseline_start_timestamp": {strconv.FormatInt(health.HealthWindow.BaselineStart, 10)},
+	}
+	for page, name := range []string{"alpha", "new"} {
+		params.Set("page", strconv.Itoa(page+1))
+		q, err := ParseChannelObservabilityQuery(params, ChannelObservabilityImpact)
+		require.NoError(t, err)
+		response, err := GetChannelImpact(q)
+		require.NoError(t, err)
+		result := response.(impactResult)
+		require.Equal(t, &health.HealthWindow, result.HealthWindow)
+		assert.Equal(t, yesterday, result.StartTimestamp)
+		assert.Equal(t, yesterday+300, result.EndTimestamp)
+		assert.EqualValues(t, 2, result.Total)
+		assert.EqualValues(t, 2, result.Summary.Attention)
+		assert.EqualValues(t, 200, result.Summary.Calls)
+		assert.Zero(t, result.Summary.Failures)
+		require.Len(t, result.Items, 1)
+		item := result.Items[0]
+		assert.Equal(t, name, item.ModelName)
+		assert.Equal(t, "企业组", item.GroupName)
+		assert.Equal(t, 7, item.ChannelID)
+		require.NotEmpty(t, item.HealthReasons)
+		require.NotNil(t, item.HealthReasons[0].CurrentValue)
+		assert.InDelta(t, []float64{0.8, 0.6}[page], *item.HealthReasons[0].CurrentValue, 1e-8)
+		if page == 0 {
+			require.NotNil(t, item.CacheOutput)
+			assert.EqualValues(t, 1000, *item.CacheOutput)
+		} else {
+			assert.Zero(t, item.Calls)
+			assert.Nil(t, item.CacheOutput)
+		}
+	}
+	params.Del("health_end_timestamp")
+	_, err = ParseChannelObservabilityQuery(params, ChannelObservabilityImpact)
+	assert.Error(t, err)
+}
+
+func TestChannelOverviewCombinesBeforePaging(t *testing.T) {
+	installChannelMetricTestRuntime(t)
+	db := setupChannelAnalyticsTestDB(t)
+	require.NoError(t, db.AutoMigrate(&model.Group{}, &model.GroupAlias{}, &model.AutoGroupMember{}, &model.ChannelSpeedMonitorConfig{}))
+	require.NoError(t, model.EnsureChannelSpeedMonitorConfig())
+	end := time.Now().Unix()/300*300 - 600
+	for code, name := range map[string]string{"vip": "企业组甲", "regular": "企业组乙"} {
+		group := model.Group{Code: code, Name: name, CreatedTime: end - 180000}
+		require.NoError(t, db.Create(&group).Error)
+		if code == "vip" {
+			require.NoError(t, db.Create(&model.GroupAlias{Alias: "former", GroupId: group.Id, CreatedAt: end - 86400}).Error)
+		}
+	}
+	for i, code := range []string{"vip", "regular", "vip"} {
+		name := []string{"alpha", "alpha", "beta"}[i]
+		n := []int64{100, 900, 950}[i]
+		ok := n - []int64{10, 9, 0}[i]
+		row := channelAnalyticsTestBucket(end-300, code+name, "channel_attempt", "success", n, ok)
+		row.ChannelPresent, row.ChannelId, row.ChannelType, row.Stream = true, 7+i, 1, i != 1
+		row.Group, row.GroupHash = code, channelmetrics.SHA256String(code)
+		row.RequestedModelPresent, row.RequestedModel, row.RequestedModelHash = true, name, channelmetrics.SHA256String(name)
+		row.QualityEligibleCount, row.QualitySuccessCount, row.ObservabilityV2Count = n, ok, n
+		row.UsageSampleCount, row.GenerationCandidateCount, row.GenerationSampleCount = ok, ok, 1
+		row.GenerationOutputTokens, row.GenerationDurationMs = int64(i+1)*40, 1000
+		row.CacheUsagePairCount, row.CacheUsagePairedRead, row.CacheUsagePairedInput = 1, int64(i+1)*10, n
+		row.LatencySumMs, row.LatencyCount = ok*2500, ok
+		row.OutputTokens = n
+		row.CacheUsageOutput, row.CacheUsageOutputCount = []int64{0, 900, 1500}[i], ok
+		row.UpstreamModelPresent, row.UpstreamModel, row.UpstreamModelHash = true, "shared", channelmetrics.SHA256String("shared")
+		require.NoError(t, db.Create(&row).Error)
+	}
+	read := func(axis, search string, extra ...url.Values) impactResult {
+		t.Helper()
+		params := url.Values{"view": {"overview"}, "axis": {axis}, "end_timestamp": {strconv.FormatInt(end, 10)}, "sort_by": {"calls"}, "page_size": {"1"}, "traffic_source": {"relay"}, "data_origin": {"live"}}
+		params.Set("start_timestamp", strconv.FormatInt(end-300, 10))
+		if search != "" {
+			params.Set("q", search)
+		}
+		for _, fields := range extra {
+			for key, value := range fields {
+				params[key] = value
+			}
+		}
+		q, err := ParseChannelObservabilityQuery(params, ChannelObservabilityImpact)
+		require.NoError(t, err)
+		response, err := GetChannelImpact(q)
+		require.NoError(t, err)
+		return response.(impactResult)
+	}
+	result := read("models", "")
+	require.Len(t, result.Items, 1)
+	assert.EqualValues(t, 2, result.Total)
+	assert.EqualValues(t, 1950, result.Summary.Calls)
+	alpha := result.Items[0]
+	assert.Equal(t, "alpha", alpha.ModelName)
+	assert.EqualValues(t, 1000, alpha.Calls)
+	require.NotNil(t, alpha.Rate)
+	assert.InDelta(t, 0.019, *alpha.Rate, 1e-8)
+	require.NotNil(t, alpha.CacheRatio)
+	assert.InDelta(t, 0.03, *alpha.CacheRatio, 1e-8)
+	require.NotNil(t, alpha.Speed)
+	assert.Equal(t, 40.0, *alpha.Speed)
+	assert.False(t, alpha.SpeedSampleSufficient)
+	assert.EqualValues(t, 1, alpha.Attention)
+	assert.EqualValues(t, 2, alpha.GroupCount)
+	byOutput := read("models", "", url.Values{"sort_by": {"output"}})
+	require.Len(t, byOutput.Items, 1)
+	assert.Equal(t, "beta", byOutput.Items[0].ModelName)
+	second := read("models", "", url.Values{"sort_by": {"output"}, "page": {"2"}})
+	require.Len(t, second.Items, 1)
+	assert.EqualValues(t, 1, second.Summary.Attention)
+	assert.Equal(t, "alpha", second.Items[0].ModelName)
+	upstream := read("models", "", url.Values{"model_dimension": {"upstream"}})
+	require.Len(t, upstream.Items, 1)
+	assert.EqualValues(t, 1, upstream.Total)
+	assert.EqualValues(t, 1950, upstream.Items[0].Calls)
+	byAttention := read("channels", "", url.Values{"sort_by": {"attention"}})
+	require.Len(t, byAttention.Items, 1)
+	assert.Equal(t, 7, byAttention.Items[0].ChannelID)
+	groups := read("groups", "alpha")
+	assert.EqualValues(t, 2, groups.Total)
+	require.Len(t, groups.Items, 1)
+	assert.Equal(t, "企业组乙", groups.Items[0].GroupName)
+	assert.Nil(t, groups.Items[0].Speed)
+	require.NotNil(t, groups.Items[0].Duration)
+	assert.Equal(t, 2.5, *groups.Items[0].Duration)
+	assert.EqualValues(t, 1, read("attention", "企业组").Total)
+	params := url.Values{"start_timestamp": {strconv.FormatInt(end-300, 10)}, "end_timestamp": {strconv.FormatInt(end, 10)}, "stream": {"false"}, "requested_model_hashes": {channelmetrics.SHA256String("alpha")}}
+	query, err := ParseChannelObservabilityQuery(params, ChannelObservabilityTrend)
+	require.NoError(t, err)
+	trend, err := GetChannelPerformanceTrend(query)
+	require.NoError(t, err)
+	require.Len(t, trend.Points, 1)
+	point := trend.Points[0]
+	assert.EqualValues(t, 900, point.OutputTokens)
+	assert.Nil(t, point.NonstreamTps)
+	assert.Nil(t, point.StreamTps)
+	assert.Zero(t, point.GenerationSampleCount)
+	assert.Zero(t, point.GenerationCandidateCount)
+	assert.False(t, point.SpeedRankEligible)
+	params.Del("stream")
+	params.Set("view", "groups")
+	params.Set("channel_ids", "8")
+	params.Set("data_origin", "live")
+	allModes, err := ParseChannelObservabilityQuery(params, ChannelObservabilityImpact)
+	require.NoError(t, err)
+	response, err := GetChannelImpact(allModes)
+	require.NoError(t, err)
+	summary := response.(impactResult).Summary
+	require.NotNil(t, summary.Duration)
+	assert.Equal(t, 2.5, *summary.Duration)
+	assert.Nil(t, summary.TTFT)
+	assert.Nil(t, summary.Speed)
+
+	var alias model.ChannelMetricBucket
+	require.NoError(t, db.Where("channel_id = ?", 7).First(&alias).Error)
+	alias.Id = 0
+	alias.Group, alias.GroupHash, alias.DimensionHash = "former", channelmetrics.SHA256String("former"), channelmetrics.SHA256String("alias")
+	require.NoError(t, db.Create(&alias).Error)
+	combined := read("attention", "企业组甲")
+	require.Len(t, combined.Items, 1)
+	assert.Equal(t, 1, combined.Summary.Attention)
+	require.Len(t, combined.Items[0].HealthReasons, 1)
+	assert.EqualValues(t, 100, combined.Items[0].HealthReasons[0].CurrentSamples)
+	assert.EqualValues(t, 200, combined.Items[0].Calls)
+	assert.Equal(t, "企业组甲", combined.Items[0].GroupName)
+	require.NoError(t, db.Model(&model.Group{}).Where("code = ?", "vip").Update("name", "企业组新名").Error)
+	filtered := read("records", "alpha", url.Values{"group_key": {combined.Items[0].GroupKey}, "channel_ids": {"7"}})
+	require.Len(t, filtered.Items, 1)
+	assert.Equal(t, "企业组新名", filtered.Items[0].GroupName)
+	assert.EqualValues(t, 200, filtered.Items[0].Calls)
+	alias.Id = 0
+	alias.Group, alias.GroupHash, alias.DimensionHash = "removed", channelmetrics.SHA256String("removed"), channelmetrics.SHA256String("removed-dimension")
+	require.NoError(t, db.Create(&alias).Error)
+	removed := read("groups", "removed")
+	require.Len(t, removed.Items, 1)
+	assert.Equal(t, alias.GroupHash, removed.Items[0].GroupKey)
+	assert.Equal(t, alias.Group, removed.Items[0].GroupName)
+}
+
 func TestChannelImpactShowsMeasuredTimingAtLowCoverage(t *testing.T) {
 	installChannelMetricTestRuntime(t)
 	database := setupChannelAnalyticsTestDB(t)

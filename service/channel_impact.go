@@ -16,6 +16,7 @@ import (
 )
 
 type impactOptions struct {
+	SourceHealth                            bool
 	Axis                                    string
 	Revision                                string
 	GroupKey                                string
@@ -34,6 +35,10 @@ func parseImpact(v url.Values, now int64) (ChannelObservabilityQuery, error) {
 	cutoff := ceilTimestamp(now-int64(settings.RetentionDays)*86400, bucket)
 	for key, values := range v {
 		switch key {
+		case "health_level", "health_start_timestamp", "health_end_timestamp", "baseline_start_timestamp":
+			if v.Get("view") != "overview" {
+				return q, invalidChannelAnalyticsQuery("unsupported filter")
+			}
 		case "view", "page", "page_size", "channel_page", "channel_page_size", "sort_by", "axis", "minutes", "start_timestamp", "end_timestamp", "monitor", "revision", "by_channel", "breakdown", "locked", "lock_end", "detail", "group_key", "groups", "model_dimension", "requested_model_hashes", "requested_models", "upstream_model_hashes", "upstream_models", "channel_ids", "channel_types", "granularity", "traffic_source", "data_origin", "stream", "issue_type", "fingerprint", "error_stage", "outcome", "classification", "q", "failure_owner", "client_status_codes", "upstream_status_codes", "metric_scope", "outcomes", "error_stages", "failure_owners", "status_scope":
 		default:
 			return q, invalidChannelAnalyticsQuery("unsupported filter")
@@ -51,11 +56,15 @@ func parseImpact(v url.Values, now int64) (ChannelObservabilityQuery, error) {
 	}
 	q.View = v.Get("view")
 	switch q.View {
-	case "groups", "models", "channels", "errors", "series", "windows", "samples", "error_series":
+	case "groups", "models", "channels", "errors", "series", "windows", "samples", "error_series", "overview":
 	default:
 		return q, invalidChannelAnalyticsQuery("invalid view")
 	}
 	switch v.Get("sort_by") {
+	case "output", "attention":
+		if q.View != "overview" {
+			return q, invalidChannelAnalyticsQuery("invalid sort")
+		}
 	case "", "count", "rate", "calls", "ttft", "speed", "recent":
 	default:
 		return q, invalidChannelAnalyticsQuery("invalid sort")
@@ -95,7 +104,15 @@ func parseImpact(v url.Values, now int64) (ChannelObservabilityQuery, error) {
 	if v.Has("lock_end") && q.View != "windows" {
 		return q, invalidChannelAnalyticsQuery("lock_end only supports windows")
 	}
-	if o.Axis != "" && (q.View != "errors" || o.Axis != "channels" && o.Axis != "models") {
+	if q.View == "overview" {
+		switch o.Axis {
+		case "":
+			o.Axis = "models"
+		case "models", "groups", "channels", "records", "attention":
+		default:
+			return q, invalidChannelAnalyticsQuery("invalid axis")
+		}
+	} else if o.Axis != "" && (q.View != "errors" || o.Axis != "channels" && o.Axis != "models") {
 		return q, invalidChannelAnalyticsQuery("invalid axis")
 	}
 	if o.ByChannel && q.View != "windows" || o.Breakdown && (q.View == "series" || q.View == "windows" || q.View == "errors" || q.View == "error_series") {
@@ -172,7 +189,37 @@ func parseImpact(v url.Values, now int64) (ChannelObservabilityQuery, error) {
 	if slices.Contains(base.TrafficSources, "probe") {
 		return q, invalidChannelAnalyticsQuery("Active probes")
 	}
-	o.Selected = base.IssueType != "" || base.Fingerprint != "" || base.Search != "" || base.Classification != "" || len(base.ErrorStages)+len(base.Outcomes)+len(base.FailureOwners)+len(base.ClientStatusCodes)+len(base.UpstreamStatusCodes) > 0
+	eventFilter := base.IssueType != "" || base.Fingerprint != "" || base.Classification != "" || len(base.ErrorStages)+len(base.Outcomes)+len(base.FailureOwners)+len(base.ClientStatusCodes)+len(base.UpstreamStatusCodes) > 0
+	o.Selected = eventFilter || base.Search != "" && q.View != "overview"
+	if q.View == "overview" {
+		if o.Monitor || o.Breakdown || eventFilter || base.SortBy == "recent" {
+			return q, invalidChannelAnalyticsQuery("unsupported overview filter")
+		}
+		q.HealthLevel = -1
+		if v.Has("health_level") {
+			q.HealthLevel = slices.Index(channelHealthLevels[:], v.Get("health_level"))
+			if q.HealthLevel < 0 {
+				return q, invalidChannelAnalyticsQuery("invalid health level")
+			}
+		}
+		start := floorTimestamp(base.EndTimestamp-int64(settings.HealthWindowMinutes)*60, bucket)
+		q.HealthWindow = dto.ChannelHealthWindow{CurrentStart: start, CurrentEnd: base.EndTimestamp,
+			BaselineStart: floorTimestamp(start-int64(settings.HealthBaselineHours)*3600, bucket), BaselineEnd: start}
+		if v.Has("health_start_timestamp") || v.Has("health_end_timestamp") || v.Has("baseline_start_timestamp") {
+			// 来源健康窗口可晚于统计窗口，按健康概览实际返回的整桶边界复用。
+			currentStart, startErr := strconv.ParseInt(v.Get("health_start_timestamp"), 10, 64)
+			currentEnd, endErr := strconv.ParseInt(v.Get("health_end_timestamp"), 10, 64)
+			baselineStart, baselineErr := strconv.ParseInt(v.Get("baseline_start_timestamp"), 10, 64)
+			if q.HealthLevel < 0 || startErr != nil || endErr != nil || baselineErr != nil ||
+				currentStart < cutoff || currentStart >= currentEnd || currentEnd > floorTimestamp(now, bucket) ||
+				currentStart%bucket != 0 || currentEnd%bucket != 0 || currentEnd-currentStart > 86400+bucket ||
+				baselineStart <= 0 || baselineStart >= currentStart || baselineStart%bucket != 0 || currentStart-baselineStart > 72*3600+bucket {
+				return q, invalidChannelAnalyticsQuery("invalid health window")
+			}
+			o.SourceHealth = true
+			q.HealthWindow = dto.ChannelHealthWindow{CurrentStart: currentStart, CurrentEnd: currentEnd, BaselineStart: baselineStart, BaselineEnd: currentStart}
+		}
+	}
 	if (q.View == "series" || q.View == "windows" || o.Monitor) && o.Selected {
 		return q, invalidChannelAnalyticsQuery("invalid time comparison filter")
 	}
@@ -195,6 +242,7 @@ func parseImpact(v url.Values, now int64) (ChannelObservabilityQuery, error) {
 }
 
 type impactGroup struct {
+	canonical string
 	key, name string
 	from      int64
 }
@@ -242,7 +290,7 @@ func impactGroups(q *ChannelObservabilityQuery) (map[string]impactGroup, error) 
 						from = 0
 					}
 				}
-				g := impactGroup{key: "id:" + strconv.Itoa(id), name: names[id].Name, from: from}
+				g := impactGroup{key: "id:" + strconv.Itoa(id), name: names[id].Name, from: from, canonical: channelmetrics.SHA256String(names[id].Code)}
 				if from <= 0 {
 					g.key = ""
 					g.name = ""
@@ -302,6 +350,8 @@ func impactGroups(q *ChannelObservabilityQuery) (map[string]impactGroup, error) 
 }
 
 type impactRow struct {
+	*overviewMetrics
+	Duration                                                *float64 `json:"duration,omitempty"`
 	CacheInput                                              *int64   `json:"cache_input"`
 	CacheOutput                                             *int64   `json:"cache_output"`
 	CacheWrite                                              *int64   `json:"cache_write"`
@@ -378,6 +428,8 @@ func (r *impactRow) add(m model.ChannelPerformanceRow, selected bool) {
 		r.Failures += m.QualityEligible - m.QualitySuccess
 	}
 	if !m.Stream {
+		r.timing.DurationMs += m.DurationMs
+		r.timing.DurationCount += m.DurationCount
 		return
 	}
 	if m.BucketTs > r.latestFirst {
@@ -435,6 +487,10 @@ func (r *impactRow) finish(parent int64, reliable, complete bool, minimum int64,
 		}
 	}
 	m := r.timing
+	if m.Attempts == 0 && m.DurationCount > 0 {
+		seconds := float64(m.DurationMs) / float64(m.DurationCount) / 1000
+		r.Duration = &seconds
+	}
 	if !reliable || m.V2Attempts != m.Attempts {
 		r.Reason = "attempts_unverified"
 		return
@@ -495,6 +551,8 @@ func impactCompare(a, b *impactRow, sort string) int {
 }
 
 type impactResult struct {
+	Axis         string                   `json:"axis,omitempty"`
+	HealthWindow *dto.ChannelHealthWindow `json:"health_window,omitempty"`
 	dto.ChannelObservabilityPage[*impactRow]
 	View           string                          `json:"view"`
 	Dimension      string                          `json:"model_dimension"`
@@ -621,6 +679,11 @@ func GetChannelImpact(q ChannelObservabilityQuery) (any, error) {
 	}
 	settings := channelMetricsEffectiveSetting()
 	reliable := channelObservabilityMetricReliable(meta, options.Display, settings) && meta.ReliableFromTs > 0 && q.StartTimestamp >= meta.ReliableFromTs && len(meta.UncoveredChannelTypes) == 0
+	if q.View == "overview" {
+		result.Reliable = reliable
+		options.Rules, options.HealthLevel = settings, q.HealthLevel
+		return channelOverview(q, result, meta, options, index, resolve)
+	}
 	windowReliable := map[int64]bool{}
 	if q.View == "windows" {
 		// 长窗口的采集缺口不能覆盖短窗口的独立判定。

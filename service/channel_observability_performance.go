@@ -34,14 +34,19 @@ func channelPerformanceOptions(query ChannelObservabilityQuery, withHealth bool)
 			return options, meta, invalidChannelAnalyticsQuery("匹配的渠道太多，请缩小搜索词")
 		}
 	}
-	if !withHealth {
-		return options, meta, nil
+	if withHealth {
+		err = applyChannelHealthWindow(query, &options)
 	}
+	return options, meta, err
+}
+
+func applyChannelHealthWindow(query ChannelObservabilityQuery, options *model.ChannelPerformanceQuery) error {
 	window := query.HealthWindow
 	if window.BaselineStart <= 0 || window.CurrentStart <= 0 || window.CurrentEnd <= window.CurrentStart {
-		return options, meta, nil
+		return nil
 	}
-	options.Current, options.Baseline = display, display
+	settings := options.Rules
+	options.Current, options.Baseline = options.Display, options.Display
 	options.Current.StartTs, options.Current.EndTs = window.CurrentStart, window.CurrentEnd
 	options.Baseline.StartTs, options.Baseline.EndTs = window.BaselineStart, window.BaselineEnd
 	for index, filter := range []model.ChannelMetricBucketFilter{options.Current, options.Baseline} {
@@ -50,7 +55,7 @@ func channelPerformanceOptions(query ChannelObservabilityQuery, withHealth bool)
 		windowQuery.EndTimestamp = filter.EndTs
 		windowMeta, err := channelAnalyticsMeta(windowQuery, filter, false)
 		if err != nil {
-			return options, meta, err
+			return err
 		}
 		reliable := channelObservabilityMetricReliable(windowMeta, filter, settings) && filter.EndTs <= windowMeta.GeneratedAt-int64(settings.FlushIntervalSeconds)*2
 		if index == 0 {
@@ -59,7 +64,7 @@ func channelPerformanceOptions(query ChannelObservabilityQuery, withHealth bool)
 			options.BaselineReliable = reliable
 		}
 	}
-	return options, meta, nil
+	return nil
 }
 
 func GetChannelModelPerformance(query ChannelObservabilityQuery) (dto.ChannelModelPerformanceResponse, error) {
@@ -218,21 +223,15 @@ func channelPerformanceItem(row model.ChannelPerformanceRow, identity dto.Channe
 	if channel.Id > 0 {
 		item.ChannelName, item.ChannelType = channel.Name, channel.Type
 	}
-	if row.GenerationMs > 0 {
+	if row.Stream && row.GenerationMs > 0 && row.GenerationTokens > 0 && row.GenerationSamples > 0 {
 		speed := 1000 * float64(row.GenerationTokens) / float64(row.GenerationMs)
-		if row.Stream {
-			item.StreamTps = &speed
-		} else {
-			item.NonstreamTps = &speed
-		}
+		item.StreamTps = &speed
 	}
-	if reliable && row.V2Attempts == row.Attempts {
+	if row.Stream && reliable && row.V2Attempts == row.Attempts {
 		item.GenerationCoverage = ratioPointer(row.GenerationSamples, row.Candidates)
-		if row.Stream {
-			item.TtftCoverage = ratioPointer(row.RealTtftSamples, row.Successes)
-		}
+		item.TtftCoverage = ratioPointer(row.RealTtftSamples, row.Successes)
 		item.GenerationExclusions = map[string]int64{"missing_timing": row.Candidates - row.GenerationSamples, "missing_usage": row.Successes - row.UsageSamples, "no_output_tokens": row.UsageSamples - row.Candidates}
-		item.SpeedRankEligible = item.GenerationCoverage != nil && *item.GenerationCoverage >= rules.HealthMinimumCoverage && row.GenerationSamples >= int64(rules.HealthMinimumSamples)
+		item.SpeedRankEligible = item.StreamTps != nil && item.GenerationCoverage != nil && *item.GenerationCoverage >= rules.HealthMinimumCoverage && row.GenerationSamples >= int64(rules.HealthMinimumSamples)
 	}
 	if item.GenerationExclusions == nil {
 		item.GenerationExclusions = map[string]int64{}

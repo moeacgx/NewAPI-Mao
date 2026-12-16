@@ -109,7 +109,6 @@ type RelayInfo struct {
 	ChannelMetricStreamMedia       bool
 	ChannelMetricTextStreams       int
 	ChannelMetricPreviousStatus    *StreamStatus
-	ChannelMetricNonStreamText     bool
 	ChannelMetricGemini            GeminiStreamMetrics `json:"-"`
 	isFirstResponse                bool
 	// OnResponseData 用于请求状态观察，独立于首次响应计费指标，重试也会通知。

@@ -553,7 +553,7 @@
   outline: 2px solid var(--ci-blue);
   outline-offset: -2px;
 }
-:where(.channel-quality-native) .ci-kpis, :where(.channel-quality-native) .ci-types, :where(.channel-quality-native) .ci-cards {
+:where(.channel-quality-native) .ci-kpis, :where(.channel-quality-native) .ci-types {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr));
   gap: 8px;
@@ -572,9 +572,6 @@
   display: block;
   font-size: 19px;
   margin: 3px 0;
-}
-:where(.channel-quality-native) .ci-cards {
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 460px), 1fr));
 }
 :where(.channel-quality-native) .ci-scroll {
   max-width: 100%;
@@ -719,8 +716,144 @@
 :where(.channel-quality-native) .ci-kpis, :where(.channel-quality-native) .ci-types {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-:where(.channel-quality-native) .ci-cards {
-    padding: 5px;
+}
+:where(.channel-quality-native) .ci-overview .ci-filters {
+  margin-bottom: 12px;
+}
+:where(.channel-quality-native) .ci-overview .ci-filters input, :where(.channel-quality-native) .ci-overview .ci-filters select {
+  color: inherit;
+  background: var(--ci-bg);
+  border: 1px solid var(--ci-line);
+  border-radius: 8px;
+  padding: 6px 10px;
+  min-height: 36px;
+  min-width: 0;
+  max-width: 100%;
+}
+:where(.channel-quality-native) .ci-filters input {
+  flex: 1 1 210px;
+}
+:where(.channel-quality-native) .ci-overview .ci-filters select {
+  max-width: min(100%, 210px);
+  text-overflow: ellipsis;
+}
+:where(.channel-quality-native) .ci-overview .ci-period {
+  padding-top: 0;
+  justify-content: space-between;
+}
+:where(.channel-quality-native) .ci-overview .ci-kpis {
+  gap: 0;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+:where(.channel-quality-native) .ci-overview .ci-kpis > div {
+  border-radius: 0;
+  background: none;
+  padding: 8px 12px;
+}
+:where(.channel-quality-native) .ci-overview .ci-kpis > div + div {
+  border-left: 1px solid var(--ci-line);
+}
+:where(.channel-quality-native) .ci-overview .ci-kpis strong {
+  font-size: clamp(20px, 2vw, 26px);
+  line-height: 1.4;
+}
+:where(.channel-quality-native) .ci-summary-usage, :where(.channel-quality-native) .ci-tools {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  border-top: 1px solid var(--ci-line);
+  padding: 10px 16px;
+  gap: 10px;
+}
+:where(.channel-quality-native) .ci-summary-usage .ci-cache-detail {
+  border: 0;
+  padding: 0;
+}
+:where(.channel-quality-native) .ci-segment {
+  display: flex;
+  flex-wrap: wrap;
+  padding: 3px;
+  background: var(--ci-soft);
+  border-radius: 9px;
+}
+:where(.channel-quality-native) .ci-segment button {
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ci-muted);
+  border: 1px solid transparent;
+  padding: 5px 12px;
+}
+:where(.channel-quality-native) .ci-line .ci-segment button[aria-pressed="true"] {
+  background: var(--ci-bg);
+  border-color: var(--ci-line);
+  color: inherit;
+  font-weight: 600;
+  box-shadow: 0 1px 2px #0b24400a;
+}
+:where(.channel-quality-native) .ci-attention {
+  color: var(--warning-foreground, var(--semi-color-warning, #ad6200));
+  background: color-mix(in srgb, currentColor 7%, var(--ci-bg));
+  border: 1px solid color-mix(in srgb, currentColor 24%, transparent);
+  border-radius: 8px;
+  padding: 4px 10px;
+  font-weight: 600;
+}
+:where(.channel-quality-native) .ci-attention.ci-critical {
+  color: var(--destructive, var(--semi-color-danger, #bd3229));
+}
+:where(.channel-quality-native) .ci-overview .ci-scroll td {
+  font-size: 13px;
+  padding-block: 11px;
+  white-space: nowrap;
+}
+:where(.channel-quality-native) .ci-overview .ci-scroll td.ci-duration {
+  max-width: 190px;
+  background: var(--ci-bg);
+  white-space: normal;
+}
+:where(.channel-quality-native) .ci-inline-first {
+  margin-top: 6px;
+}
+:where(.channel-quality-native) .ci-overview .ci-scroll td:first-child, :where(.channel-quality-native) .ci-overview .ci-evidence {
+  white-space: normal;
+  text-align: left;
+  min-width: 145px;
+}
+:where(.channel-quality-native) .ci-evidence > div {
+  padding-block: 4px;
+}
+:where(.channel-quality-native) .ci-overview .ci-exact {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+  padding: 16px;
+}
+:where(.channel-quality-native) .ci-exact strong {
+  font-size: 17px;
+}
+@media (max-width: 700px) {
+:where(.channel-quality-native) .ci-overview .ci-kpis, :where(.channel-quality-native) .ci-overview .ci-exact {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+:where(.channel-quality-native) .ci-overview .ci-kpis > div:nth-child(3) {
+    border: 0;
+  }
+:where(.channel-quality-native) .ci-overview .ci-filters select {
+    flex: 1 1 42%;
+    max-width: 100%;
+  }
+:where(.channel-quality-native) .ci-overview .ci-filters input {
+    flex-basis: 100%;
+  }
+:where(.channel-quality-native) .ci-overview .ci-scroll td:first-child {
+    min-width: min(110px, 34vw);
+  }
+:where(.channel-quality-native) .ci-overview .ci-scroll td, :where(.channel-quality-native) .ci-overview .ci-scroll th {
+    padding: 7px;
+  }
+:where(.channel-quality-native) .ci-overview button, :where(.channel-quality-native) .ci-overview .ci-filters select {
+    min-height: 40px;
   }
 }
 :where(.channel-quality-native) .cq-toolbar {

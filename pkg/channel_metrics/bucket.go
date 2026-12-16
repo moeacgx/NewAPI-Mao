@@ -54,7 +54,7 @@ func (c *MetricCounters) addSample(sample Sample, overflowed bool) {
 		c.RealTTFTCount++
 		c.RealTTFTSumMs += sample.RealTTFTMs
 	}
-	if sample.UsagePresent && sample.OutputTokens > 0 {
+	if sample.Stream && sample.UsagePresent && sample.OutputTokens > 0 {
 		c.GenerationCandidateCount++
 		if sample.GenerationDurationMs > 0 {
 			c.GenerationSampleCount++

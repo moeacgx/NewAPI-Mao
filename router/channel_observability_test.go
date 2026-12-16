@@ -27,8 +27,9 @@ func TestChannelObservabilityWindowAggregatesBeforePaging(t *testing.T) {
 	model.LOG_DB = db
 	t.Cleanup(func() { model.LOG_DB = previousLogDB })
 	require.NoError(t, model.MigrateChannelAnalyticsLogDB(db))
-	require.NoError(t, db.AutoMigrate(&model.Channel{}, &model.Group{}, &model.GroupAlias{}))
-	group := model.Group{Code: "route-a", Name: "企业显示名"}
+	require.NoError(t, db.AutoMigrate(&model.Channel{}, &model.Group{}, &model.GroupAlias{}, &model.AutoGroupMember{}, &model.ChannelSpeedMonitorConfig{}))
+	require.NoError(t, model.EnsureChannelSpeedMonitorConfig())
+	group := model.Group{Code: "route-a", Name: "企业显示名", CreatedTime: time.Now().Unix() - 172800}
 	require.NoError(t, db.Create(&group).Error)
 	require.NoError(t, db.Create(&model.Group{Code: "default", Name: "默认展示分组"}).Error)
 	require.NoError(t, db.Create(&model.GroupAlias{Alias: "old-route", GroupId: group.Id}).Error)
@@ -133,6 +134,14 @@ func TestChannelObservabilityWindowAggregatesBeforePaging(t *testing.T) {
 	assert.EqualValues(t, 1, health.Get("total").Int(), health.Raw)
 	assert.EqualValues(t, 1, health.Get("items.0.affected_model_count").Int())
 	assert.EqualValues(t, fastHash, read("model-performance", window+"&page=2&page_size=1").Get("items.0.model_hash").Str)
+	overview := read("impact", window+"&view=overview&axis=attention&locked=1&data_origin=live&page_size=1")
+	assert.EqualValues(t, 1, overview.Get("summary.attention").Int(), overview.Raw)
+	assert.EqualValues(t, 1, overview.Get("total").Int())
+	assert.Equal(t, "企业显示名", overview.Get("items.0.group_name").Str)
+	assert.Equal(t, fmt.Sprintf("id:%d", group.Id), overview.Get("items.0.group_key").Str)
+	assert.EqualValues(t, 7, overview.Get("items.0.channel_id").Int())
+	assert.EqualValues(t, start, overview.Get("health_window.current_start_timestamp").Int())
+	assert.Greater(t, len(overview.Get("items.0.health_reasons").Array()), 1)
 
 	baseErrors := window + "&requested_model_hashes=" + modelHash + "&stream=true"
 	errors := read("errors", baseErrors+"&view=matrix&page_size=1&fingerprint="+rate)

@@ -73,7 +73,8 @@ type ChannelPerformanceIdentity struct {
 }
 
 type ChannelPerformanceRow struct {
-	FirstBucket int64
+	FirstBucket               int64
+	DurationMs, DurationCount int64
 	ChannelPerformanceIdentity
 	ChannelID                                                                                       int
 	ChannelType                                                                                     int
@@ -135,6 +136,23 @@ func channelObservabilitySearchPattern(search string) string {
 	return "%" + escaped + "%"
 }
 
+// 旧桶可能把非流式总耗时写入生成时间，读取时统一排除。
+const streamTimingColumns = `SUM(CASE WHEN stream THEN generation_candidate_count ELSE 0 END) AS candidates,
+ SUM(CASE WHEN stream THEN generation_sample_count ELSE 0 END) AS generation_samples,
+ SUM(CASE WHEN stream THEN generation_output_tokens ELSE 0 END) AS generation_tokens,
+ SUM(CASE WHEN stream THEN generation_duration_ms ELSE 0 END) AS generation_ms,
+ SUM(CASE WHEN stream THEN real_ttft_count ELSE 0 END) AS real_ttft_samples,
+ SUM(CASE WHEN stream THEN real_ttft_sum_ms ELSE 0 END) AS real_ttft_ms`
+
+type ChannelOverviewScope struct {
+	Aliases    map[string]string
+	Created    map[string]int64
+	CacheReady bool
+}
+
+const nonStreamDurationColumns = `SUM(CASE WHEN NOT stream AND outcome = 'success' THEN latency_sum_ms ELSE 0 END) AS duration_ms,
+ SUM(CASE WHEN NOT stream AND outcome = 'success' THEN latency_count ELSE 0 END) AS duration_count`
+
 func channelPerformanceAggregate(db *gorm.DB, filter ChannelMetricBucketFilter, requested, bucket bool, identities ...ChannelPerformanceIdentity) (*gorm.DB, error) {
 	query, err := applyChannelMetricBucketFilter(db.Model(&ChannelMetricBucket{}), filter)
 	if err != nil {
@@ -151,12 +169,36 @@ func channelPerformanceAggregate(db *gorm.DB, filter ChannelMetricBucketFilter, 
 		}
 		query = query.Where(selected)
 	}
-	columns := "group_hash, " + modelPrefix + "_hash AS model_hash, MIN(" + modelPrefix + ") AS model_name, MIN(" + channelMetricQuotedGroupColumn(db) + ") AS group_code, channel_id, stream, " +
+	group := "group_hash"
+	query = query.Where("channel_id > 0 AND " + modelPrefix + "_hash <> ''")
+	if scope := filter.Overview; scope != nil && len(scope.Created)+len(scope.Aliases) > 0 {
+		// 各窗口均隔离创建前的历史身份。只有展示窗口传入别名映射。
+		expr := "CASE "
+		var args []any
+		for hash, from := range scope.Created {
+			expr += "WHEN group_hash = ? AND bucket_ts < ? THEN ? "
+			args = append(args, hash, from, "prior:"+hash)
+		}
+		for hash, current := range scope.Aliases {
+			expr += "WHEN group_hash = ? THEN ? "
+			args = append(args, hash, current)
+		}
+		group = "identity_hash"
+		query = db.Table("(?) AS scoped", query.Select("*, "+expr+"ELSE group_hash END AS identity_hash", args...))
+	}
+	columns := group + " AS group_hash, " + modelPrefix + "_hash AS model_hash, MIN(" + modelPrefix + ") AS model_name, MIN(" + channelMetricQuotedGroupColumn(db) + ") AS group_code, channel_id, stream, " +
 		"MAX(channel_type) AS channel_type, MAX(channel_name_snapshot) AS channel_name, SUM(event_count) AS attempts, SUM(success_count) AS successes, " +
 		"SUM(quality_eligible_count) AS quality_eligible, SUM(quality_success_count) AS quality_success, SUM(usage_sample_count) AS usage_samples, SUM(output_tokens) AS output_tokens, " +
-		"SUM(observability_v2_count) AS v2_attempts, SUM(generation_candidate_count) AS candidates, SUM(generation_sample_count) AS generation_samples, " +
-		"SUM(generation_output_tokens) AS generation_tokens, SUM(generation_duration_ms) AS generation_ms, SUM(real_ttft_count) AS real_ttft_samples, SUM(real_ttft_sum_ms) AS real_ttft_ms"
-	query = query.Where("channel_id > 0 AND " + modelPrefix + "_hash <> ''").Group("group_hash, " + modelPrefix + "_hash, channel_id, stream")
+		"SUM(observability_v2_count) AS v2_attempts, " + streamTimingColumns
+	query = query.Group(group + ", " + modelPrefix + "_hash, channel_id, stream")
+	if filter.Overview != nil {
+		columns += ", " + nonStreamDurationColumns
+		if filter.Overview.CacheReady {
+			for _, column := range channelMetricCacheColumns {
+				columns += ", SUM(" + column + ") AS " + column
+			}
+		}
+	}
 	if bucket {
 		query = query.Group("bucket_ts")
 		columns += ", bucket_ts"
@@ -242,6 +284,35 @@ WHEN quality_level = 1 AND (NOT stream OR (speed_level = 1 AND ttft_level = 1)) 
 	return qualified, nil
 }
 
+// 展示量和健康证据在同一快照读取。健康窗口沿用 /health 的原始身份和基准配对。
+func QueryChannelOverview(db *gorm.DB, options ChannelPerformanceQuery, scope ChannelOverviewScope) (metrics, evidence []ChannelPerformanceRow, err error) {
+	ready, err := channelMetricCacheColumnsReady(db)
+	if err != nil {
+		return nil, nil, err
+	}
+	scope.CacheReady = ready
+	options.Display.Overview = &scope
+	display, err := channelPerformanceAggregate(db, options.Display, options.Requested, false)
+	if err != nil {
+		return nil, nil, err
+	}
+	err = display.Limit(ImpactLimit + 1).Scan(&metrics).Error
+	if err != nil || len(metrics) > ImpactLimit {
+		return metrics, nil, err
+	}
+	raw := &ChannelOverviewScope{Created: scope.Created}
+	options.Current.Overview, options.Baseline.Overview = raw, raw
+	options.Display = options.Current
+	options.HealthLevel = -1
+	qualified, err := channelPerformanceFiltered(db, options, false)
+	if err != nil {
+		return nil, nil, err
+	}
+	// 同一指标、同一严重度有多份证据时，按原始分组哈希稳定选取第一份。
+	err = qualified.Order("group_hash ASC").Limit(ImpactLimit + 1).Scan(&evidence).Error
+	return metrics, evidence, err
+}
+
 func QueryChannelPerformanceModels(db *gorm.DB, options ChannelPerformanceQuery) ([]ChannelPerformanceIdentity, int64, error) {
 	if options.HealthLevel < 0 {
 		options.Current = ChannelMetricBucketFilter{}
@@ -288,14 +359,9 @@ func orderChannelPerformanceRows(query *gorm.DB, options ChannelPerformanceQuery
 		switch options.SortBy {
 		case "stream_tps":
 			if options.DisplayReliable {
-				query = query.Order(channelPerformanceSpeedRankOrder("stream", options.Rules))
+				query = query.Order(channelPerformanceSpeedRankOrder(options.Rules))
 			}
 			order = "CASE WHEN stream THEN 1000.0 * generation_tokens / NULLIF(generation_ms, 0) END"
-		case "nonstream_tps":
-			if options.DisplayReliable {
-				query = query.Order(channelPerformanceSpeedRankOrder("NOT stream", options.Rules))
-			}
-			order = "CASE WHEN NOT stream THEN 1000.0 * generation_tokens / NULLIF(generation_ms, 0) END"
 		case "output_tokens":
 			order = "output_tokens"
 		case "attempt_success_rate":
@@ -390,8 +456,8 @@ func QueryChannelHealthEvidence(db *gorm.DB, options ChannelPerformanceQuery, ch
 	return evidence, cursor.Err()
 }
 
-func channelPerformanceSpeedRankOrder(stream string, rules channel_metrics_setting.ChannelMetricsSetting) string {
-	return "CASE WHEN " + stream + " AND v2_attempts = attempts AND generation_samples >= " + strconv.Itoa(rules.HealthMinimumSamples) +
+func channelPerformanceSpeedRankOrder(rules channel_metrics_setting.ChannelMetricsSetting) string {
+	return "CASE WHEN stream AND v2_attempts = attempts AND generation_samples >= " + strconv.Itoa(rules.HealthMinimumSamples) +
 		" AND 1.0 * generation_samples / NULLIF(candidates, 0) >= " + strconv.FormatFloat(rules.HealthMinimumCoverage, 'f', -1, 64) + " THEN 0 ELSE 1 END ASC"
 }
 

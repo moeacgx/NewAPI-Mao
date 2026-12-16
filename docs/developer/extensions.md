@@ -64,7 +64,7 @@ Default 与 Classic 的 Root 扩展管理页在操作区提供“在线模块”
 
 ### channel-quality 原生入口的可复现构建
 
-分组影响组件由两套入口共同打包；Default 根节点作为可收缩 flex 子项，由 SectionPageLayout 承担纵向滚动。Classic 继续使用宿主 Layout。Classic 镜像构建阶段需复制 `web/shared/channel-impact.jsx` 到 `/build/shared/`，Vite 和兼容测试统一解析 Classic 的 React、React DOM 和 react-i18next。
+分组影响、模型与渠道总表、Token 计数展示和分层弹窗由两套入口共同打包。总表依赖宿主 `impact?view=overview`，Default 使用 `zh.json`，Classic 使用 `zh-CN.json` 的 `translation` 字典；Default 根节点作为可收缩 flex 子项，由 SectionPageLayout 承担纵向滚动。Classic 继续使用宿主 Layout。Classic 镜像构建阶段需复制 `web/shared/channel-impact.jsx` 到 `/build/shared/`，Vite 和兼容测试统一解析 Classic 的 React、React DOM 和 react-i18next。
 
 内置 `channel-quality` 模块的实际入口是
 `extension/builtin/channel-quality/public/native/default.mjs` 与 `classic.mjs`，

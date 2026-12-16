@@ -16,7 +16,6 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-
 import React from 'react';
 import {
   act,
@@ -34,6 +33,8 @@ import { ImpactExplorer } from '../../../../../shared/channel-impact';
 import ErrorsView from '../ErrorsView';
 import IssuesView from '../IssuesView';
 import ModelsView from '../ModelsView';
+import OverviewView from '../OverviewView';
+import ChannelObservability from '../index';
 import SpeedMonitorView from '../SpeedMonitorView';
 
 vi.mock('../../../helpers', () => ({ API: { get: vi.fn() } }));
@@ -49,6 +50,153 @@ const coverage = {
 };
 
 const envelope = (data) => ({ data: { success: true, data } });
+
+it('全部响应方式下只有非流式请求时收起旧响应头计时，保留总耗时、状态、用量和费用', async () => {
+  API.get.mockImplementation(async (url) => {
+    if (url.endsWith('/summary')) {
+      return envelope({
+        summary: {
+          channel_attempt_count: 1,
+          channel_quality_success_rate: 1,
+          avg_latency_ms: 2500,
+          p95_latency_ms: 3000,
+          avg_ttft_ms: 140,
+          p95_ttft_ms: 180,
+          total_tokens: 12345,
+          charged_micro_usd: 125000,
+        },
+      });
+    }
+    if (url.endsWith('/status-codes')) {
+      return envelope({
+        items: [{ status_present: true, status_code: 200, count: 1 }],
+      });
+    }
+    return envelope({ points: [] });
+  });
+  const row = {
+    key: 'id:7',
+    group_key: 'id:7',
+    group_name: '企业组',
+    calls: 1,
+    duration: 2.5,
+    reason: 'No streaming samples',
+  };
+  const load = async () => ({
+    success: true,
+    data: {
+      view: 'groups',
+      model_dimension: 'requested',
+      start_timestamp: 1799998200,
+      end_timestamp: 1800000000,
+      page: 1,
+      page_size: 30,
+      total: 1,
+      summary: row,
+      items: [row],
+      coverage: { complete: true },
+      reliable: true,
+    },
+  });
+  render(
+    <>
+      <ImpactExplorer
+        tab='overview'
+        params={new URLSearchParams()}
+        range='24h'
+        Button='button'
+        load={load}
+      />
+      <OverviewView makeParams={(extra) => new URLSearchParams(extra)} />
+    </>,
+  );
+  await screen.findByText('2.50s / 3.00s');
+  await screen.findByRole('row', { name: /企业组/ });
+  expect(screen.queryAllByText(/TTFT|140ms|180ms|First-token/)).toHaveLength(0);
+  expect(screen.getByText('200')).toBeTruthy();
+  expect(screen.getAllByText('12.35K').length).toBeGreaterThan(0);
+  expect(screen.getByText('$0.1250')).toBeTruthy();
+});
+
+it('Classic 从昨天的统计页点击当前异常渠道，保留来源健康窗口和渠道身份', async () => {
+  const health = {
+    current_start_timestamp: 1799998200,
+    current_end_timestamp: 1800000000,
+    baseline_start_timestamp: 1799911800,
+    baseline_end_timestamp: 1799998200,
+  };
+  let overview;
+  let yesterday;
+  API.get.mockImplementation(async (url, config) => {
+    if (url.endsWith('/health')) {
+      return envelope({
+        health_window: health,
+        items: [
+          { channel_id: 7, channel_name: '渠道甲', health_level: 'abnormal' },
+        ],
+      });
+    }
+    if (url.endsWith('/summary'))
+      yesterday = new URLSearchParams(config.params);
+    const params = new URL(url, 'http://localhost').searchParams;
+    if (params.get('view') === 'overview') {
+      overview = params;
+      const row = {
+        key: 'a'.repeat(64),
+        model_hash: 'a'.repeat(64),
+        model_name: 'alpha',
+        calls: 200,
+        attention: 1,
+        streaming: false,
+      };
+      return envelope({
+        view: 'overview',
+        axis: 'models',
+        model_dimension: 'requested',
+        health_window: health,
+        start_timestamp: Number(params.get('start_timestamp')),
+        end_timestamp: Number(params.get('end_timestamp')),
+        page: 1,
+        page_size: 30,
+        total: 1,
+        items: [row],
+        summary: row,
+      });
+    }
+    return envelope({
+      items: [],
+      points: [],
+      groups: [],
+      channels: [],
+      meta: {},
+    });
+  });
+  vi.stubGlobal(
+    'IntersectionObserver',
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  render(<ChannelObservability />);
+  fireEvent.click(await screen.findByText('昨天'));
+  fireEvent.click(await screen.findByText('查看模型'));
+  await waitFor(() =>
+    expect(overview?.get('health_end_timestamp')).toBe('1800000000'),
+  );
+  expect(overview.get('health_start_timestamp')).toBe('1799998200');
+  expect(overview.get('baseline_start_timestamp')).toBe('1799911800');
+  expect(overview.get('channel_ids')).toBe('7');
+  expect(overview.get('health_level')).toBe('abnormal');
+  expect(overview.get('start_timestamp')).toBe(
+    yesterday.get('start_timestamp'),
+  );
+  expect(overview.get('end_timestamp')).toBe(yesterday.get('end_timestamp'));
+  expect(
+    await screen.findByRole('button', { name: 'alpha · Needs attention 1' }),
+  ).toBeTruthy();
+});
 
 it('流式窗口仅有一条首字计时时显示实际零值，缺失的速度单独提示', async () => {
   const row = {
