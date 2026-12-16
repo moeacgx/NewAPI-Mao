@@ -193,6 +193,16 @@
   min-width: 64px;
   font-weight: 600;
 }
+.ci-timing-samples {
+  margin-top: 3px;
+  font-variant-numeric: tabular-nums;
+}
+.ci-timing-samples span {
+  white-space: nowrap;
+}
+.ci-tone-reference {
+  --tone: var(--ci-muted);
+}
 .ci-tone-0 {
   --tone: #d55250;
 }

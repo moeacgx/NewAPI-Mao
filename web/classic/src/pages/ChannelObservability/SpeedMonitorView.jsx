@@ -388,16 +388,15 @@ const SpeedMonitorView = ({ onConfigSaved }) => {
           row.ttft_sample_sufficient,
           data?.reliable,
         );
-        const label =
-          tone === 'unknown'
-            ? t('未知 / 样本不足')
-            : tone === 'red'
-              ? t('首字很慢')
-              : tone === 'yellow'
-                ? t('需要关注')
-                : tone === 'green'
-                  ? t('良好')
-                  : t('很快');
+        const label = {
+          unknown: Number.isFinite(row.avg_ttft_ms)
+            ? t('Reference only')
+            : t('No first-token timing'),
+          red: t('首字很慢'),
+          yellow: t('需要关注'),
+          green: t('良好'),
+          'deep-green': t('很快'),
+        }[tone];
         return (
           <div className={`csm-value csm-${tone}`}>
             {row.stream
@@ -405,10 +404,12 @@ const SpeedMonitorView = ({ onConfigSaved }) => {
                 ? '—'
                 : `${(row.avg_ttft_ms / 1000).toFixed(2)} s`
               : t('非流式不采集真实首字')}
-            <div className='csm-sub'>
-              {label} ·{' '}
-              {t('{{count}} 个有效样本', { count: row.ttft_sample_count })}
-            </div>
+            {row.stream && (
+              <div className='csm-sub'>
+                {label} ·{' '}
+                {t('{{count}} 个有效样本', { count: row.ttft_sample_count })}
+              </div>
+            )}
           </div>
         );
       },
@@ -425,16 +426,15 @@ const SpeedMonitorView = ({ onConfigSaved }) => {
           row.speed_sample_sufficient,
           data?.reliable,
         );
-        const label =
-          tone === 'unknown'
-            ? t('未知 / 样本不足')
-            : tone === 'red'
-              ? t('很慢')
-              : tone === 'yellow'
-                ? t('需要关注')
-                : tone === 'green'
-                  ? t('良好')
-                  : t('很快');
+        const label = {
+          unknown: Number.isFinite(value)
+            ? t('Reference only')
+            : t('No paired generation timing'),
+          red: t('很慢'),
+          yellow: t('需要关注'),
+          green: t('良好'),
+          'deep-green': t('很快'),
+        }[tone];
         return (
           <div>
             <div className={`csm-value csm-${tone}`}>

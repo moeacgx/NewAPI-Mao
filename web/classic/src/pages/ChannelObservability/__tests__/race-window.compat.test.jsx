@@ -30,9 +30,11 @@ import userEvent from '@testing-library/user-event';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { API } from '../../../helpers';
+import { ImpactExplorer } from '../../../../../shared/channel-impact';
 import ErrorsView from '../ErrorsView';
 import IssuesView from '../IssuesView';
 import ModelsView from '../ModelsView';
+import SpeedMonitorView from '../SpeedMonitorView';
 
 vi.mock('../../../helpers', () => ({ API: { get: vi.fn() } }));
 
@@ -47,6 +49,98 @@ const coverage = {
 };
 
 const envelope = (data) => ({ data: { success: true, data } });
+
+it('流式窗口仅有一条首字计时时显示实际零值，缺失的速度单独提示', async () => {
+  const row = {
+    key: 'id:7',
+    group_key: 'id:7',
+    group_name: '企业组',
+    channels: 1,
+    models: 1,
+    calls: 100,
+    first: 1,
+    stream_successes: 100,
+    ttft: 0,
+    ttft_sample_sufficient: false,
+    generated: 0,
+    generation_candidates: 80,
+    speed: null,
+    speed_sample_sufficient: false,
+  };
+  const load = async () => ({
+    success: true,
+    data: {
+      view: 'groups',
+      start_timestamp: 1799999100,
+      end_timestamp: 1800000000,
+      page: 1,
+      page_size: 30,
+      total: 1,
+      model_dimension: 'requested',
+      minimum: 30,
+      reliable: true,
+      config: {
+        alert_minimum_samples: 5,
+        ttft_deep_green_seconds: 1,
+        ttft_green_yellow_seconds: 2,
+        ttft_yellow_red_seconds: 5,
+      },
+      summary: row,
+      items: [row],
+    },
+  });
+  render(
+    <ImpactExplorer
+      tab='speed'
+      params={new URLSearchParams()}
+      range='24h'
+      Button='button'
+      load={load}
+    />,
+  );
+  const group = within(await screen.findByRole('row', { name: /企业组/ }));
+  const first = group.getByRole('cell', { name: /^0\.00 / });
+  expect(first.textContent).toContain('1 / 100');
+  expect(first.textContent).toContain('1.00%');
+  expect(first.textContent).toContain('Reference only');
+  const speed = group.getByRole('cell', { name: /No paired generation timing/ });
+  expect(speed.textContent).toContain('—');
+  expect(speed.textContent).toContain('0 / 80');
+  expect(speed.textContent).toContain('0.00%');
+});
+
+it('渠道速度已有读数但不满足判色条件时只标为参考', async () => {
+  const config = {
+    revision: 1,
+    model_dimension: 'requested',
+    output_speed_green_deep: 50,
+  };
+  const item = {
+    group: 'vip',
+    group_name: '企业组',
+    channel_id: 7,
+    channel_name: '甲渠道',
+    stream: true,
+    model_name: 'model-a',
+    avg_ttft_ms: null,
+    ttft_sample_count: 0,
+    ttft_sample_sufficient: false,
+    stream_tps: 24,
+    generation_sample_count: 2,
+    generation_candidate_count: 30,
+    speed_sample_sufficient: false,
+  };
+  API.get.mockImplementation(async (url) => {
+    if (url.endsWith('/config')) return envelope(config);
+    if (url.endsWith('/options'))
+      return envelope({ groups: [], channels: [], models: [] });
+    return envelope({ reliable: true, config, items: [item], total: 1 });
+  });
+  render(<SpeedMonitorView />);
+  expect(await screen.findByText('24.0 token/s')).toBeTruthy();
+  expect(screen.getByText(/Reference only/)).toBeTruthy();
+  expect(screen.getByText(/No first-token timing/)).toBeTruthy();
+});
 
 function paramsFor(times, group = 'g1') {
   return (extra = {}, options = {}) => {

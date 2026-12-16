@@ -182,9 +182,15 @@ function ttftTone(
 function toneLabel(
   tone: string,
   metric: 'speed' | 'ttft',
+  value: number | null,
   t: (key: string) => string
 ) {
-  if (tone === 'unknown') return t('Unknown / insufficient data')
+  if (!Number.isFinite(value)) {
+    return metric === 'ttft'
+      ? t('No first-token timing')
+      : t('No paired generation timing')
+  }
+  if (tone === 'unknown') return t('Reference only')
   if (tone === 'red') {
     return t(metric === 'speed' ? 'Very slow' : 'First token is very slow')
   }
@@ -727,12 +733,20 @@ export function SpeedMonitorView({
                                 )
                               : t('Not measured for non-streaming')}
                           </div>
-                          <div className='csm-sub'>
-                            {toneLabel(ttftToneValue, 'ttft', t)} ·{' '}
-                            {t('{{count}} valid samples', {
-                              count: item.ttft_sample_count,
-                            })}
-                          </div>
+                          {item.stream && (
+                            <div className='csm-sub'>
+                              {toneLabel(
+                                ttftToneValue,
+                                'ttft',
+                                item.avg_ttft_ms,
+                                t
+                              )}{' '}
+                              ·{' '}
+                              {t('{{count}} valid samples', {
+                                count: item.ttft_sample_count,
+                              })}
+                            </div>
+                          )}
                         </TableCell>
                         <TableCell>
                           <div className={toneClass(speedToneValue)}>
@@ -756,7 +770,7 @@ export function SpeedMonitorView({
                             />
                           </div>
                           <div className='csm-sub'>
-                            {toneLabel(speedToneValue, 'speed', t)} ·{' '}
+                            {toneLabel(speedToneValue, 'speed', speed, t)} ·{' '}
                             {t('{{count}} valid samples', {
                               count: item.generation_sample_count,
                             })}

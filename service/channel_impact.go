@@ -331,6 +331,10 @@ type impactRow struct {
 	Speed                                                   *float64              `json:"speed"`
 	First                                                   int64                 `json:"first"`
 	Generated                                               int64                 `json:"generated"`
+	StreamSuccesses                                         int64                 `json:"stream_successes"`
+	GenerationCandidates                                    int64                 `json:"generation_candidates"`
+	TTFTSampleSufficient                                    bool                  `json:"ttft_sample_sufficient"`
+	SpeedSampleSufficient                                   bool                  `json:"speed_sample_sufficient"`
 	Start                                                   int64                 `json:"start"`
 	End                                                     int64                 `json:"end"`
 	Cells                                                   map[string]*impactRow `json:"cells"`
@@ -396,8 +400,8 @@ func (r *impactRow) add(m model.ChannelPerformanceRow, selected bool) {
 	}
 	r.First += m.RealTtftSamples
 	r.Generated += m.GenerationSamples
-	r.timing.Successes += m.Successes
-	r.timing.Candidates += m.Candidates
+	r.StreamSuccesses += m.Successes
+	r.GenerationCandidates += m.Candidates
 	r.timing.RealTtftMs += m.RealTtftMs
 	r.timing.GenerationTokens += m.GenerationTokens
 	r.timing.GenerationMs += m.GenerationMs
@@ -431,27 +435,30 @@ func (r *impactRow) finish(parent int64, reliable, complete bool, minimum int64,
 		}
 	}
 	m := r.timing
-	switch {
-	case !reliable || m.V2Attempts != m.Attempts:
+	if !reliable || m.V2Attempts != m.Attempts {
 		r.Reason = "attempts_unverified"
-	case m.Attempts == 0:
+		return
+	}
+	if m.Attempts == 0 {
 		r.Reason = "No streaming samples"
-	case r.latestFirst < fresh:
+		return
+	}
+	if r.First > 0 && r.First <= r.StreamSuccesses && m.RealTtftMs >= 0 {
+		seconds := float64(m.RealTtftMs) / float64(r.First) / 1000
+		r.TTFT = &seconds
+	}
+	if r.Generated > 0 && r.Generated <= r.GenerationCandidates && m.GenerationTokens > 0 && m.GenerationMs > 0 {
+		tokensPerSecond := float64(m.GenerationTokens) * 1000 / float64(m.GenerationMs)
+		r.Speed = &tokensPerSecond
+	}
+
+	coverage := rules.HealthMinimumCoverage
+	firstFresh := fresh == 0 || r.latestFirst >= fresh && r.freshFirst > 0 && r.freshSuccesses > 0 && float64(r.freshFirst) >= float64(r.freshSuccesses)*coverage
+	speedFresh := fresh == 0 || r.latestSpeed >= fresh && r.freshSpeed > 0 && r.freshCandidates > 0 && float64(r.freshSpeed) >= float64(r.freshCandidates)*coverage
+	r.TTFTSampleSufficient = r.TTFT != nil && r.First >= minimum && firstFresh && float64(r.First) >= float64(r.StreamSuccesses)*coverage
+	r.SpeedSampleSufficient = r.Speed != nil && r.Generated >= minimum && speedFresh && float64(r.Generated) >= float64(r.GenerationCandidates)*coverage
+	if r.latestFirst < fresh {
 		r.Reason = "Stale samples"
-	default:
-		firstFresh := fresh == 0 || r.freshFirst > 0 && r.freshSuccesses > 0 && float64(r.freshFirst) >= float64(r.freshSuccesses)*rules.HealthMinimumCoverage
-		speedFresh := fresh == 0 || r.freshSpeed > 0 && r.freshCandidates > 0 && float64(r.freshSpeed) >= float64(r.freshCandidates)*rules.HealthMinimumCoverage
-		if firstFresh && r.First >= minimum && m.RealTtftMs >= 0 && m.Successes >= r.First && float64(r.First) >= float64(m.Successes)*rules.HealthMinimumCoverage {
-			v := float64(m.RealTtftMs) / float64(r.First) / 1000
-			r.TTFT = &v
-		}
-		if speedFresh && r.Generated >= minimum && m.GenerationTokens > 0 && m.Candidates >= r.Generated && float64(r.Generated) >= float64(m.Candidates)*rules.HealthMinimumCoverage && m.GenerationMs > 0 {
-			v := float64(m.GenerationTokens) * 1000 / float64(m.GenerationMs)
-			r.Speed = &v
-		}
-		if r.TTFT == nil || r.Speed == nil {
-			r.Reason = "Insufficient samples or coverage"
-		}
 	}
 }
 
