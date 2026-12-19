@@ -1,5 +1,7 @@
 # NewAPI-Mao 开发文档
 
+- [接入指南](connect-guide.md) 涵盖两套控制台的客户端配置、密钥选择、模型权限和导入协议。
+
 - [使用日志缓存 Token 百分比](../workflows/2026-12/14_usage_log_cache_token_percentage.md)：Default 使用日志 Token 列按总输入 Token 显示缓存读取比例，并记录字段语义、异常值与未知态边界。
 
 - [Default 发票管理侧栏名称恢复](../workflows/2026-12/14_invoice_management_sidebar_label.md)：Default 管理员 `/invoice-management` 侧栏恢复“Invoice Management / 发票管理”；Classic 已正确，计费与支付设置名称不变。

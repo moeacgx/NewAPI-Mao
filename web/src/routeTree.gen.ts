@@ -41,6 +41,8 @@ import { Route as AuthenticatedBenefitsIndexRouteImport } from './routes/_authen
 import { Route as AuthenticatedCanvasIndexRouteImport } from './routes/_authenticated/canvas/index'
 import { Route as AuthenticatedChannelsIndexRouteImport } from './routes/_authenticated/channels/index'
 import { Route as AuthenticatedChatChatIdRouteImport } from './routes/_authenticated/chat/$chatId'
+import { Route as AuthenticatedConnectIndexRouteImport } from './routes/_authenticated/connect/index'
+import { Route as AuthenticatedConnectGuideRouteImport } from './routes/_authenticated/connect/$guide'
 import { Route as AuthenticatedDashboardIndexRouteImport } from './routes/_authenticated/dashboard/index'
 import { Route as AuthenticatedDashboardSectionRouteImport } from './routes/_authenticated/dashboard/$section'
 import { Route as AuthenticatedErrorsErrorRouteImport } from './routes/_authenticated/errors/$error'
@@ -254,6 +256,18 @@ const AuthenticatedChatChatIdRoute = AuthenticatedChatChatIdRouteImport.update({
   path: '/chat/$chatId',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
+const AuthenticatedConnectIndexRoute =
+  AuthenticatedConnectIndexRouteImport.update({
+    id: '/connect/',
+    path: '/connect/',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
+const AuthenticatedConnectGuideRoute =
+  AuthenticatedConnectGuideRouteImport.update({
+    id: '/connect/$guide',
+    path: '/connect/$guide',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
 const AuthenticatedDashboardIndexRoute =
   AuthenticatedDashboardIndexRouteImport.update({
     id: '/dashboard/',
@@ -560,6 +574,7 @@ export interface FileRoutesByFullPath {
   '/supplier-applications/': typeof SupplierApplicationsIndexRoute
   '/user/reset': typeof authUserResetRoute
   '/chat/$chatId': typeof AuthenticatedChatChatIdRoute
+  '/connect/$guide': typeof AuthenticatedConnectGuideRoute
   '/dashboard/$section': typeof AuthenticatedDashboardSectionRoute
   '/errors/$error': typeof AuthenticatedErrorsErrorRoute
   '/models/$section': typeof AuthenticatedModelsSectionRoute
@@ -569,6 +584,7 @@ export interface FileRoutesByFullPath {
   '/benefits/': typeof AuthenticatedBenefitsIndexRoute
   '/canvas/': typeof AuthenticatedCanvasIndexRoute
   '/channels/': typeof AuthenticatedChannelsIndexRoute
+  '/connect/': typeof AuthenticatedConnectIndexRoute
   '/dashboard/': typeof AuthenticatedDashboardIndexRoute
   '/extensions/': typeof AuthenticatedExtensionsIndexRoute
   '/game-center/': typeof AuthenticatedGameCenterIndexRoute
@@ -638,6 +654,7 @@ export interface FileRoutesByTo {
   '/supplier-applications': typeof SupplierApplicationsIndexRoute
   '/user/reset': typeof authUserResetRoute
   '/chat/$chatId': typeof AuthenticatedChatChatIdRoute
+  '/connect/$guide': typeof AuthenticatedConnectGuideRoute
   '/dashboard/$section': typeof AuthenticatedDashboardSectionRoute
   '/errors/$error': typeof AuthenticatedErrorsErrorRoute
   '/models/$section': typeof AuthenticatedModelsSectionRoute
@@ -647,6 +664,7 @@ export interface FileRoutesByTo {
   '/benefits': typeof AuthenticatedBenefitsIndexRoute
   '/canvas': typeof AuthenticatedCanvasIndexRoute
   '/channels': typeof AuthenticatedChannelsIndexRoute
+  '/connect': typeof AuthenticatedConnectIndexRoute
   '/dashboard': typeof AuthenticatedDashboardIndexRoute
   '/extensions': typeof AuthenticatedExtensionsIndexRoute
   '/game-center': typeof AuthenticatedGameCenterIndexRoute
@@ -720,6 +738,7 @@ export interface FileRoutesById {
   '/supplier-applications/': typeof SupplierApplicationsIndexRoute
   '/(auth)/user/reset': typeof authUserResetRoute
   '/_authenticated/chat/$chatId': typeof AuthenticatedChatChatIdRoute
+  '/_authenticated/connect/$guide': typeof AuthenticatedConnectGuideRoute
   '/_authenticated/dashboard/$section': typeof AuthenticatedDashboardSectionRoute
   '/_authenticated/errors/$error': typeof AuthenticatedErrorsErrorRoute
   '/_authenticated/models/$section': typeof AuthenticatedModelsSectionRoute
@@ -729,6 +748,7 @@ export interface FileRoutesById {
   '/_authenticated/benefits/': typeof AuthenticatedBenefitsIndexRoute
   '/_authenticated/canvas/': typeof AuthenticatedCanvasIndexRoute
   '/_authenticated/channels/': typeof AuthenticatedChannelsIndexRoute
+  '/_authenticated/connect/': typeof AuthenticatedConnectIndexRoute
   '/_authenticated/dashboard/': typeof AuthenticatedDashboardIndexRoute
   '/_authenticated/extensions/': typeof AuthenticatedExtensionsIndexRoute
   '/_authenticated/game-center/': typeof AuthenticatedGameCenterIndexRoute
@@ -801,6 +821,7 @@ export interface FileRouteTypes {
     | '/supplier-applications/'
     | '/user/reset'
     | '/chat/$chatId'
+    | '/connect/$guide'
     | '/dashboard/$section'
     | '/errors/$error'
     | '/models/$section'
@@ -810,6 +831,7 @@ export interface FileRouteTypes {
     | '/benefits/'
     | '/canvas/'
     | '/channels/'
+    | '/connect/'
     | '/dashboard/'
     | '/extensions/'
     | '/game-center/'
@@ -879,6 +901,7 @@ export interface FileRouteTypes {
     | '/supplier-applications'
     | '/user/reset'
     | '/chat/$chatId'
+    | '/connect/$guide'
     | '/dashboard/$section'
     | '/errors/$error'
     | '/models/$section'
@@ -888,6 +911,7 @@ export interface FileRouteTypes {
     | '/benefits'
     | '/canvas'
     | '/channels'
+    | '/connect'
     | '/dashboard'
     | '/extensions'
     | '/game-center'
@@ -960,6 +984,7 @@ export interface FileRouteTypes {
     | '/supplier-applications/'
     | '/(auth)/user/reset'
     | '/_authenticated/chat/$chatId'
+    | '/_authenticated/connect/$guide'
     | '/_authenticated/dashboard/$section'
     | '/_authenticated/errors/$error'
     | '/_authenticated/models/$section'
@@ -969,6 +994,7 @@ export interface FileRouteTypes {
     | '/_authenticated/benefits/'
     | '/_authenticated/canvas/'
     | '/_authenticated/channels/'
+    | '/_authenticated/connect/'
     | '/_authenticated/dashboard/'
     | '/_authenticated/extensions/'
     | '/_authenticated/game-center/'
@@ -1258,6 +1284,20 @@ declare module '@tanstack/react-router' {
       path: '/chat/$chatId'
       fullPath: '/chat/$chatId'
       preLoaderRoute: typeof AuthenticatedChatChatIdRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/connect/': {
+      id: '/_authenticated/connect/'
+      path: '/connect'
+      fullPath: '/connect/'
+      preLoaderRoute: typeof AuthenticatedConnectIndexRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/connect/$guide': {
+      id: '/_authenticated/connect/$guide'
+      path: '/connect/$guide'
+      fullPath: '/connect/$guide'
+      preLoaderRoute: typeof AuthenticatedConnectGuideRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
     '/_authenticated/dashboard/': {
@@ -1682,6 +1722,7 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedSystemSettingsRouteRoute: typeof AuthenticatedSystemSettingsRouteRouteWithChildren
   AuthenticatedChat2linkRoute: typeof AuthenticatedChat2linkRoute
   AuthenticatedChatChatIdRoute: typeof AuthenticatedChatChatIdRoute
+  AuthenticatedConnectGuideRoute: typeof AuthenticatedConnectGuideRoute
   AuthenticatedDashboardSectionRoute: typeof AuthenticatedDashboardSectionRoute
   AuthenticatedErrorsErrorRoute: typeof AuthenticatedErrorsErrorRoute
   AuthenticatedModelsSectionRoute: typeof AuthenticatedModelsSectionRoute
@@ -1691,6 +1732,7 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedBenefitsIndexRoute: typeof AuthenticatedBenefitsIndexRoute
   AuthenticatedCanvasIndexRoute: typeof AuthenticatedCanvasIndexRoute
   AuthenticatedChannelsIndexRoute: typeof AuthenticatedChannelsIndexRoute
+  AuthenticatedConnectIndexRoute: typeof AuthenticatedConnectIndexRoute
   AuthenticatedDashboardIndexRoute: typeof AuthenticatedDashboardIndexRoute
   AuthenticatedExtensionsIndexRoute: typeof AuthenticatedExtensionsIndexRoute
   AuthenticatedGameCenterIndexRoute: typeof AuthenticatedGameCenterIndexRoute
@@ -1724,6 +1766,7 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
     AuthenticatedSystemSettingsRouteRouteWithChildren,
   AuthenticatedChat2linkRoute: AuthenticatedChat2linkRoute,
   AuthenticatedChatChatIdRoute: AuthenticatedChatChatIdRoute,
+  AuthenticatedConnectGuideRoute: AuthenticatedConnectGuideRoute,
   AuthenticatedDashboardSectionRoute: AuthenticatedDashboardSectionRoute,
   AuthenticatedErrorsErrorRoute: AuthenticatedErrorsErrorRoute,
   AuthenticatedModelsSectionRoute: AuthenticatedModelsSectionRoute,
@@ -1734,6 +1777,7 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedBenefitsIndexRoute: AuthenticatedBenefitsIndexRoute,
   AuthenticatedCanvasIndexRoute: AuthenticatedCanvasIndexRoute,
   AuthenticatedChannelsIndexRoute: AuthenticatedChannelsIndexRoute,
+  AuthenticatedConnectIndexRoute: AuthenticatedConnectIndexRoute,
   AuthenticatedDashboardIndexRoute: AuthenticatedDashboardIndexRoute,
   AuthenticatedExtensionsIndexRoute: AuthenticatedExtensionsIndexRoute,
   AuthenticatedGameCenterIndexRoute: AuthenticatedGameCenterIndexRoute,

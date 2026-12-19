@@ -109,6 +109,12 @@ export function SidebarModulesSection({
           'Use the current login session to open Infinite Canvas.'
         ),
       },
+      connect: {
+        title: t('Connection guide'),
+        description: t(
+          'View installation steps, import options and manual settings.'
+        ),
+      },
       chat: {
         title: t('Chat'),
         description: t('Access previous conversations and start new ones.'),

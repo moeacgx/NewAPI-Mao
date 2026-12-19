@@ -128,7 +128,10 @@ describe('操练场令牌请求', () => {
     ])
     expect(api.get).toHaveBeenCalledWith(
       '/pg/token/models',
-      expect.objectContaining({ headers: { 'X-Playground-Token-Id': '7' } })
+      expect.objectContaining({
+        headers: { 'X-Playground-Token-Id': '7' },
+        disableDuplicate: true,
+      })
     )
     vi.mocked(api.get).mockResolvedValueOnce({
       data: { error: { message: 'Token disabled' } },

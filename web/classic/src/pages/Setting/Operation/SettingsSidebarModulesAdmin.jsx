@@ -198,6 +198,13 @@ export default function SettingsSidebarModulesAdmin(props) {
           title: t('无限画布'),
           description: t('选择分组后打开无限画布'),
         },
+        {
+          key: 'connect',
+          title: t('Connection guide'),
+          description: t(
+            'View installation steps, import options and manual settings.',
+          ),
+        },
         { key: 'chat', title: t('聊天'), description: t('聊天会话管理') },
       ],
     },

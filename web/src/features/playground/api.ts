@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { api } from '@/lib/api'
+import { api, type ApiRequestConfig } from '@/lib/api'
 
 import { API_ENDPOINTS } from './constants'
 import {
@@ -61,9 +61,18 @@ export async function sendChatCompletion(
   }
 }
 
-export async function getTokenModels(tokenId: number): Promise<ModelOption[]> {
+export async function getTokenModels(
+  tokenId: number,
+  options?: Pick<
+    ApiRequestConfig,
+    'signal' | 'skipErrorHandler' | 'skipBusinessError' | 'skipAuthRefresh'
+  >
+): Promise<ModelOption[]> {
   const res = await api.get('/pg/token/models', {
     headers: { 'X-Playground-Token-Id': String(tokenId) },
+    // 通用去重键不含请求头，不同令牌的模型请求必须独立。
+    disableDuplicate: true,
+    ...options,
   })
   if (res.data.success === false || !Array.isArray(res.data.data)) {
     throw new Error(

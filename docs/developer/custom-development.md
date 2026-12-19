@@ -1,5 +1,9 @@
 # NewAPI-Mao 二次开发能力
 
+## 接入指南
+
+Default 和 Classic 共用[接入指南](connect-guide.md)，支持 CC Switch、magpie、Claude Code/Desktop、Codex、DeepSeek Harness 和 pi。配置由浏览器生成，客户端负责确认导入。站点能发起协议跳转，实际安装和写入结果由客户端显示。
+
 ## Issue #398–#402 本轮交付状态
 
 新一轮独立审查发现的活动列表刷新丢失、API 地址 500 全页跳转两项 P2 及日志 `__proto__` 名称丢失 P3 均已返修并独立复验；返佣、Logo、Classic 立即提交新独审 44 项通过。此前双模板构建结果只对应当时快照，不能作为这次返修后的发布构建。用户已授权提交推送 dev、部署 zzapi 并切换 Default，截至本段登记均尚未执行；dev 纯本轮提交与保留线上 money MCP overlay 的组合产物边界见[部署专题](../workflows/2026-11/16_issue401_dev_zzapi_deployment.md)，实际冻结、构建、发布和切换尚未执行，由协调者在全部工作者解决与最终门禁后统一登记；详见[收口记录](../workflows/2026-11/17_issue398_405_release_closeout.md)。并行 MCP 内容保留，不同步上游。

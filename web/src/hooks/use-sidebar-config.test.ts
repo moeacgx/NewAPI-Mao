@@ -42,6 +42,36 @@ const customGroups: NavGroup[] = [
 ]
 
 describe('sidebar configuration filtering', () => {
+  test('旧配置显示接入指南，管理员或个人关闭后隐藏整组入口', () => {
+    const legacy = parseSidebarConfig({
+      chat: { enabled: true, canvas: false },
+    })
+    const hidden = { chat: { enabled: true, connect: false } }
+    const navigation: NavGroup[] = [
+      {
+        title: 'Chat',
+        items: [
+          {
+            title: 'Connection guide',
+            items: [
+              { title: 'CC Switch', url: '/connect/cc-switch' },
+              { title: 'Codex', url: '/connect/codex' },
+            ],
+          },
+        ],
+      },
+    ]
+    expect(filterSidebarNavGroups(navigation, legacy, null)).toEqual(navigation)
+    expect(filterSidebarNavGroups(navigation, legacy, hidden)).toEqual([])
+    expect(
+      filterSidebarNavGroups(navigation, parseSidebarConfig(hidden), null)
+    ).toEqual([])
+    expect(isModuleEnabled('/connect/pi', legacy, null, hidden)).toBe(false)
+    expect(isModuleEnabled('/connect/pi', legacy, null, { chat: false })).toBe(
+      false
+    )
+  })
+
   test('提示词中心遵循独立开关而不依赖令牌入口', () => {
     const hidden = parseSidebarConfig({
       console: { token: true, prompt_center: false },

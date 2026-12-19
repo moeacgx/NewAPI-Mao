@@ -31,6 +31,9 @@ describe('legacy frontend route migration', () => {
       '/console/subscription': '/subscriptions',
       '/console/channel': '/channels',
       '/console/token': '/keys',
+      '/console/connect': '/connect',
+      '/console/connect/claude-code?tool=magpie':
+        '/connect/claude-code?tool=magpie',
       '/console/playground': '/playground',
       '/console/redemption': '/redemption-codes',
       '/console/user': '/users',

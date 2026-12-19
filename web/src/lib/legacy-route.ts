@@ -81,6 +81,12 @@ export function resolveLegacyRoute(rawHref: string): string | null {
   if (pathname === '/console/topup') {
     return buildTargetHref('/wallet', source)
   }
+  if (
+    pathname === '/console/connect' ||
+    pathname.startsWith('/console/connect/')
+  ) {
+    return buildTargetHref(pathname.slice('/console'.length), source)
+  }
   if (pathname === '/console/setting') {
     const tab = source.searchParams.get('tab') ?? ''
     const target = legacySettingsTabs[tab] ?? '/system-settings'
