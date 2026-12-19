@@ -42,6 +42,7 @@ export const DEFAULT_ADMIN_CONFIG = {
     enabled: true,
     playground: true,
     canvas: true,
+    connect: true,
     chat: true,
     canvasOrigin: CANVAS_APP_ORIGIN,
     canvasIcon: DEFAULT_CANVAS_ICON,

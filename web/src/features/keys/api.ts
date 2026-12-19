@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { api } from '@/lib/api'
+import { api, type ApiRequestConfig } from '@/lib/api'
 
 import type {
   ApiKey,
@@ -48,7 +48,8 @@ export async function getApiKeys(
 // Search API keys by keyword or token (with pagination)
 export async function searchApiKeys(
   params: SearchApiKeysParams,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  options?: Pick<ApiRequestConfig, 'skipErrorHandler' | 'skipBusinessError'>
 ): Promise<GetApiKeysResponse> {
   const { keyword = '', token = '', status, active_only, p, size } = params
   const queryParams = new URLSearchParams()
@@ -61,6 +62,7 @@ export async function searchApiKeys(
   const res = await api.get(`/api/token/search?${queryParams.toString()}`, {
     signal,
     disableDuplicate: true,
+    ...options,
   })
   return res.data
 }
@@ -82,7 +84,7 @@ export async function getTokenAutoGroups(): Promise<
 // Create a new API key
 export async function createApiKey(
   data: ApiKeyFormData
-): Promise<ApiResponse<ApiKey>> {
+): Promise<ApiResponse<Pick<ApiKey, 'id'>>> {
   const res = await api.post('/api/token/', data)
   return res.data
 }

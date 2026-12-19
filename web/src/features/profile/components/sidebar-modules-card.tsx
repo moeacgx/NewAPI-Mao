@@ -81,6 +81,13 @@ export function SidebarModulesCard() {
             description: t('Open Infinite Canvas with selected group'),
           },
           {
+            key: 'connect',
+            title: t('Connection guide'),
+            description: t(
+              'View installation steps, import options and manual settings.'
+            ),
+          },
+          {
             key: 'chat',
             title: t('Chat'),
             description: t('Chat session management'),

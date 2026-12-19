@@ -1015,6 +1015,7 @@ const EditTokenModal = (props) => {
     } else {
       const count = parseInt(values.tokenCount, 10) || 1;
       let successCount = 0;
+      let firstCreatedId;
       for (let i = 0; i < count; i++) {
         let {
           tokenCount: _tc,
@@ -1068,9 +1069,18 @@ const EditTokenModal = (props) => {
         }
         localInputs.model_limits = localInputs.model_limits.join(',');
         localInputs.model_limits_enabled = localInputs.model_limits.length > 0;
-        let res = await API.post(`/api/token/`, localInputs);
+        const res = await API.post('/api/token/', localInputs).catch(
+          () => null,
+        );
+        // 请求异常已由全局拦截器提示，保留已成功创建的令牌和首条 ID。
+        if (!res) {
+          if (successCount > 0) break;
+          setLoading(false);
+          return;
+        }
         const { success, message } = res.data;
         if (success) {
+          if (successCount === 0) firstCreatedId = res.data.data?.id;
           successCount++;
         } else {
           showError(t(message));
@@ -1078,8 +1088,13 @@ const EditTokenModal = (props) => {
         }
       }
       if (successCount > 0) {
-        showSuccess(t('令牌创建成功，请在列表页面点击复制获取令牌！'));
-        props.refresh();
+        props.onCreated?.(firstCreatedId);
+        showSuccess(
+          props.onCreated
+            ? t('创建成功')
+            : t('令牌创建成功，请在列表页面点击复制获取令牌！'),
+        );
+        props.refresh?.();
         props.handleClose();
       }
     }

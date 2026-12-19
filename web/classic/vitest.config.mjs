@@ -1,6 +1,14 @@
 import { defineConfig } from 'vitest/config';
 export default defineConfig({
-  resolve: { dedupe: ['react', 'react-dom', 'react-i18next'] },
+  resolve: {
+    dedupe: [
+      'react',
+      'react-dom',
+      'react-i18next',
+      'lucide-react',
+      '@lobehub/icons',
+    ],
+  },
   esbuild: { jsx: 'automatic' },
   test: {
     environment: 'jsdom',

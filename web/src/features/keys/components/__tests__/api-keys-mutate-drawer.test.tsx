@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { afterEach, describe, expect, test } from 'vitest'
+import { afterEach, describe, expect, test, vi } from 'vitest'
 
 const { createInstance } = await import('i18next')
 const { I18nextProvider, initReactI18next } = await import('react-i18next')
@@ -102,11 +102,16 @@ function installApiFixtures(
     expect(url).toBe('/api/token/')
     expect(data && typeof data === 'object').toBeTruthy()
     createdPayloads.push(data as Record<string, unknown>)
-    return { data: { success: true, data: {} } }
+    return {
+      data: { success: true, data: { id: 80 + createdPayloads.length } },
+    }
   }
 }
 
-async function renderCreateDrawer(maxCount = 3): Promise<void> {
+async function renderCreateDrawer(
+  maxCount = 3,
+  onCreated?: (id?: number) => void
+): Promise<void> {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
@@ -158,7 +163,11 @@ async function renderCreateDrawer(maxCount = 3): Promise<void> {
     <QueryClientProvider client={queryClient}>
       <I18nextProvider i18n={i18n}>
         <ApiKeysProvider>
-          <ApiKeysMutateDrawer open onOpenChange={() => undefined} />
+          <ApiKeysMutateDrawer
+            open
+            onOpenChange={() => undefined}
+            onCreated={onCreated}
+          />
         </ApiKeysProvider>
       </I18nextProvider>
     </QueryClientProvider>
@@ -368,7 +377,8 @@ describe('API keys mutate drawer Auto group integration', () => {
   test('inherits the root Auto order and sends an empty override for every batch-created key', async () => {
     const createdPayloads: Array<Record<string, unknown>> = []
     installApiFixtures(createdPayloads)
-    await renderCreateDrawer()
+    const onCreated = vi.fn()
+    await renderCreateDrawer(3, onCreated)
 
     const groupTrigger = getControlByLabel('Group')
     expect(groupTrigger.textContent?.includes('auto')).toBe(true)
@@ -389,6 +399,7 @@ describe('API keys mutate drawer Auto group integration', () => {
     fireEvent.click(findButton('Save changes', true))
     await waitFor(() => expect(createdPayloads).toHaveLength(2))
 
+    expect(onCreated).toHaveBeenCalledExactlyOnceWith(81)
     expect(createdPayloads.length).toBe(2)
     expect(createdPayloads[0]?.name).toBe('batch')
     for (const payload of createdPayloads) {
@@ -398,6 +409,20 @@ describe('API keys mutate drawer Auto group integration', () => {
       expect(payload.quota_period).toBe('none')
       expect(payload.quota_period_limit).toBe(0)
     }
+  })
+
+  test('批量创建中途网络中断时仍返回首个成功的令牌 ID', async () => {
+    installApiFixtures([])
+    apiClient.post = vi
+      .fn<ApiMethod>()
+      .mockResolvedValueOnce({ data: { success: true, data: { id: 97 } } })
+      .mockRejectedValueOnce(new Error('offline'))
+    const onCreated = vi.fn()
+    await renderCreateDrawer(3, onCreated)
+    changeInput(getControlByLabel('Name'), 'batch')
+    changeInput(getControlByLabel('Quantity'), '2')
+    fireEvent.click(findButton('Save changes', true))
+    await waitFor(() => expect(onCreated).toHaveBeenCalledExactlyOnceWith(97))
   })
 
   test('preserves an unsaved custom order and mode after Auto to ordinary to Auto changes', async () => {

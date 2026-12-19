@@ -1,0 +1,461 @@
+.connect-guide,
+.cg-dialog {
+  --cg-text: var(--foreground, var(--semi-color-text-0));
+  --cg-muted: var(--muted-foreground, var(--semi-color-text-2));
+  --cg-border: var(--border, var(--semi-color-border));
+  --cg-card: var(--card, var(--semi-color-bg-0));
+  --cg-code: color-mix(in srgb, var(--cg-text) 4%, var(--cg-card));
+  --cg-link: var(--primary, var(--semi-color-primary));
+  --cg-radius: var(--radius-xl, 13px);
+  color: var(--cg-text);
+  font-size: 14px;
+  line-height: 1.55;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.connect-guide {
+  max-width: 980px;
+  padding: 14px 22px 40px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+.classic-console-page .connect-guide {
+  padding-top: 24px;
+}
+.connect-guide :is(h1, h2, p),
+.cg-dialog p {
+  margin: 0;
+}
+.connect-guide h1 {
+  font-size: 26px;
+  line-height: 1.35;
+  font-weight: 650;
+  letter-spacing: -0.45px;
+}
+.connect-guide h2 {
+  font-size: 17px;
+  line-height: 1.5;
+  font-weight: 600;
+}
+.connect-guide :is(p, .cg-description),
+.cg-dialog p {
+  color: var(--cg-muted);
+  font-size: 13.5px;
+  line-height: 1.7;
+}
+.connect-guide :is(h1, h2) svg,
+.cg-number {
+  flex: none;
+}
+.cg-row,
+.cg-between {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  min-width: 0;
+}
+.cg-between {
+  justify-content: space-between;
+}
+.cg-intro h1 {
+  gap: 13px;
+}
+.cg-intro h1 span,
+.cg-logo {
+  display: grid;
+  place-items: center;
+}
+.cg-intro p {
+  margin-top: 8px;
+  font-size: 14px;
+}
+.connect-guide a.cg-link,
+.connect-guide a.cg-official {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  color: var(--cg-link);
+  font-size: 13px;
+  text-decoration: none;
+  font-weight: 500;
+}
+.connect-guide a.cg-link:hover {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.connect-guide a.cg-official {
+  color: var(--cg-text);
+  background: var(--cg-card);
+  border: 1px solid var(--cg-border);
+  border-radius: 8px;
+  padding: 6px 11px;
+}
+.connect-guide a.cg-official:hover {
+  background: var(--cg-code);
+}
+.cg-stack,
+.cg-control,
+.cg-dialog,
+.cg-key {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.cg-key,
+.cg-control {
+  gap: 7px;
+}
+.cg-control {
+  max-width: 100%;
+}
+.cg-panel,
+.cg-client {
+  min-width: 0;
+  padding: 22px 24px;
+  border: 1px solid var(--cg-border);
+  border-radius: var(--cg-radius);
+  background: var(--cg-card);
+  box-shadow: 0 1px 3px #00000006;
+}
+.cg-panel h2 svg {
+  color: var(--cg-link);
+}
+.cg-panel h2 + p {
+  margin-top: -6px;
+}
+.cg-label {
+  font-size: 13px;
+  font-weight: 550;
+}
+.cg-key-row > .cg-key-field {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+.cg-key-row > button {
+  margin-left: auto;
+}
+.cg-address,
+.cg-footer {
+  border-top: 1px solid var(--cg-border);
+  padding-top: 14px;
+  margin-top: 6px;
+  font-size: 13px;
+  color: var(--cg-muted);
+}
+.cg-address code {
+  color: var(--cg-text);
+  font-size: 13px;
+}
+.cg-footer {
+  justify-content: flex-end;
+}
+.cg-clients {
+  margin-top: 6px;
+}
+.cg-clients h2 {
+  margin-bottom: 4px;
+  font-size: 18px;
+}
+.cg-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  margin-top: 16px;
+}
+.connect-guide a.cg-client {
+  color: var(--cg-text);
+  text-decoration: none;
+  padding: 20px;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 14px;
+  align-items: start;
+  transition:
+    background-color 0.16s,
+    border-color 0.16s;
+}
+.cg-client:hover,
+.cg-client:focus-visible {
+  border-color: var(--cg-link);
+  background: color-mix(in srgb, var(--cg-link) 4%, var(--cg-card));
+}
+.cg-client > svg {
+  color: var(--cg-muted);
+  margin-top: 4px;
+}
+.cg-client strong {
+  font-size: 15px;
+  font-weight: 600;
+}
+.cg-client .cg-description {
+  display: block;
+  margin-top: 5px;
+  font-size: 13px;
+}
+.cg-logo {
+  width: 42px;
+  height: 42px;
+  border: 1px solid var(--cg-border);
+  border-radius: 11px;
+  background: var(--cg-code);
+}
+.cg-claude-code,
+.cg-cc-switch {
+  color: #d97757;
+}
+.cg-deepseek-harness {
+  color: #4881f0;
+}
+.cg-magpie {
+  color: #339fcc;
+}
+.cg-pi {
+  color: #9573da;
+}
+.cg-step {
+  display: grid;
+  grid-template-columns: 25px minmax(0, 1fr);
+  gap: 14px 12px;
+  align-items: center;
+}
+.cg-step > :not(.cg-number) {
+  grid-column: 2;
+  min-width: 0;
+}
+.cg-number {
+  align-self: start;
+  font-weight: 600;
+  display: grid;
+  place-items: center;
+  width: 25px;
+  height: 25px;
+  font-size: 13px;
+  border-radius: 50%;
+  color: var(--cg-link);
+  background: color-mix(in srgb, var(--cg-link) 12%, transparent);
+}
+.cg-code {
+  background: var(--cg-code);
+  border: 1px solid var(--cg-border);
+  padding: 10px 14px;
+  border-radius: 9px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 9px;
+  min-width: 0;
+}
+.cg-code pre {
+  color: var(--cg-text);
+  background: transparent;
+  overflow: auto;
+  min-width: 0;
+  margin: 0;
+  flex: 1 1 180px;
+  max-height: 380px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.cg-code pre code {
+  padding: 0;
+  color: inherit;
+  background: transparent;
+  font:
+    13px/1.7 ui-monospace,
+    Consolas,
+    'Liberation Mono',
+    monospace;
+}
+.cg-code button {
+  margin-left: auto;
+}
+.cg-code.cg-file {
+  display: block;
+  padding: 0;
+}
+.cg-file pre {
+  padding: 14px 16px;
+}
+.cg-code-title {
+  font-size: 12.5px;
+  padding: 6px 14px;
+  color: var(--cg-muted);
+  border-bottom: 1px solid var(--cg-border);
+}
+.cg-hint {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+}
+.cg-hint svg {
+  flex: none;
+  margin-top: 4px;
+}
+.cg-summary {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 10px 15px;
+  background: var(--cg-code);
+  border: 1px solid var(--cg-border);
+  border-radius: 8px;
+  font-size: 13px;
+  padding: 14px;
+  margin: 0;
+}
+.cg-summary dt {
+  color: var(--cg-muted);
+}
+.cg-summary dd {
+  text-align: right;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.cg-dialog {
+  gap: 17px;
+}
+.cg-dialog-footer {
+  justify-content: flex-end;
+}
+.cg-tabs {
+  min-width: 0;
+}
+.cg-tabs > [data-slot='tabs-list'] {
+  justify-content: flex-start;
+  height: auto;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.cg-tabs > [data-slot='tabs-list'][data-variant='line'] {
+  width: 100%;
+  gap: 12px;
+  border-bottom: 1px solid var(--cg-border);
+  padding: 0 0 4px;
+}
+.cg-tabs > [data-slot='tabs-list'] [data-slot='tabs-trigger'] {
+  flex: 0 1 auto;
+  min-height: 30px;
+  padding-inline: 12px;
+  font-size: 13px;
+  white-space: normal;
+}
+.cg-tabs > [data-slot='tabs-content'] {
+  margin-top: 6px;
+}
+.cg-tabs > .semi-tabs-content {
+  padding-top: 14px;
+}
+.cg-tabs .semi-tabs-bar {
+  overflow-x: auto;
+}
+.cg-tabs .semi-tabs-tab {
+  font-size: 13px;
+}
+.connect-guide .cg-text-action {
+  padding: 2px 4px;
+  font-size: 13px;
+}
+.connect-guide .cg-button {
+  min-height: 36px;
+  height: auto;
+}
+.connect-guide .semi-button-content {
+  gap: 6px;
+}
+.connect-guide .semi-select {
+  min-height: 36px;
+}
+.connect-guide .cg-key-field .semi-select-selection {
+  min-width: 0;
+}
+.connect-guide button,
+.cg-dialog button {
+  white-space: normal;
+}
+.cg-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+@media (max-width: 900px) {
+  .connect-guide {
+    padding: 12px 8px 30px;
+    gap: 16px;
+  }
+  .cg-panel {
+    padding: 18px;
+  }
+  .connect-guide a.cg-client {
+    padding: 16px;
+    gap: 10px;
+  }
+  .cg-logo {
+    width: 34px;
+    height: 34px;
+  }
+  .cg-step > :not(.cg-number):not(:nth-child(2)) {
+    grid-column: 1/-1;
+  }
+}
+@media (max-width: 680px) {
+  .connect-guide {
+    padding: 8px 0 28px;
+  }
+  .connect-guide h1 {
+    font-size: 21px;
+    gap: 8px;
+  }
+  .cg-intro h1 svg {
+    width: 26px;
+    height: 26px;
+  }
+  .connect-guide h2 {
+    font-size: 16px;
+  }
+  .cg-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+  .cg-panel {
+    padding: 16px;
+  }
+  .cg-step {
+    gap: 12px 8px;
+  }
+  .cg-row,
+  .cg-between {
+    gap: 8px;
+  }
+  .cg-key-row > .cg-key-field {
+    flex-basis: 100%;
+  }
+  .cg-key-row > button {
+    flex: 1;
+  }
+  .cg-code pre code {
+    font-size: 12px;
+  }
+  .cg-code {
+    padding: 9px 11px;
+  }
+  .cg-tabs > [data-slot='tabs-list'][data-variant='line'] {
+    gap: 4px;
+  }
+  .cg-tabs > [data-slot='tabs-list'] [data-slot='tabs-trigger'] {
+    padding-inline: 7px;
+  }
+  .cg-key .cg-between > .cg-row {
+    flex-wrap: wrap;
+  }
+}

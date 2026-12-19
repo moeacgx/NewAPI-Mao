@@ -27,7 +27,14 @@ const { vitePluginSemi } = pkg;
 // https://vitejs.dev/config/
 export default defineConfig(({ command }) => ({
   resolve: {
-    dedupe: ['react', 'react-dom', 'react-i18next'],
+    // 共享指南与经典模板使用同一份 React 和翻译上下文。
+    dedupe: [
+      'react',
+      'react-dom',
+      'react-i18next',
+      'lucide-react',
+      '@lobehub/icons',
+    ],
     alias: {
       '@': path.resolve(__dirname, './src'),
     },

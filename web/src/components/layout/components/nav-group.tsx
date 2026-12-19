@@ -193,10 +193,17 @@ function SidebarMenuCollapsible({
         <ChevronRight className='ms-auto size-4 shrink-0 transition-transform duration-200 group-data-[panel-open]/collapsible-trigger:rotate-90' />
       </CollapsibleTrigger>
       <CollapsibleContent className='CollapsibleContent'>
-        <SidebarMenuSub>
+        <SidebarMenuSub
+          className={item.compact ? 'mx-0 ms-2 px-0 ps-1' : undefined}
+        >
           {item.items.map((subItem) => (
             <SidebarMenuSubItem key={subItem.title}>
               <SidebarMenuSubButton
+                className={
+                  item.compact
+                    ? 'h-auto min-h-8 gap-1.5 px-1 py-1 data-[size=md]:text-[13px] [&>svg]:size-3.5'
+                    : undefined
+                }
                 isActive={checkIsActive(href, subItem)}
                 render={
                   <Link
@@ -206,8 +213,18 @@ function SidebarMenuCollapsible({
                   />
                 }
               >
-                {subItem.icon && <subItem.icon className='shrink-0' />}
-                <span className='min-w-0 flex-1 truncate'>{subItem.title}</span>
+                {subItem.icon && (
+                  <subItem.icon aria-hidden className='shrink-0' />
+                )}
+                <span
+                  className={
+                    item.compact
+                      ? 'min-w-0 flex-1 leading-4 whitespace-normal!'
+                      : 'min-w-0 flex-1 truncate'
+                  }
+                >
+                  {subItem.title}
+                </span>
                 {subItem.badge && <NavBadge>{subItem.badge}</NavBadge>}
               </SidebarMenuSubButton>
             </SidebarMenuSubItem>

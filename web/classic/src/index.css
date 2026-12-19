@@ -255,6 +255,29 @@ code {
   min-width: 0;
 }
 
+/* 仅压缩指南子项的双重缩进，让客户端名称在窄侧栏内完整显示。 */
+.sidebar-nav .sidebar-guide-group.semi-navigation-item {
+  padding-inline: 0 !important;
+}
+
+.sidebar-nav .sidebar-guide-group > .semi-navigation-sub-title {
+  padding-inline: 12px !important;
+}
+
+.sidebar-guide-link .semi-navigation-item {
+  padding-inline: 10px 4px !important;
+  min-height: 32px;
+}
+
+.sidebar-guide-link .semi-navigation-item-text,
+.sidebar-guide-title {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 17px;
+}
+
 .semi-navigation-item,
 .semi-navigation-sub-title {
   height: 100% !important;
