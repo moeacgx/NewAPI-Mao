@@ -89,6 +89,38 @@ func TestSystemTaskActiveKeyPreventsDuplicateActiveRun(t *testing.T) {
 	assert.Equal(t, task.TaskID, activeTask.TaskID)
 }
 
+func TestSystemTaskSharedActiveKeyBlocksDifferentTaskTypes(t *testing.T) {
+	truncateTables(t)
+
+	first, err := CreateSystemTaskWithActiveKey("log_cleanup", "database_maintenance", nil, nil)
+	require.NoError(t, err)
+	_, err = CreateSystemTaskWithActiveKey("database_compact", "database_maintenance", nil, nil)
+	require.Error(t, err)
+
+	active, err := GetActiveSystemTaskByActiveKey("database_maintenance")
+	require.NoError(t, err)
+	require.NotNil(t, active)
+	assert.Equal(t, first.TaskID, active.TaskID)
+	assert.Equal(t, "log_cleanup", active.Type)
+}
+
+func TestSystemTaskLeaseOwnerRequiresLiveLock(t *testing.T) {
+	truncateTables(t)
+
+	task, err := CreateSystemTask(SystemTaskTypeLogCleanup, nil, nil)
+	require.NoError(t, err)
+	_, claimed, err := ClaimSystemTask(task.ID, task.Type, "runner-a", common.GetTimestamp()+60)
+	require.NoError(t, err)
+	require.True(t, claimed)
+
+	require.NoError(t, CheckSystemTaskLeaseOwner(t.Context(), task.TaskID, "runner-a"))
+	require.ErrorIs(t, CheckSystemTaskLeaseOwner(t.Context(), task.TaskID, "runner-b"), ErrSystemTaskLockLost)
+
+	require.NoError(t, DB.Model(&SystemTaskLock{}).Where("task_id = ?", task.TaskID).
+		Update("locked_until", common.GetTimestamp()-1).Error)
+	require.ErrorIs(t, CheckSystemTaskLeaseOwner(t.Context(), task.TaskID, "runner-a"), ErrSystemTaskLockLost)
+}
+
 func TestSystemTaskLockPreventsConcurrentClaim(t *testing.T) {
 	truncateTables(t)
 

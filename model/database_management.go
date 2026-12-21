@@ -43,6 +43,7 @@ type DatabaseManagement struct {
 	BackupError     string `json:"-" gorm:"type:text"`
 	CleanupError    string `json:"-" gorm:"type:text"`
 	CompactError    string `json:"-" gorm:"type:text"`
+	CompactPending  string `json:"-" gorm:"type:text"`
 	IncidentID      string `json:"-" gorm:"size:64"`
 	AlertSent       bool   `json:"-"`
 }
@@ -127,4 +128,39 @@ func UpdateDatabaseManagement(ctx context.Context, revision int64, values map[st
 		}
 	}
 	return nil
+}
+
+// UpdateDatabaseManagementForTask atomically requires the caller's live task lease.
+func UpdateDatabaseManagementForTask(ctx context.Context, revision int64, taskID, runnerID string, values map[string]any) error {
+	now := common.GetTimestamp()
+	result := DB.WithContext(ctx).Model(&DatabaseManagement{}).
+		Where("id = 1 AND revision = ?", revision).
+		Where("EXISTS (SELECT 1 FROM system_task_locks WHERE system_task_locks.task_id = ? AND system_task_locks.locked_by = ? AND system_task_locks.locked_until >= ?)", taskID, runnerID, now).
+		Updates(values)
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		if err := CheckSystemTaskLeaseOwner(ctx, taskID, runnerID); err != nil {
+			return err
+		}
+		var current DatabaseManagement
+		if err := DB.WithContext(ctx).Select("revision").First(&current, 1).Error; err != nil || current.Revision != revision {
+			return errors.New("数据库管理配置已更新，请刷新页面重试")
+		}
+	}
+	return nil
+}
+
+func UpdateDatabaseManagementCompactPending(ctx context.Context, expected, next string) (bool, error) {
+	if expected == next {
+		return true, nil
+	}
+	result := DB.WithContext(ctx).Model(&DatabaseManagement{}).
+		Where("id = 1 AND COALESCE(compact_pending, '') = ?", expected).
+		Update("compact_pending", next)
+	if result.Error != nil {
+		return false, result.Error
+	}
+	return result.RowsAffected > 0, nil
 }

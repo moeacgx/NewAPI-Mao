@@ -81,6 +81,9 @@ func (logCleanupHandler) Type() string { return model.SystemTaskTypeLogCleanup }
 
 func (logCleanupHandler) Run(ctx context.Context, task *model.SystemTask, runnerID string) {
 	runLogCleanupTask(ctx, task, runnerID)
+	scheduleCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	resumePendingDatabaseCompact(scheduleCtx)
 }
 
 func init() {
@@ -170,12 +173,15 @@ func StartLogCleanupTask(targetTimestamp int64) (*model.SystemTask, error) {
 		return nil, errors.New("target timestamp is required")
 	}
 
-	activeTask, err := model.GetActiveSystemTask(model.SystemTaskTypeLogCleanup)
+	activeTask, err := model.GetActiveSystemTaskByActiveKey(model.DatabaseMaintenanceActiveKey)
 	if err != nil {
 		return nil, err
 	}
 	if activeTask != nil {
-		return activeTask, nil
+		if activeTask.Type == model.SystemTaskTypeLogCleanup {
+			return activeTask, nil
+		}
+		return nil, errors.New("数据库维护任务正在进行，请稍后重试")
 	}
 
 	payload := LogCleanupPayload{
@@ -183,11 +189,14 @@ func StartLogCleanupTask(targetTimestamp int64) (*model.SystemTask, error) {
 		BatchSize:       logCleanupBatchSize,
 	}
 	state := LogCleanupState{}
-	task, err := model.CreateSystemTask(model.SystemTaskTypeLogCleanup, payload, state)
+	task, err := model.CreateSystemTaskWithActiveKey(model.SystemTaskTypeLogCleanup, model.DatabaseMaintenanceActiveKey, payload, state)
 	if err != nil {
-		activeTask, activeErr := model.GetActiveSystemTask(model.SystemTaskTypeLogCleanup)
+		activeTask, activeErr := model.GetActiveSystemTaskByActiveKey(model.DatabaseMaintenanceActiveKey)
 		if activeErr == nil && activeTask != nil {
-			return activeTask, nil
+			if activeTask.Type == model.SystemTaskTypeLogCleanup {
+				return activeTask, nil
+			}
+			return nil, errors.New("数据库维护任务正在进行，请稍后重试")
 		}
 		return nil, err
 	}
@@ -199,7 +208,14 @@ func StartLogCleanupTask(targetTimestamp int64) (*model.SystemTask, error) {
 // bool is true only when a new pending row was created; false means an active
 // task of the same type already exists and was returned.
 func EnqueueSystemTask(taskType string, payload any) (*model.SystemTask, bool, error) {
-	activeTask, err := model.GetActiveSystemTask(taskType)
+	return EnqueueSystemTaskWithActiveKey(taskType, taskType, payload)
+}
+
+func EnqueueSystemTaskWithActiveKey(taskType, activeKey string, payload any) (*model.SystemTask, bool, error) {
+	if activeKey == "" {
+		activeKey = taskType
+	}
+	activeTask, err := model.GetActiveSystemTaskByActiveKey(activeKey)
 	if err != nil {
 		return nil, false, err
 	}
@@ -207,9 +223,9 @@ func EnqueueSystemTask(taskType string, payload any) (*model.SystemTask, bool, e
 		return activeTask, false, nil
 	}
 
-	task, err := model.CreateSystemTask(taskType, payload, nil)
+	task, err := model.CreateSystemTaskWithActiveKey(taskType, activeKey, payload, nil)
 	if err != nil {
-		activeTask, activeErr := model.GetActiveSystemTask(taskType)
+		activeTask, activeErr := model.GetActiveSystemTaskByActiveKey(activeKey)
 		if activeErr == nil && activeTask != nil {
 			return activeTask, false, nil
 		}
@@ -288,7 +304,18 @@ func runSystemTaskScheduler() {
 				continue // not due yet
 			}
 		}
-		if _, err := model.CreateSystemTask(scheduled.Type(), scheduled.NewPayload(), nil); err != nil {
+		activeKey := scheduled.Type()
+		if provider, ok := scheduled.(interface{ ActiveKey() string }); ok {
+			if key := provider.ActiveKey(); key != "" {
+				activeKey = key
+			}
+		}
+		if _, err := model.CreateSystemTaskWithActiveKey(scheduled.Type(), activeKey, scheduled.NewPayload(), nil); err != nil {
+			if activeKey != scheduled.Type() {
+				if activeTask, activeErr := model.GetActiveSystemTaskByActiveKey(activeKey); activeErr == nil && activeTask != nil {
+					continue
+				}
+			}
 			activeTask, activeErr := model.GetActiveSystemTask(scheduled.Type())
 			if activeErr == nil && activeTask != nil {
 				continue

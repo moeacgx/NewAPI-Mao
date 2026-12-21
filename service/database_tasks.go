@@ -21,10 +21,16 @@ var backupVersionPattern = regexp.MustCompile("^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{32}$
 
 type databaseTaskHandler struct{ kind string }
 type databaseTaskInput struct {
-	Manual    bool   `json:"manual"`
-	Revision  int64  `json:"revision"`
-	PreviewAt int64  `json:"preview_at,omitempty"`
-	Version   string `json:"version,omitempty"`
+	Manual    bool     `json:"manual"`
+	Revision  int64    `json:"revision"`
+	PreviewAt int64    `json:"preview_at,omitempty"`
+	Version   string   `json:"version,omitempty"`
+	Tables    []string `json:"tables,omitempty"`
+}
+
+type databaseCleanupResult struct {
+	Deleted int64            `json:"deleted"`
+	Tables  map[string]int64 `json:"tables,omitempty"`
 }
 
 func RegisterDatabaseManagementTasks() {
@@ -35,15 +41,41 @@ func RegisterDatabaseManagementTasks() {
 
 func (h databaseTaskHandler) Type() string { return h.kind }
 
+func (h databaseTaskHandler) ActiveKey() string {
+	if h.kind == databaseCleanupTask || h.kind == databaseCompactTask {
+		return databaseMaintenanceActiveKey
+	}
+	return h.kind
+}
+
+func activeDatabaseMaintenanceTask(ctx context.Context) (*model.SystemTask, error) {
+	active, err := model.GetActiveSystemTaskByActiveKey(databaseMaintenanceActiveKey)
+	if err != nil || active != nil {
+		return active, err
+	}
+	for _, kind := range []string{databaseCleanupTask, databaseCompactTask} {
+		active, err = model.GetActiveSystemTask(kind)
+		if err != nil || active != nil {
+			return active, err
+		}
+	}
+	return nil, nil
+}
+
 // 按快照开始时间调度，避免耗时和调度间隔相加。过期任务由系统任务租约回收。
 func (h databaseTaskHandler) Interval() time.Duration { return 0 }
 func (h databaseTaskHandler) NewPayload() any         { return databaseTaskInput{} }
 func (h databaseTaskHandler) Enabled() bool {
-	if h.kind == databaseCompactTask {
-		return false
-	}
 	c, err := model.LoadDatabaseManagement(context.Background())
 	if err != nil {
+		return false
+	}
+	if h.kind == databaseCompactTask {
+		if databaseCompactSupported() {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			schedulePendingDatabaseCompact(ctx, c)
+		}
 		return false
 	}
 	now := time.Now().Unix()
@@ -51,7 +83,7 @@ func (h databaseTaskHandler) Enabled() bool {
 		if !c.CleanupEnabled || now-c.LastCleanup < databaseCleanupInterval {
 			return false
 		}
-		active, err := model.GetActiveSystemTask(databaseCompactTask)
+		active, err := activeDatabaseMaintenanceTask(context.Background())
 		return err == nil && active == nil
 	}
 	if !c.Enabled {
@@ -111,17 +143,30 @@ func StartDatabaseTask(ctx context.Context, action, version string, revision, pr
 		if err = checkDatabasePreview(c, previewAt); err != nil {
 			return nil, err
 		}
+		active, err := activeDatabaseMaintenanceTask(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if active != nil {
+			if active.Type == databaseCompactTask {
+				return nil, errors.New("在线压缩正在进行，请稍后再清理")
+			}
+			return nil, errors.New("清理任务正在进行，请稍后重试")
+		}
 		kind = databaseCleanupTask
 	case "compact":
 		if !databaseCompactSupported() {
 			return nil, errors.New("在线压缩目前仅支持 PostgreSQL 数据库")
 		}
-		active, err := model.GetActiveSystemTask(databaseCleanupTask)
+		active, err := activeDatabaseMaintenanceTask(ctx)
 		if err != nil {
 			return nil, err
 		}
 		if active != nil {
-			return nil, errors.New("清理任务正在进行，请稍后再在线压缩")
+			if active.Type == databaseCleanupTask {
+				return nil, errors.New("清理任务正在进行，请稍后再在线压缩")
+			}
+			return nil, errors.New("在线压缩任务正在执行，请稍后重试")
 		}
 		kind = databaseCompactTask
 	case "verify":
@@ -138,8 +183,15 @@ func StartDatabaseTask(ctx context.Context, action, version string, revision, pr
 	default:
 		return nil, errors.New("不支持的数据库操作")
 	}
-	task, created, err := EnqueueSystemTask(kind, databaseTaskInput{Manual: true, Revision: c.Revision, Version: version, PreviewAt: previewAt})
+	activeKey := kind
+	if kind == databaseCleanupTask || kind == databaseCompactTask {
+		activeKey = databaseMaintenanceActiveKey
+	}
+	task, created, err := EnqueueSystemTaskWithActiveKey(kind, activeKey, databaseTaskInput{Manual: true, Revision: c.Revision, Version: version, PreviewAt: previewAt})
 	if err == nil && !created {
+		if kind == databaseCleanupTask || kind == databaseCompactTask {
+			return nil, errors.New("数据库维护任务正在执行，请稍后重试")
+		}
 		return nil, errors.New("同类任务正在执行，请稍后重试")
 	}
 	return task, err
@@ -147,12 +199,18 @@ func StartDatabaseTask(ctx context.Context, action, version string, revision, pr
 
 func (h databaseTaskHandler) Run(ctx context.Context, task *model.SystemTask, runnerID string) {
 	status, message := model.SystemTaskStatusSucceeded, ""
-	result, err := h.execute(ctx, task, runnerID)
-	if err != nil {
-		status, message = model.SystemTaskStatusFailed, err.Error()
+	result, execErr := h.execute(ctx, task, runnerID)
+	if execErr != nil {
+		status, message = model.SystemTaskStatusFailed, execErr.Error()
 	}
-	if err = model.FinishSystemTask(task.TaskID, runnerID, status, result, message); err != nil {
+	if err := model.FinishSystemTask(task.TaskID, runnerID, status, result, message); err != nil {
 		common.SysError("数据库维护任务状态保存失败")
+		return
+	}
+	scheduleCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if h.kind == databaseCleanupTask || (h.kind == databaseCompactTask && execErr == nil) {
+		resumePendingDatabaseCompact(scheduleCtx)
 	}
 }
 
@@ -166,7 +224,7 @@ func (h databaseTaskHandler) execute(ctx context.Context, task *model.SystemTask
 		return nil, errors.New("无法加载数据库管理配置")
 	}
 	if h.kind == databaseCompactTask {
-		return executeDatabaseCompact(ctx)
+		return executeDatabaseCompact(ctx, task, runnerID, input.Tables, input.Manual)
 	}
 	if input.Manual && input.Revision != c.Revision {
 		return nil, errors.New("数据库配置已改变，请重新提交")
@@ -253,12 +311,18 @@ func executeDatabaseCleanup(ctx context.Context, c model.DatabaseManagement, inp
 		err = model.CheckDatabaseRetentionTTL()
 	}
 	var count int64
+	var deletedTables map[string]int64
 	if err == nil {
 		runCtx, cancel := context.WithTimeout(ctx, 55*time.Minute)
 		defer cancel()
-		count, err = runDatabaseCleanup(runCtx, databasePolicy(c), asOf, lease)
+		count, deletedTables, err = runDatabaseCleanup(runCtx, databasePolicy(c), asOf, lease)
 		if err != nil {
 			err = fmt.Errorf("清理中断，已处理 %d 条，请检查数据库并重新预览", count)
+		}
+	}
+	if err == nil && count > 0 {
+		if persistErr := persistDeletedCompactTables(ctx, deletedTables); persistErr != nil {
+			err = fmt.Errorf("清理完成但记录待压缩表失败: %w", persistErr)
 		}
 	}
 	message := ""
@@ -269,8 +333,7 @@ func executeDatabaseCleanup(ctx context.Context, c model.DatabaseManagement, inp
 	if saveErr := model.UpdateDatabaseManagement(ctx, c.Revision, updates); saveErr != nil {
 		return nil, saveErr
 	}
-	maybeScheduleDatabaseCompact(ctx, c, count, err)
-	return map[string]int64{"deleted": count}, err
+	return databaseCleanupResult{Deleted: count, Tables: deletedTables}, err
 }
 
 func DatabaseManagementStatus(ctx context.Context) (map[string]any, error) {

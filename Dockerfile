@@ -41,7 +41,7 @@ COPY --from=builder /build/web/dist ./web/dist
 COPY --from=builder-classic /build/classic/dist ./web/classic/dist
 RUN go build -ldflags "-s -w -X 'github.com/QuantumNous/new-api/common.Version=$(cat VERSION)'" -o new-api
 
-FROM debian:bookworm-slim AS builder-repack
+FROM debian:bookworm-slim@sha256:f06537653ac770703bc45b4b113475bd402f451e85223f0f2837acbf89ab020a AS builder-repack
 ARG PG_REPACK_VERSION=1.5.3
 ARG PG_REPACK_SHA256=9439892c0b7c7575677f61133e5692f3e8cfd5c6688c5db4fb202320c668c745
 RUN apt-get update \
@@ -52,7 +52,9 @@ RUN curl -fsSL -o repack.tar.gz "https://github.com/reorg/pg_repack/archive/refs
     && echo "${PG_REPACK_SHA256}  repack.tar.gz" | sha256sum -c - \
     && tar -xzf repack.tar.gz \
     && make -C "pg_repack-ver_${PG_REPACK_VERSION}/bin" \
-    && test -x "pg_repack-ver_${PG_REPACK_VERSION}/bin/pg_repack"
+    && mkdir -p /out \
+    && install -m 0755 "pg_repack-ver_${PG_REPACK_VERSION}/bin/pg_repack" /out/pg_repack \
+    && /out/pg_repack --version
 
 FROM debian:bookworm-slim@sha256:f06537653ac770703bc45b4b113475bd402f451e85223f0f2837acbf89ab020a
 
@@ -62,7 +64,8 @@ RUN apt-get update \
     && update-ca-certificates
 
 COPY --from=builder2 /build/new-api /
-COPY --from=builder-repack /build/pg_repack-ver_1.5.3/bin/pg_repack /usr/local/bin/pg_repack
+COPY --from=builder-repack /out/pg_repack /usr/local/bin/pg_repack
+RUN /usr/local/bin/pg_repack --version
 COPY LICENSE NOTICE THIRD-PARTY-LICENSES.md /licenses/
 EXPOSE 3000
 WORKDIR /data

@@ -88,38 +88,40 @@ func acquireDatabaseCleanup(ctx context.Context) error {
 	return nil
 }
 
-func runDatabaseCleanup(ctx context.Context, p DatabasePolicy, asOf int64, lease func() error) (int64, error) {
+func runDatabaseCleanup(ctx context.Context, p DatabasePolicy, asOf int64, lease func() error) (int64, map[string]int64, error) {
 	items, err := p.cleanupItems(asOf)
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	if err := acquireDatabaseCleanup(ctx); err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	defer logRetentionCleanupRunning.Store(false)
 
 	// 固定本轮截止时间，每张表轮流处理一批，避免积压日志长期阻塞其他表。
 	var deleted int64
+	counts := map[string]int64{}
 	for len(items) > 0 {
 		pending := items[:0]
 		for _, item := range items {
 			if err := lease(); err != nil {
-				return deleted, err
+				return deleted, counts, err
 			}
 			count, err := item.Name.DeleteBatch(ctx, item.before, model.DatabaseCleanupBatchSize)
 			if err != nil {
-				return deleted, fmt.Errorf("清理 %s 失败: %w", item.Name, err)
+				return deleted, counts, fmt.Errorf("清理 %s 失败: %w", item.Name, err)
 			}
 			if count == 0 {
 				continue
 			}
 			deleted += count
+			counts[string(item.Name)] += count
 			pending = append(pending, item)
 			if err := waitForCleanupBatch(ctx); err != nil {
-				return deleted, err
+				return deleted, counts, err
 			}
 		}
 		items = pending
 	}
-	return deleted, nil
+	return deleted, counts, nil
 }

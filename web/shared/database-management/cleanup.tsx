@@ -36,9 +36,10 @@ export function CleanupSettings(props: SettingsProps) {
   const values = draft.values
   if (!values) return null
   const status = db.status.data
-  const cleanupActive = status?.cleanup_status === 'pending' || status?.cleanup_status === 'running'
-  const compactActive = status?.compact_status === 'pending' || status?.compact_status === 'running'
-  const compactSupported = status?.compact_supported !== false
+  const cleanupActive = status?.cleanup_status === 'pending' || status?.cleanup_status === 'running' || db.task?.job === 'cleanup'
+  const compactActive = status?.compact_status === 'pending' || status?.compact_status === 'running' || db.task?.job === 'compact'
+  const maintenanceActive = cleanupActive || compactActive
+  const compactSupported = status?.compact_supported === true
   const schedule = t('The first cleanup runs on the next scheduler check. Each subsequent run starts one hour after the previous run finishes.')
   const enable = t('Enable automatic cleanup')
   const once = t('Clean up once')
@@ -65,7 +66,7 @@ export function CleanupSettings(props: SettingsProps) {
           <Switch
             label={t('Automatic cleanup')}
             checked={config.cleanup_enabled}
-            disabled={db.busy || (!config.cleanup_enabled && (!preview || cleanupActive))}
+            disabled={db.busy || (!config.cleanup_enabled && (!preview || maintenanceActive))}
             onChange={(enabled) => {
               if (enabled) setConfirmation({ action: 'enable', preview })
               else void db.save({ ...config, cleanup_enabled: false })
@@ -91,7 +92,7 @@ export function CleanupSettings(props: SettingsProps) {
         <div className='dbm-between'>
           <h3>{t('Online space reclaim')}</h3>
           <Button
-            disabled={db.busy || cleanupActive || compactActive || !compactSupported}
+            disabled={db.busy || maintenanceActive || !compactSupported}
             onClick={() => setConfirmCompact(true)}
           >
             <HardDrive size={16} aria-hidden />{t('Compact online')}
@@ -104,7 +105,7 @@ export function CleanupSettings(props: SettingsProps) {
           </Metric>
         </div>
         {compactActive && <Notice loading>{status?.compact_status === 'pending' ? t('Queued') : t('Compacting...')}</Notice>}
-        {status?.compact_error && <Notice error>{status.compact_error}</Notice>}
+        {!compactActive && status?.compact_error && <Notice error>{status.compact_error}</Notice>}
         <p className='dbm-muted'>
           {compactSupported
             ? t('Uses pg_repack to rebuild tables with minimal locks, so the service stays online. Runs automatically after cleanup at most once every 24 hours on PostgreSQL.')
@@ -124,7 +125,7 @@ export function CleanupSettings(props: SettingsProps) {
         {config.cleanup_enabled && <p className='dbm-muted'>{t('Turn off automatic cleanup to edit retention periods.')}</p>}
         <NumberFields
           draft={draft}
-          disabled={db.busy || cleanupActive || config.cleanup_enabled}
+          disabled={db.busy || maintenanceActive || config.cleanup_enabled}
           onEdit={db.clearPreview}
           fields={[
             ['log_days', categories.logs],
@@ -138,7 +139,7 @@ export function CleanupSettings(props: SettingsProps) {
           <div className='dbm-row'>
             {draft.dirty && <Button disabled={db.busy} onClick={draft.reset}>{t('Reset')}</Button>}
             <Button
-              disabled={db.busy || cleanupActive || !draft.valid}
+              disabled={db.busy || maintenanceActive || !draft.valid}
               kind={preview ? undefined : 'primary'}
               onClick={() => db.previewCleanup(draft.dirty ? values : undefined, draft.reset)}
             >
@@ -146,7 +147,7 @@ export function CleanupSettings(props: SettingsProps) {
               {draft.dirty ? t('Save and preview') : t('Preview saved rules')}
             </Button>
             {preview && !config.cleanup_enabled && (
-              <Button kind='primary' disabled={db.busy || cleanupActive} onClick={() => setConfirmation({ action: 'enable', preview })}>
+              <Button kind='primary' disabled={db.busy || maintenanceActive} onClick={() => setConfirmation({ action: 'enable', preview })}>
                 <CalendarClock size={16} aria-hidden />{enable}
               </Button>
             )}
@@ -168,7 +169,7 @@ export function CleanupSettings(props: SettingsProps) {
               <strong>{t('Total eligible rows: {{rows}}', { rows: format.count(preview.total) })}</strong>
               <Button
                 kind='danger'
-                disabled={db.busy || cleanupActive || preview.total <= 0}
+                disabled={db.busy || maintenanceActive || preview.total <= 0}
                 onClick={() => setConfirmation({ action: 'once', preview })}
               >
                 <Trash2 size={16} aria-hidden />{once}
@@ -177,7 +178,7 @@ export function CleanupSettings(props: SettingsProps) {
           </>
         )}
       </Card>
-      {confirm && preview && !cleanupActive && (
+      {confirm && preview && !maintenanceActive && (
         <Confirm
           title={confirm === 'enable' ? t('Enable automatic cleanup?') : t('Confirm Cleanup')}
           description={confirm === 'enable' ? schedule + ' ' + deletion : deletion}
@@ -190,7 +191,7 @@ export function CleanupSettings(props: SettingsProps) {
           }}
         />
       )}
-      {confirmCompact && compactSupported && (
+      {confirmCompact && compactSupported && !maintenanceActive && (
         <Confirm
           title={t('Compact database online?')}
           description={t('Uses pg_repack to rebuild tables with minimal locks, so the service stays online. Runs automatically after cleanup at most once every 24 hours on PostgreSQL.')}

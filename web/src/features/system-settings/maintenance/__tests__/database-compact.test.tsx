@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { CleanupSettings } from '../../../../../shared/database-management/cleanup'
 import { HostContext, type DatabaseHost } from '../../../../../shared/database-management/host'
 import { useDraft } from '../../../../../shared/database-management/settings'
-import type { DatabaseStatus } from '../../../../../shared/database-management/api'
+import type { CleanupPreview, DatabaseStatus } from '../../../../../shared/database-management/api'
 import type { DatabaseState } from '../../../../../shared/database-management/use-database'
 
 const config = {
@@ -74,16 +74,20 @@ function createHost(): DatabaseHost {
   } as DatabaseHost
 }
 
-function renderCleanup(status: Partial<DatabaseStatus>, onStart = vi.fn()) {
+function renderCleanup(
+  status: Partial<DatabaseStatus>,
+  options: { preview?: CleanupPreview; task?: DatabaseState['task'] } = {}
+) {
   const merged = { ...baseStatus, ...status }
+  const onStart = vi.fn()
   function Fixture() {
     const draft = useDraft(config)
     const db = {
       config: { data: config, loading: false, error: '' },
       status: { data: merged, loading: false, error: '' },
-      preview: undefined,
+      preview: options.preview,
       busy: false,
-      task: undefined,
+      task: options.task,
       error: '',
       start: onStart,
       save: vi.fn(),
@@ -98,6 +102,13 @@ function renderCleanup(status: Partial<DatabaseStatus>, onStart = vi.fn()) {
   }
   render(<Fixture />)
   return onStart
+}
+
+const preview: CleanupPreview = {
+  revision: 1,
+  preview_at: 1_700_000_100,
+  total: 10,
+  items: [{ name: 'logs', days: 7, rows: 10, oldest_at: 1_700_000_000 }],
 }
 
 describe('database online compaction controls', () => {
@@ -117,6 +128,23 @@ describe('database online compaction controls', () => {
 
     expect(screen.getByRole('button', { name: 'Compact online' })).toBeDisabled()
     expect(screen.getByText('Compacting...')).toBeInTheDocument()
+  })
+
+  it('disables cleanup while the current manual task is a compaction', () => {
+    renderCleanup(
+      { compact_supported: true, compact_status: '', cleanup_status: '' },
+      { preview, task: { job: 'compact', id: 'task-1' } }
+    )
+
+    expect(screen.getByRole('button', { name: 'Compact online' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Clean up once' })).toBeDisabled()
+    expect(screen.getByText('Compacting...')).toBeInTheDocument()
+  })
+
+  it('keeps online compaction disabled when the backend lacks capability status', () => {
+    renderCleanup({ compact_supported: undefined })
+
+    expect(screen.getByRole('button', { name: 'Compact online' })).toBeDisabled()
   })
 
   it('explains that online compaction requires PostgreSQL when unsupported', () => {
