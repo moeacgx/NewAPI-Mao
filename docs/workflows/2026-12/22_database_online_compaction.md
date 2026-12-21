@@ -30,4 +30,14 @@
 
 - 后端：`gofmt`、`go build ./model/ ./service/ ./controller/ ./router/`；新增单元测试覆盖 PostgreSQL URL/关键字 DSN 解析、密码仅进入环境变量、扩展版本和服务支持范围。
 - 前端：Default 与 Classic 共用 `web/shared/database-management` 组件和 15 份语言包（Default 7 个、Classic 8 个）新增 10 个键；Default 类型检查通过，新增 3 项在线压缩交互测试通过，Default 与 Classic 生产构建通过，Classic 语言包 Prettier 检查通过。
-- pg_repack 构建阶段已在 zzapi 主机隔离镜像中验证，客户端 `pg_repack --version` 输出 `pg_repack 1.5.3`；完整应用镜像、PostgreSQL 服务端扩展启用、真实在线压缩与 zzapi 部署尚未执行。
+- pg_repack 构建阶段已在 zzapi 主机隔离镜像中验证，客户端 `pg_repack --version` 输出 `pg_repack 1.5.3`。
+
+## zzapi 部署记录
+
+- 提交 `960dafafef87afc34e87a6d78a235cb3c844657d` 已推送到 `kettu/r2`。
+- 在 zzapi 主机本地构建镜像 `ghcr.io/moeacgx/newapi-mao:kettu-r2-960dafafef87`，镜像 ID `sha256:14e03462871e64df3a083ac44bf05bd374e31d0358278b5a29514b26c4d21a3b`，未推送 GHCR。
+- 从 PGDG 下载 `postgresql-15-repack_1.5.3-3.pgdg13+1_amd64.deb`（MD5 `838a0de7d1c442aa8296cf904fe48da2`），只提取并复制 `pg_repack.so`、`pg_repack.control`、`pg_repack--1.5.3.sql` 到运行中的 `zzapi-postgres` 容器；未升级 PostgreSQL 包、未重启容器。`SELECT repack.version()` 返回 `pg_repack 1.5.3`。注意这些文件位于容器可写层，后续重建 `zzapi-postgres` 容器后需要重新安装或改为持久化镜像/挂载。
+- 主节点 zzapi 先更新以触发 `database_management` 新增三列迁移，再更新 zzapi-slave-1 和 zzapi-slave-2。三个应用容器均 healthy、零重启，版本为 `kettu-r2-960dafafef87`，主题为 `default`；PostgreSQL 与 Redis 的容器 ID 和启动时间未变。
+- 部署前备份位于 `/home/docker/zzapi/backups/kettu-r2-8a7802290a4a`；回退镜像为上一版 `sha256:1dee067af39cd347c5efe1a833b3c179c7edadd47182b50533eb7627f2ba1bbb`。
+- 应用容器内 `pg_repack --version` 输出 1.5.3；以 `-N -D -k -t logs` 干跑连接真实数据库返回 `INFO: repacking table "public.logs"`。当前清理表白名单表均小于 8 MiB 阈值，因此尚未在 zzapi 触发实际表重建；下次清理删除数据且表达到阈值后按 24 小时冷却自动尝试。
+- 公网 `https://zzapi.maolaoapi.com/api/status` 返回版本 `kettu-r2-960dafafef87`、主题 `default`；未登录访问用户信息与数据库管理接口均为 401。
