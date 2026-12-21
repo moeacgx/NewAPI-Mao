@@ -20,6 +20,7 @@ For commercial licensing, please contact support@quantumnous.com
 import React, { useLayoutEffect, useRef, useState } from 'react';
 import { Button, Input } from '@douyinfe/semi-ui';
 import { useTranslation } from 'react-i18next';
+import { useBackupVariables } from '../../../../shared/database-management/notification';
 import TelegramPreview, { isSafeTelegramLink } from './TelegramPreview';
 import './telegram-editor.css';
 
@@ -38,6 +39,7 @@ const EMOJIS = ['🎫', '👤', '📂', '💬', '⚠️', '✅', '🕒', '📌']
 
 export default function TelegramTemplateEditor(props) {
   const { t } = useTranslation();
+  const backupVariables = useBackupVariables(props.eventType);
   const textarea = useRef(null);
   const selection = useRef({ start: 0, end: 0 });
   const pendingSelection = useRef(null);
@@ -196,6 +198,7 @@ export default function TelegramTemplateEditor(props) {
           {(props.event.variables || []).map((variable) => (
             <Button
               key={variable}
+              title={backupVariables[variable]?.description}
               size='small'
               type='tertiary'
               onMouseDown={(event) => event.preventDefault()}

@@ -19,6 +19,20 @@ func SetApiRouter(router *gin.Engine) {
 	registerTaskPluginManagement(apiRouter)
 	apiRouter.Use(middleware.BodyStorageCleanup()) // 清理请求体存储
 	apiRouter.GET("/channel-event-feed/events", middleware.DisableCache(), middleware.GlobalAPIRateLimit(), controller.GetChannelEventFeed)
+	database := apiRouter.Group("/database", middleware.DisableCache(), middleware.RootAuth(), middleware.GlobalAPIRateLimitWithAdminBypass())
+	{
+		database.GET("/config", controller.GetDatabaseConfig)
+		database.PUT("/config", controller.UpdateDatabaseConfig)
+		database.POST("/probe", controller.UpdateDatabaseConfig)
+		database.GET("/status", controller.GetDatabaseStatus)
+		database.GET("/stats", controller.GetDatabaseStats)
+		database.GET("/history", controller.GetDatabaseHistory)
+		database.POST("/preview", controller.PreviewDatabaseCleanup)
+		database.POST("/backup", controller.StartDatabaseTask("backup"))
+		database.POST("/verify", controller.StartDatabaseTask("verify"))
+		database.POST("/cleanup", controller.StartDatabaseTask("cleanup"))
+		database.POST("/compact", controller.StartDatabaseTask("compact"))
+	}
 	securityAuditRoute := apiRouter.Group("/security-audit")
 	// Apply no-store before Root authentication so unauthorized and error
 	// responses cannot be retained by browsers or intermediary caches.

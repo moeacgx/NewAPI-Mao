@@ -856,10 +856,14 @@ func requestArchiveS3Credentials(target model.RequestArchiveTarget) (string, str
 }
 
 func newRequestArchiveS3Client(target model.RequestArchiveTarget, accessKey, secretKey string) *s3.Client {
+	return newStorageClient(target, accessKey, secretKey, requestArchiveHTTPClientForTarget(target))
+}
+
+func newStorageClient(target model.RequestArchiveTarget, accessKey, secretKey string, client *http.Client) *s3.Client {
 	config := aws.Config{
 		Region:      target.Region,
 		Credentials: credentials.NewStaticCredentialsProvider(accessKey, secretKey, ""),
-		HTTPClient:  requestArchiveHTTPClientForTarget(target),
+		HTTPClient:  client,
 		// PutObject 使用条件写并由数据库任务重试。SDK 内部不能自动重放
 		// 已经可能落盘的请求，否则版本化 bucket 会产生不可追踪版本。
 		RetryMaxAttempts: 1,
@@ -886,6 +890,10 @@ func requestArchiveHTTPClientForTarget(target model.RequestArchiveTarget) *http.
 }
 
 func newRequestArchiveSecureHTTPClient(requirePrivateNetwork bool) *http.Client {
+	return newStorageHTTPClient(requirePrivateNetwork, requestArchiveMaxResponseBytes)
+}
+
+func newStorageHTTPClient(requirePrivateNetwork bool, responseLimit int64) *http.Client {
 	transport := &http.Transport{
 		Proxy:                 nil,
 		ForceAttemptHTTP2:     true,
@@ -924,7 +932,7 @@ func newRequestArchiveSecureHTTPClient(requirePrivateNetwork bool) *http.Client 
 		return dialer.DialContext(ctx, network, net.JoinHostPort(resolved[0].IP.String(), port))
 	}
 	return &http.Client{
-		Transport: requestArchiveResponseLimitTransport{base: transport, limit: requestArchiveMaxResponseBytes},
+		Transport: requestArchiveResponseLimitTransport{base: transport, limit: responseLimit},
 		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
 			return http.ErrUseLastResponse
 		},

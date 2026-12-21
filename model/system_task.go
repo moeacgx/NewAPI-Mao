@@ -1,6 +1,7 @@
 package model
 
 import (
+	"context"
 	"errors"
 
 	"github.com/QuantumNous/new-api/common"
@@ -22,6 +23,7 @@ const (
 	SystemTaskTypeMidjourneyPoll    = "midjourney_poll"
 	SystemTaskTypeAsyncTaskPoll     = "async_task_poll"
 	SystemTaskTypeTokensProOverview = "tokenspro_overview"
+	DatabaseMaintenanceActiveKey    = "database_maintenance"
 )
 
 var ErrSystemTaskLockLost = errors.New("system task lock lost")
@@ -91,6 +93,13 @@ func GenerateSystemTaskID() (string, error) {
 }
 
 func CreateSystemTask(taskType string, payload any, state any) (*SystemTask, error) {
+	return CreateSystemTaskWithActiveKey(taskType, taskType, payload, state)
+}
+
+func CreateSystemTaskWithActiveKey(taskType string, activeKey string, payload any, state any) (*SystemTask, error) {
+	if activeKey == "" {
+		activeKey = taskType
+	}
 	taskID, err := GenerateSystemTaskID()
 	if err != nil {
 		return nil, err
@@ -108,7 +117,7 @@ func CreateSystemTask(taskType string, payload any, state any) (*SystemTask, err
 		TaskID:    taskID,
 		Type:      taskType,
 		Status:    SystemTaskStatusPending,
-		ActiveKey: &taskType,
+		ActiveKey: &activeKey,
 		Payload:   payloadText,
 		State:     stateText,
 	}
@@ -142,6 +151,32 @@ func GetActiveSystemTask(taskType string) (*SystemTask, error) {
 		return nil, err
 	}
 	return &task, nil
+}
+
+func GetActiveSystemTaskByActiveKey(activeKey string) (*SystemTask, error) {
+	var task SystemTask
+	err := DB.Where("active_key = ? AND status IN ?", activeKey, activeSystemTaskStatuses()).
+		Order("id desc").
+		First(&task).Error
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return &task, nil
+}
+
+// CheckSystemTaskLeaseOwner verifies the runner still owns a live system task lease.
+func CheckSystemTaskLeaseOwner(ctx context.Context, taskID, runnerID string) error {
+	var count int64
+	err := DB.WithContext(ctx).Model(&SystemTaskLock{}).
+		Where("task_id = ? AND locked_by = ? AND locked_until >= ?", taskID, runnerID, common.GetTimestamp()).
+		Count(&count).Error
+	if err != nil || count != 1 {
+		return ErrSystemTaskLockLost
+	}
+	return nil
 }
 
 func FindPendingSystemTasks(taskType string, limit int) ([]*SystemTask, error) {

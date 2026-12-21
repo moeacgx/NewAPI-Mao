@@ -48,6 +48,15 @@ type extensionNotificationEnqueueFunc func(
 ) (model.NotificationEnqueueResult, error)
 
 func notificationEventDefinitions(includeDisabled bool) []notificationEventTypeDefinition {
+	backupVariables := []string{"mention", "last_success", "last_success_time", "failures", "reason", "create_time"}
+	// 校验按最大整数、带时区的时间文本和转义后的最长原因计算，预览另用可读样例。
+	backupSample := map[string]any{
+		"last_success":      int64(math.MaxInt64),
+		"last_success_time": strings.Repeat("0", 34),
+		"failures":          math.MaxInt,
+		"reason":            strings.Repeat("\"", model.NotificationDatabaseBackupReasonMaxRunes),
+		"create_time":       int64(math.MaxInt64),
+	}
 	definitions := []notificationEventTypeDefinition{
 		{
 			Value:           model.NotificationEventTypeInvoicePending,
@@ -131,6 +140,26 @@ func notificationEventDefinitions(includeDisabled bool) []notificationEventTypeD
 				"channel_name": "Primary channel", "channel_id": 123, "stream": true, "metric_label": "Output speed",
 				"metric_value": 42.0, "metric_unit": "token/s", "threshold": 10.0, "effective_samples": 8, "window_seconds": 300, "create_time": 1797283200,
 			},
+		},
+		{
+			Value:           model.NotificationEventTypeDatabaseBackupFailed,
+			Label:           "Database backup failed",
+			Description:     "Triggered once per database backup incident.",
+			DefaultTemplate: model.NotificationDatabaseBackupFailedTemplate,
+			Variables:       backupVariables,
+			Owner:           "core",
+			Available:       true,
+			SamplePayload:   backupSample,
+		},
+		{
+			Value:           model.NotificationEventTypeDatabaseBackupRecovered,
+			Label:           "Database backup recovered",
+			Description:     "Triggered when database backups resume after an alert.",
+			DefaultTemplate: model.NotificationDatabaseBackupRecoveredTemplate,
+			Variables:       backupVariables,
+			Owner:           "core",
+			Available:       true,
+			SamplePayload:   backupSample,
 		},
 	}
 	definitions = append(definitions, ticketNotificationEventDefinitions()...)

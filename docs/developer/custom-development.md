@@ -1,5 +1,9 @@
 # NewAPI-Mao 二次开发能力
 
+## 数据库管理
+
+Default 与 Classic 的 Root 系统维护入口共用[数据库备份与清理](database-management.md)。自动任务默认关闭，生产启用前应核对首份备份以及清理预览。跨库日志与主库分别记录快照时间。PostgreSQL 支持基于 `pg_repack` 的在线空间回收，清理后可自动或手动重建清理表并释放磁盘，不长时间锁表；其他引擎仅保留分批删除。
+
 ## 接入指南
 
 Default 和 Classic 共用[接入指南](connect-guide.md)，支持 CC Switch、magpie、Claude Code/Desktop、Codex、DeepSeek Harness 和 pi。配置由浏览器生成，客户端负责确认导入。站点能发起协议跳转，实际安装和写入结果由客户端显示。

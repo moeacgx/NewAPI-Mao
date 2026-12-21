@@ -1,5 +1,9 @@
 # NewAPI-Mao 开发文档
 
+- [数据库管理与灾难恢复](database-management.md) 涵盖 R2 备份、离线恢复、分类保留和占用分析。
+- [数据库在线空间回收](../workflows/2026-12/22_database_online_compaction.md)：PostgreSQL 使用 pg_repack 在线压缩清理表，包含任务契约、界面、依赖与验证边界。
+- [.394 数据库备份清理与在线压缩发布](../workflows/2026-12/22_release_394.md)：R2 分层备份、分类清理、pg_repack 在线压缩与发行边界。
+
 - [接入指南](connect-guide.md) 涵盖两套控制台的客户端配置、密钥选择、模型权限和导入协议。
 
 - [使用日志缓存 Token 百分比](../workflows/2026-12/14_usage_log_cache_token_percentage.md)：Default 使用日志 Token 列按总输入 Token 显示缓存读取比例，并记录字段语义、异常值与未知态边界。

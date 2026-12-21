@@ -53,6 +53,15 @@ var classicBuildFS embed.FS
 var classicIndexPage []byte
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "backup" {
+		_ = godotenv.Load(".env")
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		if err := service.RunDatabaseBackupCLI(ctx, os.Args[2:], os.Stdout); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	startTime := time.Now()
 	kitutil.SetLogging(common.SysLog, func(message string) {
 		logger.LogError(nil, message)
@@ -183,6 +192,7 @@ func main() {
 	service.RegisterSystemTaskHandler(service.NotificationDispatcherSystemTaskHandler{})
 	service.RegisterChannelSpeedMonitorSystemTask()
 	service.RegisterImageTaskMaintenanceSystemTask()
+	service.RegisterDatabaseManagementTasks()
 	service.RegisterTicketArchiveSystemTask()
 	service.StartSystemTaskRunner()
 

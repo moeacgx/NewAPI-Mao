@@ -18,8 +18,8 @@ For commercial licensing, please contact support@quantumnous.com
 */
 
 import React, { useEffect, useState } from 'react';
-import { Layout, TabPane, Tabs } from '@douyinfe/semi-ui';
-import { useNavigate, useLocation } from 'react-router-dom';
+import { Layout, Spin, TabPane, Tabs } from '@douyinfe/semi-ui';
+import { Navigate, useNavigate, useLocation } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
   Settings,
@@ -34,6 +34,7 @@ import {
   CreditCard,
   Server,
   Activity,
+  Database,
 } from 'lucide-react';
 
 import SystemSetting from '../../components/settings/SystemSetting';
@@ -49,6 +50,8 @@ import DrawingSetting from '../../components/settings/DrawingSetting';
 import PaymentSetting from '../../components/settings/PaymentSetting';
 import ModelDeploymentSetting from '../../components/settings/ModelDeploymentSetting';
 import PerformanceSetting from '../../components/settings/PerformanceSetting';
+
+const DatabaseSetting = React.lazy(() => import('./DatabaseSetting'));
 
 const Setting = () => {
   const { t } = useTranslation();
@@ -161,6 +164,20 @@ const Setting = () => {
     panes.push({
       tab: (
         <span style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
+          <Database size={18} />
+          {t('Database management')}
+        </span>
+      ),
+      content: (
+        <React.Suspense fallback={<Spin />}>
+          <DatabaseSetting />
+        </React.Suspense>
+      ),
+      itemKey: 'database',
+    });
+    panes.push({
+      tab: (
+        <span style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
           <Cog size={18} />
           {t('系统设置')}
         </span>
@@ -175,7 +192,7 @@ const Setting = () => {
           {t('其他设置')}
         </span>
       ),
-      content: <OtherSetting />,
+      content: <OtherSetting onOpenDatabase={() => onChangeTab('database')} />,
       itemKey: 'other',
     });
   }
@@ -192,6 +209,9 @@ const Setting = () => {
       onChangeTab('operation');
     }
   }, [location.search]);
+  if (!isRoot() && new URLSearchParams(location.search).get('tab') === 'database') {
+    return <Navigate replace to='/forbidden' />;
+  }
   return (
     <div className='mt-[60px] px-2'>
       <Layout>

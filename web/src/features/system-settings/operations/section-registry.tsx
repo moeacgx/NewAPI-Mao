@@ -16,6 +16,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { lazy, Suspense } from "react";
+import { Spinner } from "@/components/ui/spinner";
 import { SystemBehaviorSection } from "../general/system-behavior-section";
 import { EmailSettingsSection } from "../integrations/email-settings-section";
 import { ErrorMessageSettingsSection } from "../integrations/error-message-settings-section";
@@ -26,6 +28,8 @@ import { PerformanceSection } from "../maintenance/performance-section";
 import { UpdateCheckerSection } from "../maintenance/update-checker-section";
 import type { OperationsSettings } from "../types";
 import { createSectionRegistry } from "../utils/section-registry";
+
+const DatabaseSection = lazy(() => import("../maintenance/database-section"));
 
 const OPERATIONS_SECTIONS = [
   {
@@ -165,6 +169,15 @@ const OPERATIONS_SECTIONS = [
         currentVersion={currentVersion}
         startTime={startTime}
       />
+    ),
+  },
+  {
+    id: "database",
+    titleKey: "Database management",
+    build: () => (
+      <Suspense fallback={<Spinner />}>
+        <DatabaseSection />
+      </Suspense>
     ),
   },
 ] as const;
