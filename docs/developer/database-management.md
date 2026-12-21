@@ -60,22 +60,27 @@ new-api backup restore --version '恢复点编号'
 - 主节点约每 15 秒检查一次。没有清理记录时，启用后在下一次调度检查时安排首轮。之后以最近一次手动或自动清理结束时间为准，满一小时后再次调度。页面显示等待调度、排队中、清理中或下次可调度时间。
 - 默认轮流分批处理 7 天前的普通日志和可安全清理的已结清任务、90 天前的小时汇总和风控 IP。任务有下载依赖、待退款、对账标记或状态不明时保留。本地图片正文沿用独立期限。
 - 关系库先查询最多 5000 个主键，再按原条件复核删除。ClickHouse 以排序键同步提交变更，计数为估算，需关闭全表 TTL。表占用含索引，行数可为估算值，未知项显示为横线。释放的空间供数据库复用，物理缩容需另行维护。
+- PostgreSQL 支持在线空间回收：清理后或手动触发 `database_compact` 任务，使用 `pg_repack` 在线重建 `logs`（日志库）以及主库的 `tasks`、`midjourneys`、`quota_data`、`user_ip_records` 表，跳过小于 8 MiB 的表。任务开始和结束只取短暂锁，不长时间独占表；执行期间不终止其他会话（`-D`、`-k`）。清理任务删除至少一行且距上次在线压缩满 24 小时后会自动入队，清理调度等待在线压缩完成。
+- 在线压缩需要应用镜像带有同版本的 `pg_repack` 客户端（本仓库 Dockerfile 构建 1.5.3），且目标 PostgreSQL 已安装并创建同名版本的 `pg_repack` 扩展。MySQL、SQLite、ClickHouse 不执行在线压缩，接口和页面明确提示仅支持 PostgreSQL。单次任务超时 2 小时，失败原因写入 `compact_error`，不重试直到下次调度或手动触发。
 
 ## 管理 API
 
 所有路径以 `/api/database` 为前缀，使用 Root 鉴权和 `{success,message,data}` 响应。时间为 Unix 秒，耗时为毫秒，容量为字节。
 
-| 请求                                            | 数据契约                                                                                                                                                  |
-| ----------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /config`                                   | 读取 `endpoint, bucket, prefix, has_credentials, verified, revision`、两个开关 `enabled, cleanup_enabled` 和频率、保留设置                                |
-| `PUT /config`、`POST /probe`                    | 提交完整配置和当前 `revision`，可附 `access_key, secret_key`。启用自动清理须带上最近预览的 `preview_at`。探测仅创建并清除独立探测对象                     |
-| `POST /backup`、`POST /verify`、`POST /cleanup` | 分别提交 `{}`、`{version}`、`{revision, preview_at}`，返回 `task_id`，通过 `GET /api/system-task/:task_id` 查询                                           |
-| `GET /history`                                  | 版本列表含 `version, created_at, log_at, usage_at, daily_at, rows, uploaded_bytes, duration_ms`。上传量按新增压缩块统计                                   |
-| `GET /status`                                   | 返回 `last_success, last_attempt, failures, error, running, verified_version, last_cleanup, last_deleted, cleanup_error, cleanup_status, next_cleanup_at` |
-| `POST /preview`                                 | 对已保存规则预览，返回 `revision, preview_at, total` 及 `items` 中的 `name, days, rows, oldest_at`                                                        |
-| `GET /stats`                                    | 返回 `total_bytes` 和 `tables`，每项含 `database, name, bytes, index_bytes, rows`，未知值为 `-1`                                                          |
+| 请求                                            | 数据契约                                                                                                                                                                                                                                  |
+| ----------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /config`                                   | 读取 `endpoint, bucket, prefix, has_credentials, verified, revision`、两个开关 `enabled, cleanup_enabled` 和频率、保留设置                                                                                                                |
+| `PUT /config`、`POST /probe`                    | 提交完整配置和当前 `revision`，可附 `access_key, secret_key`。启用自动清理须带上最近预览的 `preview_at`。探测仅创建并清除独立探测对象                                                                                                     |
+| `POST /backup`、`POST /verify`、`POST /cleanup` | 分别提交 `{}`、`{version}`、`{revision, preview_at}`，返回 `task_id`，通过 `GET /api/system-task/:task_id` 查询                                                                                                                           |
+| `POST /compact`                                 | 提交 `{}`，在支持 PostgreSQL 时创建 `database_compact` 任务，返回 `task_id`；清理任务进行中或非 PostgreSQL 时拒绝                                                                                                                         |
+| `GET /history`                                  | 版本列表含 `version, created_at, log_at, usage_at, daily_at, rows, uploaded_bytes, duration_ms`。上传量按新增压缩块统计                                                                                                                   |
+| `GET /status`                                   | 返回 `last_success, last_attempt, failures, error, running, verified_version, last_cleanup, last_deleted, cleanup_error, cleanup_status, next_cleanup_at, last_compact, last_compacted, compact_error, compact_status, compact_supported` |
+| `POST /preview`                                 | 对已保存规则预览，返回 `revision, preview_at, total` 及 `items` 中的 `name, days, rows, oldest_at`                                                                                                                                        |
+| `GET /stats`                                    | 返回 `total_bytes` 和 `tables`，每项含 `database, name, bytes, index_bytes, rows`，未知值为 `-1`                                                                                                                                          |
 
 `cleanup_status` 使用 `waiting`、`pending`、`running` 表示等待调度、排队中和清理中，其他情况为空字符串。`next_cleanup_at` 为下一次可调度的 Unix 秒数，已到期、任务活跃或关闭自动清理时为 0。
+
+`compact_status` 使用 `pending`、`running` 表示排队中和在线压缩中；`last_compacted` 为上次在线压缩累计释放的字节数；`compact_supported` 表示当前主库或日志库是否为 PostgreSQL。Default 与 Classic 的「自动清理」页签共用「在线空间回收」卡片，展示上次压缩时间、释放空间、进度和错误，并提供手动「在线压缩」按钮。
 
 `interval_minutes` 为 1 至 60，`usage_hours` 为 1 至 24，`daily_hour` 为 0 至 23，`retention_days` 为 1 至 90。`log_days, task_days, summary_days, ip_days` 均为 1 至 3650 天。主节点启动时迁移 `database_management` 单例表，回退版本前关闭新任务并核对旧日志保留策略。
 

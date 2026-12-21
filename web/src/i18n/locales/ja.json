@@ -8507,6 +8507,16 @@
     "Unlocking…": "解除中…",
     "Use {{app}} instead": "{{app}} で接続",
     "Use Claude in your terminal, IDE or desktop app via Anthropic Messages.": "Anthropic Messages 経由でターミナル、IDE、デスクトップアプリから Claude を使えます。",
-    "View installation steps, import options and manual settings.": "インストール手順、インポート方法、手動設定例を確認できます。"
+    "View installation steps, import options and manual settings.": "インストール手順、インポート方法、手動設定例を確認できます。",
+    "Online space reclaim": "オンライン領域の再利用",
+    "Last online compact": "前回のオンライン圧縮",
+    "Space reclaimed": "解放された領域",
+    "Compact online": "オンラインで圧縮",
+    "Compacting...": "オンライン圧縮中...",
+    "Compacting database": "データベースをオンライン圧縮中",
+    "Compact database online?": "データベースをオンラインで圧縮しますか？",
+    "Uses pg_repack to rebuild tables with minimal locks, so the service stays online. Runs automatically after cleanup at most once every 24 hours on PostgreSQL.": "pg_repack で短いロックのみでテーブルを再構築し、サービスを止めずに実行します。PostgreSQL ではクリーンアップ後に最大 24 時間に 1 回自動実行されます。",
+    "Online compaction currently supports PostgreSQL only.": "オンライン圧縮は現在 PostgreSQL のみ対応しています。",
+    "Online compaction requires the pg_repack extension in PostgreSQL and the pg_repack client in the application image.": "オンライン圧縮には PostgreSQL の pg_repack 拡張と、アプリケーションイメージ内の pg_repack クライアントが必要です。"
   }
 }

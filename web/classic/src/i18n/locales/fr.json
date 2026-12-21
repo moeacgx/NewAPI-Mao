@@ -7340,6 +7340,16 @@
     "Waiting for scheduler": "En attente de planification",
     "Preview the rules, then confirm to enable automatic cleanup.": "Prévisualisez les règles, puis confirmez l’activation du nettoyage automatique.",
     "The first cleanup runs on the next scheduler check. Each subsequent run starts one hour after the previous run finishes.": "Le premier nettoyage démarre au prochain passage du planificateur. Les suivants démarrent une heure après la fin du précédent.",
-    "Queued": "En file"
+    "Queued": "En file",
+    "Online space reclaim": "Récupération d'espace en ligne",
+    "Last online compact": "Dernière compaction en ligne",
+    "Space reclaimed": "Espace récupéré",
+    "Compact online": "Compacter en ligne",
+    "Compacting...": "Compaction en ligne...",
+    "Compacting database": "Compaction de la base de données",
+    "Compact database online?": "Compacter la base de données en ligne ?",
+    "Uses pg_repack to rebuild tables with minimal locks, so the service stays online. Runs automatically after cleanup at most once every 24 hours on PostgreSQL.": "Utilise pg_repack pour reconstruire les tables avec des verrous minimaux, le service reste en ligne. S'exécute automatiquement après le nettoyage au maximum une fois toutes les 24 heures sur PostgreSQL.",
+    "Online compaction currently supports PostgreSQL only.": "La compaction en ligne ne prend en charge que PostgreSQL.",
+    "Online compaction requires the pg_repack extension in PostgreSQL and the pg_repack client in the application image.": "La compaction en ligne nécessite l'extension pg_repack dans PostgreSQL et le client pg_repack dans l'image de l'application."
   }
 }

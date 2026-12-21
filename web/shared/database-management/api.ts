@@ -48,13 +48,18 @@ export type DatabaseStatus = {
   last_attempt: number
   last_cleanup: number
   last_deleted: number
+  last_compact?: number
+  last_compacted?: number
   cleanup_status?: '' | 'waiting' | 'pending' | 'running'
+  compact_status?: '' | 'pending' | 'running'
+  compact_supported?: boolean
   next_cleanup_at?: number
   error: string
   running: boolean
   failures: number
   verified_version: string
   cleanup_error: string
+  compact_error?: string
 }
 
 export type DatabaseStats = {
@@ -86,7 +91,7 @@ export type CleanupPreview = {
   items: { name: string; days: number; rows: number; oldest_at: number }[]
 }
 
-export type Job = 'backup' | 'verify' | 'cleanup'
+export type Job = 'backup' | 'verify' | 'cleanup' | 'compact'
 export class DatabaseRequestError extends Error {}
 
 export type Request = (options: {

@@ -37,9 +37,12 @@ type DatabaseManagement struct {
 	LastAttempt     int64  `json:"-"`
 	LastCleanup     int64  `json:"-"`
 	LastDeleted     int64  `json:"-"`
+	LastCompact     int64  `json:"-"`
+	LastCompacted   int64  `json:"-"`
 	Failures        int    `json:"-"`
 	BackupError     string `json:"-" gorm:"type:text"`
 	CleanupError    string `json:"-" gorm:"type:text"`
+	CompactError    string `json:"-" gorm:"type:text"`
 	IncidentID      string `json:"-" gorm:"size:64"`
 	AlertSent       bool   `json:"-"`
 }

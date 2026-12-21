@@ -8507,6 +8507,16 @@
     "Unlocking…": "解鎖中…",
     "Use {{app}} instead": "使用 {{app}} 接入",
     "Use Claude in your terminal, IDE or desktop app via Anthropic Messages.": "透過 Anthropic Messages 介面，在終端機、IDE 或桌面應用程式中使用 Claude。",
-    "View installation steps, import options and manual settings.": "查看安裝步驟、匯入方式和手動設定範例。"
+    "View installation steps, import options and manual settings.": "查看安裝步驟、匯入方式和手動設定範例。",
+    "Online space reclaim": "線上空間回收",
+    "Last online compact": "上次線上壓縮",
+    "Space reclaimed": "已釋放空間",
+    "Compact online": "線上壓縮",
+    "Compacting...": "正在線上壓縮...",
+    "Compacting database": "正在線上壓縮資料庫",
+    "Compact database online?": "線上壓縮資料庫？",
+    "Uses pg_repack to rebuild tables with minimal locks, so the service stays online. Runs automatically after cleanup at most once every 24 hours on PostgreSQL.": "使用 pg_repack 線上重建資料表，只會短暫鎖表，服務維持線上。PostgreSQL 上清理後會自動執行，每 24 小時最多一次。",
+    "Online compaction currently supports PostgreSQL only.": "線上壓縮目前僅支援 PostgreSQL。",
+    "Online compaction requires the pg_repack extension in PostgreSQL and the pg_repack client in the application image.": "線上壓縮需要 PostgreSQL 安裝 pg_repack 擴充，應用程式映像檔內也需包含 pg_repack 用戶端。"
   }
 }

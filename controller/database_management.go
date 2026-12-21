@@ -72,7 +72,7 @@ func StartDatabaseTask(action string) gin.HandlerFunc {
 			PreviewAt int64  `json:"preview_at"`
 		}
 		var revision int64
-		if action != "backup" {
+		if action == "cleanup" || action == "verify" {
 			c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 2048)
 			if c.ShouldBindJSON(&input) != nil {
 				common.ApiErrorMsg(c, "任务参数无效")

@@ -8507,6 +8507,16 @@
     "Unlocking…": "Déverrouillage…",
     "Use {{app}} instead": "Utiliser {{app}}",
     "Use Claude in your terminal, IDE or desktop app via Anthropic Messages.": "Utilisez Claude dans le terminal, l’IDE ou l’application de bureau via Anthropic Messages.",
-    "View installation steps, import options and manual settings.": "Consultez les étapes d’installation, les options d’importation et les réglages manuels."
+    "View installation steps, import options and manual settings.": "Consultez les étapes d’installation, les options d’importation et les réglages manuels.",
+    "Online space reclaim": "Récupération d'espace en ligne",
+    "Last online compact": "Dernière compaction en ligne",
+    "Space reclaimed": "Espace récupéré",
+    "Compact online": "Compacter en ligne",
+    "Compacting...": "Compaction en ligne...",
+    "Compacting database": "Compaction de la base de données",
+    "Compact database online?": "Compacter la base de données en ligne ?",
+    "Uses pg_repack to rebuild tables with minimal locks, so the service stays online. Runs automatically after cleanup at most once every 24 hours on PostgreSQL.": "Utilise pg_repack pour reconstruire les tables avec des verrous minimaux, le service reste en ligne. S'exécute automatiquement après le nettoyage au maximum une fois toutes les 24 heures sur PostgreSQL.",
+    "Online compaction currently supports PostgreSQL only.": "La compaction en ligne ne prend en charge que PostgreSQL.",
+    "Online compaction requires the pg_repack extension in PostgreSQL and the pg_repack client in the application image.": "La compaction en ligne nécessite l'extension pg_repack dans PostgreSQL et le client pg_repack dans l'image de l'application."
   }
 }

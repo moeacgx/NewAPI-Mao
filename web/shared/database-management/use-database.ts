@@ -86,7 +86,7 @@ export function useDatabase(tab: Tab) {
   const lock = useRef(false)
   const busy = submitting || !!task || config.loading
   const running = !!status.data?.running
-  const pollFrequently = running || !!status.data?.cleanup_status
+  const pollFrequently = running || !!status.data?.cleanup_status || !!status.data?.compact_status
   const lastSuccess = status.data?.last_success
   const { load: getStatus } = status
   const { load: getConfig } = config
@@ -154,7 +154,7 @@ export function useDatabase(tab: Tab) {
       setTask(undefined)
       void getStatus()
       if (active.job === 'verify' || active.job === 'backup') void getConfig()
-      if (active.job === 'cleanup' && tab === 'overview') void getStats()
+      if ((active.job === 'cleanup' || active.job === 'compact') && tab === 'overview') void getStats()
     }
     void poll(task)
     return () => {

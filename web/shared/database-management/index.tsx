@@ -41,6 +41,7 @@ function Status(props: { db: DatabaseState }) {
     backup: t('Backing up'),
     verify: t('Verifying backup'),
     cleanup: t('Cleaning...'),
+    compact: t('Compacting database'),
   }
   return (
     <Card>

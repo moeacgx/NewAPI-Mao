@@ -31,6 +31,7 @@ func SetApiRouter(router *gin.Engine) {
 		database.POST("/backup", controller.StartDatabaseTask("backup"))
 		database.POST("/verify", controller.StartDatabaseTask("verify"))
 		database.POST("/cleanup", controller.StartDatabaseTask("cleanup"))
+		database.POST("/compact", controller.StartDatabaseTask("compact"))
 	}
 	securityAuditRoute := apiRouter.Group("/security-audit")
 	// Apply no-store before Root authentication so unauthorized and error

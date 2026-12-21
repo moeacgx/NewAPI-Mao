@@ -7282,6 +7282,16 @@
     "Waiting for scheduler": "スケジューラーの処理待ち",
     "Preview the rules, then confirm to enable automatic cleanup.": "対象をプレビューしてから、自動クリーンアップの有効化を確定してください。",
     "The first cleanup runs on the next scheduler check. Each subsequent run starts one hour after the previous run finishes.": "初回は次のスケジュール確認時に開始します。以降は前回の終了から1時間後に実行します。",
-    "Queued": "キュー中"
+    "Queued": "キュー中",
+    "Online space reclaim": "オンライン領域の再利用",
+    "Last online compact": "前回のオンライン圧縮",
+    "Space reclaimed": "解放された領域",
+    "Compact online": "オンラインで圧縮",
+    "Compacting...": "オンライン圧縮中...",
+    "Compacting database": "データベースをオンライン圧縮中",
+    "Compact database online?": "データベースをオンラインで圧縮しますか？",
+    "Uses pg_repack to rebuild tables with minimal locks, so the service stays online. Runs automatically after cleanup at most once every 24 hours on PostgreSQL.": "pg_repack で短いロックのみでテーブルを再構築し、サービスを止めずに実行します。PostgreSQL ではクリーンアップ後に最大 24 時間に 1 回自動実行されます。",
+    "Online compaction currently supports PostgreSQL only.": "オンライン圧縮は現在 PostgreSQL のみ対応しています。",
+    "Online compaction requires the pg_repack extension in PostgreSQL and the pg_repack client in the application image.": "オンライン圧縮には PostgreSQL の pg_repack 拡張と、アプリケーションイメージ内の pg_repack クライアントが必要です。"
   }
 }

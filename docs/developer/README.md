@@ -1,6 +1,7 @@
 # NewAPI-Mao 开发文档
 
 - [数据库管理与灾难恢复](database-management.md) 涵盖 R2 备份、离线恢复、分类保留和占用分析。
+- [数据库在线空间回收](../workflows/2026-12/22_database_online_compaction.md)：PostgreSQL 使用 pg_repack 在线压缩清理表，包含任务契约、界面、依赖与验证边界。
 
 - [接入指南](connect-guide.md) 涵盖两套控制台的客户端配置、密钥选择、模型权限和导入协议。
 

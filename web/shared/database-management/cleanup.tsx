@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { CalendarClock, Clock3, Eraser, ScanSearch, Trash2 } from 'lucide-react'
+import { CalendarClock, Clock3, Eraser, HardDrive, ScanSearch, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -31,11 +31,14 @@ export function CleanupSettings(props: SettingsProps) {
   const { config, db, draft } = props
   const preview = draft.dirty ? undefined : db.preview
   const [confirmation, setConfirmation] = useState<{ action: 'enable' | 'once'; preview: typeof preview }>()
+  const [confirmCompact, setConfirmCompact] = useState(false)
   const confirm = confirmation?.preview === preview ? confirmation?.action : undefined
   const values = draft.values
   if (!values) return null
   const status = db.status.data
   const cleanupActive = status?.cleanup_status === 'pending' || status?.cleanup_status === 'running'
+  const compactActive = status?.compact_status === 'pending' || status?.compact_status === 'running'
+  const compactSupported = status?.compact_supported !== false
   const schedule = t('The first cleanup runs on the next scheduler check. Each subsequent run starts one hour after the previous run finishes.')
   const enable = t('Enable automatic cleanup')
   const once = t('Clean up once')
@@ -83,6 +86,35 @@ export function CleanupSettings(props: SettingsProps) {
         {cleanupActive && <Notice loading>{status?.cleanup_status === 'pending' ? t('Queued') : t('Cleaning...')}</Notice>}
         {config.cleanup_enabled && <p className='dbm-muted'>{schedule}</p>}
         {status?.cleanup_error && <Notice error>{status.cleanup_error}</Notice>}
+      </Card>
+      <Card>
+        <div className='dbm-between'>
+          <h3>{t('Online space reclaim')}</h3>
+          <Button
+            disabled={db.busy || cleanupActive || compactActive || !compactSupported}
+            onClick={() => setConfirmCompact(true)}
+          >
+            <HardDrive size={16} aria-hidden />{t('Compact online')}
+          </Button>
+        </div>
+        <div className='dbm-metrics'>
+          <Metric icon={HardDrive} label={t('Last online compact')}>{format.time(status?.last_compact)}</Metric>
+          <Metric icon={Eraser} label={t('Space reclaimed')}>
+            {status?.last_compact ? format.bytes(status.last_compacted ?? -1) : '—'}
+          </Metric>
+        </div>
+        {compactActive && <Notice loading>{status?.compact_status === 'pending' ? t('Queued') : t('Compacting...')}</Notice>}
+        {status?.compact_error && <Notice error>{status.compact_error}</Notice>}
+        <p className='dbm-muted'>
+          {compactSupported
+            ? t('Uses pg_repack to rebuild tables with minimal locks, so the service stays online. Runs automatically after cleanup at most once every 24 hours on PostgreSQL.')
+            : t('Online compaction currently supports PostgreSQL only.')}
+        </p>
+        {compactSupported && (
+          <p className='dbm-muted'>
+            {t('Online compaction requires the pg_repack extension in PostgreSQL and the pg_repack client in the application image.')}
+          </p>
+        )}
       </Card>
       <Card>
         <h3>{t('Source database retention (days)')}</h3>
@@ -155,6 +187,18 @@ export function CleanupSettings(props: SettingsProps) {
             setConfirmation(undefined)
             if (confirm === 'once') void db.start('cleanup')
             else void db.save({ ...config, cleanup_enabled: true, preview_at: preview.preview_at })
+          }}
+        />
+      )}
+      {confirmCompact && compactSupported && (
+        <Confirm
+          title={t('Compact database online?')}
+          description={t('Uses pg_repack to rebuild tables with minimal locks, so the service stays online. Runs automatically after cleanup at most once every 24 hours on PostgreSQL.')}
+          confirmText={t('Compact online')}
+          onCancel={() => setConfirmCompact(false)}
+          onConfirm={() => {
+            setConfirmCompact(false)
+            void db.start('compact')
           }}
         />
       )}

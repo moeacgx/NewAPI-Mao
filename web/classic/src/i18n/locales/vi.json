@@ -7822,6 +7822,16 @@
     "Waiting for scheduler": "Đang chờ bộ lập lịch",
     "Preview the rules, then confirm to enable automatic cleanup.": "Xem trước phạm vi rồi xác nhận bật tự động dọn dẹp.",
     "The first cleanup runs on the next scheduler check. Each subsequent run starts one hour after the previous run finishes.": "Lần đầu chạy khi bộ lập lịch kiểm tra lần tới. Mỗi lần tiếp theo bắt đầu sau khi lần trước kết thúc một giờ.",
-    "Queued": "Trong hàng đợi"
+    "Queued": "Trong hàng đợi",
+    "Online space reclaim": "Thu hồi dung lượng trực tuyến",
+    "Last online compact": "Nén trực tuyến gần nhất",
+    "Space reclaimed": "Dung lượng đã giải phóng",
+    "Compact online": "Nén trực tuyến",
+    "Compacting...": "Đang nén trực tuyến...",
+    "Compacting database": "Đang nén cơ sở dữ liệu",
+    "Compact database online?": "Nén cơ sở dữ liệu trực tuyến?",
+    "Uses pg_repack to rebuild tables with minimal locks, so the service stays online. Runs automatically after cleanup at most once every 24 hours on PostgreSQL.": "Dùng pg_repack để dựng lại bảng với khóa tối thiểu, dịch vụ vẫn trực tuyến. Trên PostgreSQL tự động chạy sau khi dọn dẹp, tối đa 24 giờ một lần.",
+    "Online compaction currently supports PostgreSQL only.": "Nén trực tuyến hiện chỉ hỗ trợ PostgreSQL.",
+    "Online compaction requires the pg_repack extension in PostgreSQL and the pg_repack client in the application image.": "Nén trực tuyến cần tiện ích mở rộng pg_repack trong PostgreSQL và ứng dụng khách pg_repack trong ảnh ứng dụng."
   }
 }

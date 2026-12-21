@@ -7372,6 +7372,16 @@
     "Waiting for scheduler": "Ожидание планировщика",
     "Preview the rules, then confirm to enable automatic cleanup.": "Проверьте список записей и подтвердите включение автоочистки.",
     "The first cleanup runs on the next scheduler check. Each subsequent run starts one hour after the previous run finishes.": "Первая очистка начнётся при следующей проверке планировщика. Последующие запускаются через час после завершения предыдущей.",
-    "Queued": "В очереди"
+    "Queued": "В очереди",
+    "Online space reclaim": "Онлайн-освобождение места",
+    "Last online compact": "Последнее онлайн-сжатие",
+    "Space reclaimed": "Освобождено места",
+    "Compact online": "Сжать онлайн",
+    "Compacting...": "Онлайн-сжатие...",
+    "Compacting database": "Онлайн-сжатие базы данных",
+    "Compact database online?": "Сжать базу данных онлайн?",
+    "Uses pg_repack to rebuild tables with minimal locks, so the service stays online. Runs automatically after cleanup at most once every 24 hours on PostgreSQL.": "Использует pg_repack для перестройки таблиц с минимальными блокировками, сервис остаётся доступным. На PostgreSQL запускается автоматически после очистки не чаще одного раза в 24 часа.",
+    "Online compaction currently supports PostgreSQL only.": "Онлайн-сжатие сейчас поддерживается только для PostgreSQL.",
+    "Online compaction requires the pg_repack extension in PostgreSQL and the pg_repack client in the application image.": "Для онлайн-сжатия нужны расширение pg_repack в PostgreSQL и клиент pg_repack в образе приложения."
   }
 }
