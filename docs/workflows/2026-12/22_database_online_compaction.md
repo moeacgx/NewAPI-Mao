@@ -73,7 +73,7 @@ Codex 第六次复审确认无 P1 并可提交；额外将压缩失败后的恢�
 
 - 后端：`gofmt`、`go build ./model/ ./service/ ./controller/ ./router/`；`service/database_compact_test.go` 21 项测试（libpq 关键字 DSN 规范化、URL 参数空格、关键字连接串、无效/重复/`sslpassword`/不支持参数/环境变量 DSN、命令参数与最小环境、错误脱敏截断、受限缓冲跨块标记、待压缩表解析、待压缩 CAS 增删、冷却判断、净变化、自动任务缺目标表、执行入口冷却跳过、限定表名、版本解析、数据库引擎支持）；`model/system_task_test.go` 共享 active key/租约归属 2 项与 `model/database_management_test.go` 租约原子更新/待处理 CAS 2 项测试通过。
 - 前端：Default 与 Classic 共用 `web/shared/database-management` 组件和 15 份语言包（Default 7 个、Classic 8 个）新增 10 个键；Default 类型检查、5 项在线压缩交互测试和 lint（仅既有 warning）通过；Default 与 Classic 生产构建、Classic 语言包 Prettier 检查通过。
-- pg_repack 构建阶段已在 zzapi 主机隔离镜像中验证，客户端 `pg_repack --version` 输出 `pg_repack 1.5.3`；完整应用镜像和 zzapi 二次部署结果待复审通过后补充记录。
+- pg_repack 构建阶段已在 zzapi 主机隔离镜像中验证，客户端 `pg_repack --version` 输出 `pg_repack 1.5.3`；完整应用镜像和 zzapi 二次部署已验证，见下方「zzapi 二次部署记录」。
 - 尚未在隔离 PostgreSQL 中完成真实大于 8 MiB 表重建、持续并发 DML、超时中断、锁冲突跳过、SSL 特殊字符和多 Schema 同名表验收；当前 zzapi 清理表均小于阈值，未触发真实表重建。真实容量/收益判断与 PostgreSQL 扩展持久化仍需在二次部署前完成。
 
 ## zzapi 首次部署记录（修复前）
@@ -85,3 +85,12 @@ Codex 第六次复审确认无 P1 并可提交；额外将压缩失败后的恢�
 - 部署前备份位于 `/home/docker/zzapi/backups/kettu-r2-8a7802290a4a`；回退镜像为上一版 `sha256:1dee067af39cd347c5efe1a833b3c179c7edadd47182b50533eb7627f2ba1bbb`。
 - 应用容器内 `pg_repack --version` 输出 1.5.3；以 `-N -D -k -t logs` 干跑连接真实数据库返回 `INFO: repacking table "public.logs"`。当前清理表白名单表均小于 8 MiB 阈值，因此尚未在 zzapi 触发实际表重建。
 - 公网 `https://zzapi.maolaoapi.com/api/status` 返回版本 `kettu-r2-960dafafef87`、主题 `default`；未登录访问用户信息与数据库管理接口均为 401。
+
+## zzapi 二次部署记录（复审修复后）
+
+- 提交 `3eaa4ca3a8fc76dcbe5f489e4626b1fda8e000f9` 已推送到 `kettu/r2`。Codex 第六次复审无 P1 阻塞，按建议补上压缩失败后仅由主节点调度心跳恢复（避免认领持续失败造成无间隔重试）并修正文档后提交部署。
+- 在 zzapi 主机本地构建完整应用镜像 `ghcr.io/moeacgx/newapi-mao:kettu-r2-3eaa4ca3a8fc`，镜像 ID `sha256:044f9409ece7adaa26b139f3d340a6c519f35ea4ca6e6c9ae6587eb2084e67f4`，构建阶段验证 `pg_repack 1.5.3`。
+- 制作持久化 Postgres 镜像 `zzapi-postgres:15-repack-1.5.3`（基于 `postgres:15`，内置 `pg_repack.so`、`pg_repack.control`、`pg_repack--1.5.3.sql`），并把 compose 中 `zzapi-postgres` 镜像行改为该标签；未重启当前 PostgreSQL 容器，后续重建会使用带扩展的镜像。`docker run` 校验镜像内三个扩展文件存在。
+- 二次发布前核对无活跃维护任务；主节点 zzapi 先更新以自动迁移 `compact_pending`，确认新列存在后依次更新 zzapi-slave-1、zzapi-slave-2。三节点均 healthy、零重启，镜像 ID `sha256:044f9409ece7`，版本 `kettu-r2-3eaa4ca3a8fc`，主题 `default`；PostgreSQL 与 Redis 容器 ID/启动时间未变。
+- 部署前备份位于 `/home/docker/zzapi/backups/kettu-r2-960dafafef87`；回退应用镜像为 `sha256:14e03462871e64df3a083ac44bf05bd374e31d0358278b5a29514b26c4d21a3b`。扩展表版本与服务端库均为 `pg_repack 1.5.3`。
+- 公网 `https://zzapi.maolaoapi.com/api/status` 返回版本 `kettu-r2-3eaa4ca3a8fc`、主题 `default`；未登录访问用户信息、数据库配置与 `POST /api/database/compact` 均为 401。真实大于 8 MiB 表重建、并发写入、锁冲突、中断及多 Schema 验收仍待隔离环境完成。
