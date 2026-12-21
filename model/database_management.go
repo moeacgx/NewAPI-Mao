@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
-	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
