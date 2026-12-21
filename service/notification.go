@@ -134,7 +134,15 @@ func dispatchNotificationDelivery(ctx context.Context, work model.NotificationDe
 		logNotificationTransitionError(work.Delivery.Id, "mark dead", model.MarkNotificationDeliveryDead(work.Delivery.Id, "invalid notification event payload"))
 		return
 	}
-	if work.Event.EventType == model.NotificationEventTypeTicketUserMessage {
+	switch work.Event.EventType {
+	case model.NotificationEventTypeDatabaseBackupFailed, model.NotificationEventTypeDatabaseBackupRecovered:
+		// JSON 数字解码为 float64，模板中的 Unix 秒数和次数按十进制整数显示。
+		for _, key := range []string{"last_success", "create_time", "failures"} {
+			if value, ok := payload[key].(float64); ok {
+				payload[key] = strconv.FormatFloat(value, 'f', 0, 64)
+			}
+		}
+	case model.NotificationEventTypeTicketUserMessage:
 		if _, exists := payload["content"]; !exists {
 			// 历史事件没有正文快照，不查询后续消息，也不改写历史负载。
 			if payload == nil {

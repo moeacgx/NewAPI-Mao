@@ -16,7 +16,7 @@ import (
 
 const (
 	logRetentionCleanupInterval   = time.Hour
-	logRetentionCleanupBatchSize  = 5000
+	logRetentionCleanupBatchSize  = model.DatabaseCleanupBatchSize
 	logRetentionCleanupMaxBatches = 12
 )
 
@@ -63,14 +63,26 @@ func runLogRetentionCleanupOnceAt(now time.Time) {
 	defer cancel()
 
 	var deleted int64
-	for range logRetentionCleanupMaxBatches {
+	for batch := range logRetentionCleanupMaxBatches {
+		if batch > 0 && waitForCleanupBatch(ctx) != nil {
+			return
+		}
+		// 切换策略后即使旧任务已启动，也不再继续按旧期限删除下一批。
+		enabled, err := model.DatabaseCleanupEnabled()
+		if err != nil {
+			logger.LogWarn(ctx, fmt.Sprintf("无法读取数据库清理策略，跳过旧日志清理: %v", err))
+			return
+		}
+		if enabled || common.GetLogRetentionDays() != retentionDays {
+			break
+		}
 		count, err := model.DeleteOldLogBatch(ctx, cutoff, logRetentionCleanupBatchSize)
 		if err != nil {
 			logger.LogWarn(context.Background(), fmt.Sprintf("log retention cleanup failed: %v", err))
 			return
 		}
 		deleted += count
-		if count < logRetentionCleanupBatchSize {
+		if count == 0 {
 			break
 		}
 	}

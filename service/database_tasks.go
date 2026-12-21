@@ -1,0 +1,264 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"regexp"
+	"time"
+
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/model"
+)
+
+const (
+	databaseBackupTask  = "database_backup"
+	databaseCleanupTask = "database_cleanup"
+)
+
+var backupVersionPattern = regexp.MustCompile("^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{32}$")
+
+type databaseTaskHandler struct{ kind string }
+type databaseTaskInput struct {
+	Manual    bool   `json:"manual"`
+	Revision  int64  `json:"revision"`
+	PreviewAt int64  `json:"preview_at,omitempty"`
+	Version   string `json:"version,omitempty"`
+}
+
+func RegisterDatabaseManagementTasks() {
+	RegisterSystemTaskHandler(databaseTaskHandler{kind: databaseBackupTask})
+	RegisterSystemTaskHandler(databaseTaskHandler{kind: databaseCleanupTask})
+}
+
+func (h databaseTaskHandler) Type() string { return h.kind }
+
+// 按快照开始时间调度，避免耗时和调度间隔相加。过期任务由系统任务租约回收。
+func (h databaseTaskHandler) Interval() time.Duration { return 0 }
+func (h databaseTaskHandler) NewPayload() any         { return databaseTaskInput{} }
+func (h databaseTaskHandler) Enabled() bool {
+	c, err := model.LoadDatabaseManagement(context.Background())
+	if err != nil {
+		return false
+	}
+	now := time.Now().Unix()
+	if h.kind == databaseCleanupTask {
+		return c.CleanupEnabled && now-c.LastCleanup >= 3600
+	}
+	if !c.Enabled {
+		return false
+	}
+	checkDatabaseAlert(c, now)
+	return now-c.LastAttempt >= int64(c.IntervalMinutes)*60
+}
+
+// 独立于上传是否返回，在调度心跳中检查最后成功的数据时间。多节点使用同一事件键。
+func checkDatabaseAlert(c model.DatabaseManagement, now int64) {
+	late := c.LastSuccess == 0 || now-c.LastSuccess > 300
+	issue := c.Failures >= 2 || late
+	if !issue && (c.IncidentID == "" || c.Failures > 0) {
+		return
+	}
+	if issue && c.AlertSent {
+		return
+	}
+	incident := c.IncidentID
+	if incident == "" {
+		incident = fmt.Sprintf("%s-%d", c.SiteID, c.LastSuccess)
+		if err := model.UpdateDatabaseManagement(context.Background(), c.Revision, map[string]any{"incident_id": incident}); err != nil {
+			return
+		}
+	}
+	reason := c.BackupError
+	if late {
+		reason = "核心数据的最近成功快照已落后超过 5 分钟"
+	}
+	if !issue {
+		reason = "备份已恢复"
+	}
+	if err := NotifyDatabaseBackup(issue, c.LastSuccess, c.Failures, reason, incident); err != nil {
+		common.SysError("数据库备份状态通知入队失败")
+		return
+	}
+	if !issue {
+		incident = ""
+	}
+	if err := model.UpdateDatabaseManagement(context.Background(), c.Revision, map[string]any{"incident_id": incident, "alert_sent": issue}); err != nil {
+		common.SysError("记录数据库备份通知状态失败")
+	}
+}
+
+func StartDatabaseTask(ctx context.Context, action, version string, revision, previewAt int64) (*model.SystemTask, error) {
+	c, err := model.EnsureDatabaseManagement(ctx)
+	if err != nil {
+		return nil, err
+	}
+	kind := databaseBackupTask
+	switch action {
+	case "cleanup":
+		if revision != c.Revision {
+			return nil, errors.New("清理策略已变更，请重新预览")
+		}
+		if err = checkDatabasePreview(c, previewAt); err != nil {
+			return nil, err
+		}
+		kind = databaseCleanupTask
+	case "verify":
+		if !backupVersionPattern.MatchString(version) {
+			return nil, errors.New("恢复点编号无效")
+		}
+	case "backup":
+		if _, err = databaseTarget(c); err != nil {
+			return nil, err
+		}
+		if _, _, err = databaseCredentials(c); err != nil {
+			return nil, err
+		}
+	default:
+		return nil, errors.New("不支持的数据库操作")
+	}
+	task, created, err := EnqueueSystemTask(kind, databaseTaskInput{Manual: true, Revision: c.Revision, Version: version, PreviewAt: previewAt})
+	if err == nil && !created {
+		return nil, errors.New("同类任务正在执行，请稍后重试")
+	}
+	return task, err
+}
+
+func (h databaseTaskHandler) Run(ctx context.Context, task *model.SystemTask, runnerID string) {
+	status, message := model.SystemTaskStatusSucceeded, ""
+	result, err := h.execute(ctx, task, runnerID)
+	if err != nil {
+		status, message = model.SystemTaskStatusFailed, err.Error()
+	}
+	if err = model.FinishSystemTask(task.TaskID, runnerID, status, result, message); err != nil {
+		common.SysError("数据库维护任务状态保存失败")
+	}
+}
+
+func (h databaseTaskHandler) execute(ctx context.Context, task *model.SystemTask, runnerID string) (any, error) {
+	var input databaseTaskInput
+	if err := task.DecodePayload(&input); err != nil {
+		return nil, errors.New("无法读取数据库任务参数")
+	}
+	c, err := model.LoadDatabaseManagement(ctx)
+	if err != nil {
+		return nil, errors.New("无法加载数据库管理配置")
+	}
+	if input.Manual && input.Revision != c.Revision {
+		return nil, errors.New("数据库配置已改变，请重新提交")
+	}
+	lease := func() error { return model.CheckDatabaseTaskOwner(ctx, c.Revision, task.TaskID, runnerID) }
+	if h.kind == databaseCleanupTask {
+		if !input.Manual && !c.CleanupEnabled {
+			return nil, nil
+		}
+		return executeDatabaseCleanup(ctx, c, input, lease)
+	}
+	if !input.Manual && !c.Enabled {
+		return nil, nil
+	}
+	if input.Version != "" {
+		return verifyDatabaseBackup(ctx, c, input.Version, lease)
+	}
+	if err = model.UpdateDatabaseManagement(ctx, c.Revision, map[string]any{"last_attempt": time.Now().Unix()}); err != nil {
+		return nil, err
+	}
+	var result DatabaseBackupVersion
+	store, err := openBackupStore(c)
+	if err == nil {
+		defer store.close()
+		result, err = runDatabaseBackup(ctx, c, store, input.Manual, lease)
+	}
+	if ownerErr := lease(); ownerErr != nil {
+		return nil, ownerErr
+	}
+	changes := map[string]any{"failures": 0, "backup_error": ""}
+	if result.CreatedAt > 0 {
+		changes["last_success"] = result.CreatedAt
+		if !c.Enabled {
+			changes["verified_version"] = ""
+		}
+	}
+	if err != nil {
+		changes["failures"] = c.Failures + 1
+		changes["backup_error"] = err.Error()
+	}
+	if saveErr := model.UpdateDatabaseManagement(ctx, c.Revision, changes); saveErr != nil {
+		return result, saveErr
+	}
+	return result, err
+}
+
+func verifyDatabaseBackup(ctx context.Context, c model.DatabaseManagement, version string, lease func() error) (any, error) {
+	store, err := openBackupStore(c)
+	if err != nil {
+		return nil, err
+	}
+	defer store.close()
+	catalog, err := store.catalog(ctx, c.SiteID)
+	if err != nil {
+		return nil, err
+	}
+	_, verifyErr := catalog.verifyVersion(ctx, store, version, "")
+	if err = lease(); err != nil {
+		return nil, err
+	}
+	if verifyErr != nil {
+		if c.VerifiedVersion == version {
+			if err := model.UpdateDatabaseManagement(ctx, c.Revision, map[string]any{"verified_version": ""}); err != nil {
+				return nil, err
+			}
+		}
+		return nil, verifyErr
+	}
+	if err = model.UpdateDatabaseManagement(ctx, c.Revision, map[string]any{"verified_version": version}); err != nil {
+		return nil, err
+	}
+	return map[string]string{"version": version}, nil
+}
+
+func executeDatabaseCleanup(ctx context.Context, c model.DatabaseManagement, input databaseTaskInput, lease func() error) (any, error) {
+	var err error
+	asOf := time.Now().Unix()
+	if input.Manual {
+		asOf = input.PreviewAt
+		if err := checkDatabasePreview(c, asOf); err != nil {
+			return nil, err
+		}
+	} else {
+		err = model.CheckDatabaseRetentionTTL()
+	}
+	var count int64
+	if err == nil {
+		runCtx, cancel := context.WithTimeout(ctx, 55*time.Minute)
+		defer cancel()
+		count, err = runDatabaseCleanup(runCtx, databasePolicy(c), asOf, lease)
+		if err != nil {
+			err = fmt.Errorf("清理中断，已处理 %d 条，请检查数据库并重新预览", count)
+		}
+	}
+	message := ""
+	if err != nil {
+		message = err.Error()
+	}
+	updates := map[string]any{"last_cleanup": time.Now().Unix(), "last_deleted": count, "cleanup_error": message, "preview_at": 0}
+	if saveErr := model.UpdateDatabaseManagement(ctx, c.Revision, updates); saveErr != nil {
+		return nil, saveErr
+	}
+	return map[string]int64{"deleted": count}, err
+}
+
+func DatabaseManagementStatus(ctx context.Context) (map[string]any, error) {
+	c, err := model.LoadDatabaseManagement(ctx)
+	if err != nil {
+		return nil, err
+	}
+	active, err := model.GetActiveSystemTask(databaseBackupTask)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{
+		"last_success": c.LastSuccess, "last_attempt": c.LastAttempt, "last_cleanup": c.LastCleanup, "last_deleted": c.LastDeleted,
+		"error": c.BackupError, "cleanup_error": c.CleanupError, "running": active != nil, "failures": c.Failures, "verified_version": c.VerifiedVersion,
+	}, nil
+}

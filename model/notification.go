@@ -30,6 +30,12 @@ const (
 	NotificationEventTypeChannelSpeedRecovered = "channel_speed_recovered"
 	SystemTaskTypeNotificationDispatch         = "notification_dispatch"
 
+	NotificationEventTypeDatabaseBackupFailed    = "database_backup_failed"
+	NotificationEventTypeDatabaseBackupRecovered = "database_backup_recovered"
+	NotificationDatabaseBackupFailedTemplate     = "{{mention}} ⚠️ <b>数据库备份失败</b>\n连续失败：{{failures}} 次\n最近成功：{{last_success_time}}\n原因：{{reason}}"
+	NotificationDatabaseBackupRecoveredTemplate  = "{{mention}} ✅ <b>数据库备份已恢复</b>\n最近成功：{{last_success_time}}"
+	NotificationDatabaseBackupReasonMaxRunes     = 512
+
 	NotificationChannelDisabledTemplate       = "{{mention}} 渠道「{{channel_name}}」（#{{channel_id}}）已被禁用\n原因：{{reason}}"
 	NotificationChannelEnabledTemplate        = "{{mention}} 渠道「{{channel_name}}」（#{{channel_id}}）已被启用"
 	NotificationChannelSpeedLowTemplate       = "{{mention}} 渠道速度持续偏低\n分组：{{group_name}}\n模型：{{model_name}}\n渠道：{{channel_name}}（#{{channel_id}}）\n输出速度：{{metric_value}} {{metric_unit}}（门槛 {{threshold}} {{metric_unit}}）\n窗口：{{window_seconds}} 秒；持续：{{duration_seconds}} 秒；有效样本：{{effective_samples}}"
@@ -80,6 +86,10 @@ func NormalizeNotificationTaskTemplate(eventType, template string) string {
 		return NotificationChannelDisabledTemplate
 	case NotificationEventTypeChannelEnabled:
 		return NotificationChannelEnabledTemplate
+	case NotificationEventTypeDatabaseBackupFailed:
+		return NotificationDatabaseBackupFailedTemplate
+	case NotificationEventTypeDatabaseBackupRecovered:
+		return NotificationDatabaseBackupRecoveredTemplate
 	case NotificationEventTypeTicketUserMessage:
 		return NotificationTicketUserMessageTemplate
 	default:

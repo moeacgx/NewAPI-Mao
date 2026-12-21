@@ -82,6 +82,7 @@ import {
   CHANNEL_DISABLED_EVENT,
   normalizeTaskFilterConfig,
 } from './filter-config'
+import { useBackupVariables } from '../../../shared/database-management/notification'
 import { TelegramTemplateEditor } from './telegram-template-editor'
 import type {
   NotificationBot,
@@ -557,6 +558,7 @@ function TaskSheet(props: {
   })
 
   const selectedEvent = eventOptions.find((event) => event.value === form.event_type) ?? FALLBACK_EVENT
+  const backupVariables = useBackupVariables(selectedEvent.value)
   const selectedEvents = form.events ?? []
   const selectedChannelDisabled = selectedEvents.find((event) => event.event_type === CHANNEL_DISABLED_EVENT)
 
@@ -920,7 +922,7 @@ function TaskSheet(props: {
                       >
                         <code className='font-mono text-xs'>{`{{${variable}}}`}</code>
                         <p className='mt-1 text-xs'>
-                          {t(
+                          {backupVariables[variable]?.description ?? t(
                             (selectedEvent.value.startsWith('ticket_')
                               ? TICKET_VARIABLE_DESCRIPTION_KEYS[variable]
                               : undefined) ??
@@ -930,12 +932,13 @@ function TaskSheet(props: {
                         </p>
                         <p className='text-muted-foreground mt-1 text-xs break-words'>
                           {t('Example: {{value}}', {
-                            value:
+                            value: backupVariables[variable]?.example ?? (
                               selectedEvent.value.startsWith('ticket_') &&
                               TICKET_VARIABLE_EXAMPLE_KEYS[variable]
                                 ? t(TICKET_VARIABLE_EXAMPLE_KEYS[variable])
                                 : (VARIABLE_EXAMPLES[variable] ??
-                                  t('A value from the event payload')),
+                                  t('A value from the event payload'))
+                            ),
                           })}
                         </p>
                       </div>

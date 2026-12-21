@@ -19,7 +19,7 @@ const (
 	// tasks created on other nodes and mark expired leases failed.
 	systemTaskRunnerIdleInterval = 15 * time.Second
 	systemTaskLockTTL            = 60 * time.Second
-	logCleanupBatchSize          = 100
+	logCleanupBatchSize          = model.DatabaseCleanupBatchSize
 
 	// systemTaskSchedulerInterval throttles how often the scheduler/stale-lock
 	// pass runs, independent of how often the runner wakes to claim tasks.
@@ -354,27 +354,38 @@ func runLogCleanupTask(ctx context.Context, task *model.SystemTask, runnerID str
 		failSystemTask(task, runnerID, err)
 		return
 	}
+	if err := acquireDatabaseCleanup(ctx); err != nil {
+		failSystemTask(task, runnerID, err)
+		return
+	}
+	defer logRetentionCleanupRunning.Store(false)
 
+	stalled := false
 	for {
 		remaining, err := model.CountOldLog(ctx, payload.TargetTimestamp)
 		if err != nil {
 			failSystemTask(task, runnerID, err)
 			return
 		}
+		// 删除末批后再次计数可能得到相同进度。MySQL 同秒重复写会返回零行。
+		previous := state
 		syncLogCleanupStateFromRemaining(&state, remaining)
-		if err := model.UpdateSystemTaskState(task.TaskID, runnerID, state); err != nil {
-			logSystemTaskLockError(ctx, task, err)
-			return
+		if state != previous {
+			if err := model.UpdateSystemTaskState(task.TaskID, runnerID, state); err != nil {
+				logSystemTaskLockError(ctx, task, err)
+				return
+			}
 		}
 		if state.Remaining == 0 {
 			break
 		}
 
-		// Track whether this pass deleted anything so a fresh recount that still
-		// reports remaining rows resumes immediately instead of waiting for the
-		// lock to expire. If a whole pass deletes nothing while rows remain, the
-		// rows cannot be removed and we fail instead of busy-looping.
-		progressed := false
+		// 并发更新可能使整批失效，重新计数后仍无进展才报错。
+		if stalled {
+			failSystemTask(task, runnerID, errors.New("没有可删除的日志行"))
+			return
+		}
+		stalled = true
 		for state.Remaining > 0 {
 			rowsAffected, err := model.DeleteOldLogBatch(ctx, payload.TargetTimestamp, payload.BatchSize)
 			if err != nil {
@@ -384,39 +395,19 @@ func runLogCleanupTask(ctx context.Context, task *model.SystemTask, runnerID str
 			if rowsAffected == 0 {
 				break
 			}
-			progressed = true
+			stalled = false
 
 			state.Processed += rowsAffected
-			if state.Total < state.Processed {
-				state.Total = state.Processed
-			}
-			if state.Remaining > rowsAffected {
-				state.Remaining -= rowsAffected
-			} else {
-				state.Remaining = 0
-			}
-			state.Progress = logCleanupProgress(state.Processed, state.Total)
-
+			syncLogCleanupStateFromRemaining(&state, max(0, state.Remaining-rowsAffected))
 			if err := model.UpdateSystemTaskState(task.TaskID, runnerID, state); err != nil {
 				logSystemTaskLockError(ctx, task, err)
 				return
 			}
+			if err := waitForCleanupBatch(ctx); err != nil {
+				failSystemTask(task, runnerID, err)
+				return
+			}
 		}
-
-		if !progressed {
-			failSystemTask(task, runnerID, errors.New("no log rows were deleted"))
-			return
-		}
-	}
-
-	state.Remaining = 0
-	state.Progress = 100
-	if state.Total < state.Processed {
-		state.Total = state.Processed
-	}
-	if err := model.UpdateSystemTaskState(task.TaskID, runnerID, state); err != nil {
-		logSystemTaskLockError(ctx, task, err)
-		return
 	}
 
 	result := LogCleanupResult{DeletedCount: state.Processed}
@@ -426,18 +417,9 @@ func runLogCleanupTask(ctx context.Context, task *model.SystemTask, runnerID str
 }
 
 func syncLogCleanupStateFromRemaining(state *LogCleanupState, remaining int64) {
-	if state.Total <= 0 {
-		state.Total = remaining
-		state.Processed = 0
-	} else {
-		processedFromRemaining := state.Total - remaining
-		if processedFromRemaining > state.Processed {
-			state.Processed = processedFromRemaining
-		}
-	}
-	if state.Processed < 0 {
-		state.Processed = 0
-	}
+	// 并发删除或升级后受保护的日志，不能计入本次实际删除数。
+	state.Processed = max(state.Processed, 0)
+	state.Total = state.Processed + remaining
 	state.Remaining = remaining
 	state.Progress = logCleanupProgress(state.Processed, state.Total)
 }

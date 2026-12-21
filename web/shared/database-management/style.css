@@ -1,0 +1,246 @@
+.database-management {
+  --dbm-fg: var(--foreground, var(--semi-color-text-0));
+  --dbm-muted: var(--muted-foreground, var(--semi-color-text-2));
+  --dbm-border: var(--border, var(--semi-color-border));
+  --dbm-surface: var(--card, var(--semi-color-bg-0));
+  --dbm-info: var(--info, var(--semi-color-primary));
+  --dbm-success: var(--success, var(--semi-color-success));
+  --dbm-danger: var(--destructive, var(--semi-color-danger));
+  --dbm-tint: color-mix(in srgb, var(--dbm-fg) 5%, var(--dbm-surface));
+  color: var(--dbm-fg);
+  font-size: 14px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+  min-width: 0;
+  width: 100%;
+  padding: 2px 2px 18px;
+  overflow-wrap: anywhere;
+}
+
+.dbm-stack {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  flex-shrink: 0;
+}
+
+.database-management :is(h3, p) {
+  margin: 0;
+}
+
+.database-management h3 {
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.dbm-row,
+.dbm-between,
+.dbm-notice,
+.dbm-button,
+.dbm-good {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+}
+
+.dbm-row,
+.dbm-between {
+  flex-wrap: wrap;
+}
+
+.dbm-between {
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.dbm-between > p {
+  flex: 1 1 300px;
+}
+
+.dbm-actions,
+.dbm-pager {
+  justify-content: flex-end;
+}
+
+.dbm-divider {
+  padding-top: 16px;
+  border-top: 1px solid var(--dbm-border);
+}
+
+.dbm-state,
+.dbm-notice {
+  border-radius: 8px;
+  background: var(--dbm-tint);
+  font-size: 13px;
+  padding: 9px 12px;
+}
+
+.dbm-state {
+  padding: 4px 10px;
+  font-weight: 500;
+  color: var(--dbm-muted);
+}
+
+.dbm-state[data-enabled='true'] {
+  color: color-mix(in srgb, var(--dbm-success) 72%, var(--dbm-fg));
+  background: color-mix(in srgb, var(--dbm-success) 11%, var(--dbm-surface));
+}
+
+.dbm-good {
+  color: color-mix(in srgb, var(--dbm-success) 72%, var(--dbm-fg));
+  gap: 4px;
+}
+
+.dbm-notice[role='alert'] {
+  color: color-mix(in srgb, var(--dbm-danger) 82%, var(--dbm-fg));
+  background: color-mix(in srgb, var(--dbm-danger) 9%, var(--dbm-surface));
+}
+
+.dbm-muted,
+.dbm-version {
+  font-size: 13px;
+  color: var(--dbm-muted);
+}
+
+.dbm-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 224px), 1fr));
+  gap: 16px;
+}
+
+.dbm-metric {
+  --dbm-accent: var(--dbm-info);
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+
+.dbm-metric:nth-child(2) {
+  --dbm-accent: var(--chart-2, var(--semi-color-success));
+}
+
+.dbm-metric:nth-child(3) {
+  --dbm-accent: var(--chart-3, var(--semi-color-tertiary));
+}
+
+.dbm-metric[data-warning='true'] {
+  --dbm-accent: var(--dbm-danger);
+  color: var(--dbm-danger);
+}
+
+.dbm-symbol {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 11px;
+  color: var(--dbm-accent);
+  background: color-mix(in srgb, currentColor 12%, var(--dbm-surface));
+}
+
+.dbm-metric strong {
+  display: block;
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.dbm-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, max(260px, 45%)), 1fr));
+  align-items: end;
+  gap: 16px;
+}
+
+.dbm-numbers {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 205px), 1fr));
+}
+
+.dbm-field {
+  display: grid;
+  min-width: 0;
+  gap: 8px;
+  font-weight: 500;
+}
+
+.dbm-full {
+  grid-column: 1 / -1;
+}
+
+.dbm-search {
+  width: min(100%, 265px);
+}
+
+.dbm-search :is(.dbm-field, [data-slot='field']) {
+  display: flex;
+  align-items: center;
+  flex-direction: row;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--dbm-muted);
+}
+
+.dbm-search label {
+  flex: 1 0 auto;
+  max-width: 55%;
+}
+
+.dbm-search :is(input, .semi-input-wrapper) {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.dbm-table {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.dbm-table table {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.dbm-share {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.dbm-share span {
+  width: 94px;
+  background: var(--dbm-tint);
+}
+
+.dbm-share :is(span, i) {
+  display: block;
+  height: 6px;
+  border-radius: 6px;
+}
+
+.dbm-share i {
+  background: var(--dbm-info);
+}
+
+.dbm-name,
+.dbm-version {
+  display: block;
+  width: max-content;
+  max-width: 240px;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.dbm-spin {
+  flex: none;
+  animation: dbm-rotate 1s linear infinite;
+}
+
+@keyframes dbm-rotate {
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dbm-spin { animation: none; }
+}

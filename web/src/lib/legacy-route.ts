@@ -45,6 +45,7 @@ const legacySettingsTabs: Record<string, string> = {
   models: '/system-settings/models/global',
   'model-deployment': '/system-settings/models/model-deployment',
   performance: '/system-settings/operations/performance',
+  database: '/system-settings/operations/database',
   system: '/system-settings/site/system-info',
   other: '/system-settings/site/system-info',
 }

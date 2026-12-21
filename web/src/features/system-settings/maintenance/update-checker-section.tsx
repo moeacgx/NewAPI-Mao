@@ -16,7 +16,13 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { DownloadIcon, ExternalLinkIcon, RefreshCcwIcon } from 'lucide-react'
+import { Link } from '@tanstack/react-router'
+import {
+  Database,
+  DownloadIcon,
+  ExternalLinkIcon,
+  RefreshCcwIcon,
+} from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -182,16 +188,30 @@ export function UpdateCheckerSection({
             </div>
           </div>
 
-          <Button onClick={handleCheckUpdates} disabled={checking}>
-            {checking ? (
-              t('Checking updates...')
-            ) : (
-              <>
-                <RefreshCcwIcon className='me-2 h-4 w-4' />
-                {t('Check for updates')}
-              </>
-            )}
-          </Button>
+          <div className='flex flex-wrap gap-2'>
+            <Button onClick={handleCheckUpdates} disabled={checking}>
+              {checking ? (
+                t('Checking updates...')
+              ) : (
+                <>
+                  <RefreshCcwIcon data-icon='inline-start' />
+                  {t('Check for updates')}
+                </>
+              )}
+            </Button>
+            <Button
+              variant='outline'
+              render={
+                <Link
+                  to='/system-settings/operations/$section'
+                  params={{ section: 'database' }}
+                />
+              }
+            >
+              <Database data-icon='inline-start' />
+              {t('Database management')}
+            </Button>
+          </div>
         </div>
       </SettingsSection>
 

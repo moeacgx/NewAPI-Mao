@@ -868,17 +868,22 @@ func validateNotificationTaskEvent(event *notificationTaskEventRequest) error {
 	if event.Template == "" {
 		event.Template = definition.DefaultTemplate
 	}
+	return validateNotificationTemplate(definition, event.Template)
+}
+
+// 保存与预览共用事件样例，按 HTML 转义后的长度为提及和工单回复标记预留空间。
+func validateNotificationTemplate(definition notificationEventTypeDefinition, template string) error {
 	targetSample := invoicePendingTemplateTargetSample
-	if event.EventType == model.NotificationEventTypeTicketUserMessage {
-		// 工单正文占用较多预算，提及名称也按 HTML 转义膨胀后的最坏长度校验。
+	switch definition.Value {
+	case model.NotificationEventTypeTicketUserMessage, model.NotificationEventTypeDatabaseBackupFailed, model.NotificationEventTypeDatabaseBackupRecovered:
 		targetSample.MentionName = strings.Repeat("\"", 128)
 	}
-	renderedTemplate, err := service.RenderNotificationTemplate(event.Template, definition.SamplePayload, &targetSample)
+	renderedTemplate, err := service.RenderNotificationTemplate(template, definition.SamplePayload, &targetSample)
 	if err != nil {
 		return fmt.Errorf("消息模板无效: %w", err)
 	}
 	limit := 4096
-	if event.EventType == model.NotificationEventTypeTicketUserMessage {
+	if definition.Value == model.NotificationEventTypeTicketUserMessage {
 		limit -= utf8.RuneCountInString(model.NotificationTicketRepliedPrefix)
 	}
 	if utf8.RuneCountInString(renderedTemplate) > limit {

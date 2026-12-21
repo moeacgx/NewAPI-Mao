@@ -283,6 +283,7 @@ func migrateDB() error {
 	}
 
 	err := DB.AutoMigrate(
+		&DatabaseManagement{},
 		&MCPKey{},
 		&MCPCallLog{},
 		&MCPWriteRequest{},
@@ -466,6 +467,7 @@ func migrateDBFast() error {
 		model interface{}
 		name  string
 	}{
+		{&DatabaseManagement{}, "DatabaseManagement"},
 		{&MCPKey{}, "MCPKey"},
 		{&MCPCallLog{}, "MCPCallLog"},
 		{&MCPWriteRequest{}, "MCPWriteRequest"},
@@ -666,6 +668,16 @@ func ensureSQLiteLogIdempotencyKey(db *gorm.DB) error {
 
 func migrateClickHouseLogDB() error {
 	ttlDays := clickHouseLogTTLDays()
+	if ttlDays > 0 {
+		enabled, err := DatabaseCleanupEnabled()
+		if err != nil {
+			return err
+		}
+		if enabled {
+			common.SysError("分类清理已启用，跳过 ClickHouse 全表 TTL。请将 LOG_SQL_CLICKHOUSE_TTL_DAYS 设为 0 后恢复分类清理")
+			ttlDays = 0
+		}
+	}
 	if err := LOG_DB.Exec(clickHouseLogCreateTableSQL(ttlDays)).Error; err != nil {
 		return err
 	}

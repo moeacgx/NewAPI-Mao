@@ -44,7 +44,7 @@ import { applySiteMetadataFromStatus } from '../../helpers/siteMetadata';
 const LEGAL_USER_AGREEMENT_KEY = 'legal.user_agreement';
 const LEGAL_PRIVACY_POLICY_KEY = 'legal.privacy_policy';
 
-const OtherSetting = () => {
+const OtherSetting = ({ onOpenDatabase }) => {
   const { t } = useTranslation();
   let [inputs, setInputs] = useState({
     Notice: '',
@@ -456,10 +456,10 @@ const OtherSetting = () => {
         {/* 版本信息 */}
         <Form>
           <Card>
-            <Form.Section text={t('系统信息')}>
+            <Form.Section text={t('System maintenance')}>
               <Row>
-                <Col span={16}>
-                  <Space>
+                <Col span={24}>
+                  <Space wrap>
                     <Text>
                       {t('当前版本')}：
                       {statusState?.status?.version || t('未知')}
@@ -470,6 +470,9 @@ const OtherSetting = () => {
                       loading={loadingInput['CheckUpdate']}
                     >
                       {t('检查更新')}
+                    </Button>
+                    <Button onClick={onOpenDatabase}>
+                      {t('Database management')}
                     </Button>
                     <Button
                       onClick={switchToDefaultFrontend}

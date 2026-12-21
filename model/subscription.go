@@ -2024,7 +2024,9 @@ func CleanupSubscriptionPreConsumeRecords(olderThanSeconds int64) (int64, error)
 		olderThanSeconds = 7 * 24 * 3600
 	}
 	cutoff := GetDBTimestamp() - olderThanSeconds
-	res := DB.Where("updated_at < ?", cutoff).Delete(&SubscriptionPreConsumeRecord{})
+	protected := imageTasksNeedingBillingEvidence(DB).Select("task_id")
+	res := DB.Where("updated_at < ? AND (request_id IS NULL OR request_id NOT IN (?))", cutoff, protected).
+		Delete(&SubscriptionPreConsumeRecord{})
 	return res.RowsAffected, res.Error
 }
 

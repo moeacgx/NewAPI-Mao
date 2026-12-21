@@ -40,20 +40,8 @@ func PreviewNotificationTemplate(c *gin.Context) {
 		common.ApiErrorMsg(c, "提及名称最多允许 128 个字符")
 		return
 	}
-	// 使用与保存相同的最坏样例预算，避免预览可用而实际正文无法发送。
-	worstTarget := invoicePendingTemplateTargetSample
-	limit := 4096
-	if definition.Value == model.NotificationEventTypeTicketUserMessage {
-		worstTarget.MentionName = strings.Repeat("\"", 128)
-		limit -= utf8.RuneCountInString(model.NotificationTicketRepliedPrefix)
-	}
-	worst, err := service.RenderNotificationTemplate(req.Template, definition.SamplePayload, &worstTarget)
-	if err != nil {
-		common.ApiErrorMsg(c, fmt.Sprintf("消息模板无效: %v", err))
-		return
-	}
-	if utf8.RuneCountInString(worst) > limit {
-		common.ApiErrorMsg(c, "消息模板渲染后不能超过 Telegram 的 4096 字符限制")
+	if err := validateNotificationTemplate(definition, req.Template); err != nil {
+		common.ApiErrorMsg(c, err.Error())
 		return
 	}
 	examples := map[string]any{
@@ -64,6 +52,18 @@ func PreviewNotificationTemplate(c *gin.Context) {
 		"create_time": "2026-11-02 12:00:00", "channel_name": "OpenAI primary", "channel_id": 123,
 		"status_code": 403, "error_code": "bad_response_status_code", "error_message": "Insufficient account balance",
 		"reason": "Insufficient account balance",
+	}
+	switch definition.Value {
+	case model.NotificationEventTypeDatabaseBackupFailed:
+		examples = map[string]any{
+			"last_success": 1797793200, "last_success_time": "2026-12-21 03:00:00 +08:00",
+			"failures": 3, "reason": "上传备份到 R2 超时", "create_time": 1797793560,
+		}
+	case model.NotificationEventTypeDatabaseBackupRecovered:
+		examples = map[string]any{
+			"last_success": 1797793680, "last_success_time": "2026-12-21 03:08:00 +08:00",
+			"failures": 0, "reason": "", "create_time": 1797793680,
+		}
 	}
 	payload := make(map[string]any, len(definition.SamplePayload))
 	for key, value := range definition.SamplePayload {
