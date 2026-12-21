@@ -119,6 +119,7 @@ const host: DatabaseHost = {
       destructive
       title={props.title}
       desc={props.description}
+      confirmText={props.confirmText}
       onOpenChange={(open) => { if (!open) props.onCancel() }}
       handleConfirm={props.onConfirm}
     />

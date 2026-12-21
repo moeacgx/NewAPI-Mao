@@ -7536,6 +7536,14 @@
     "Notification time (Unix seconds)": "Notification time (Unix seconds)",
     "R2 upload timed out": "R2 upload timed out",
     "Triggered once per database backup incident.": "Triggered once per database backup incident.",
-    "Triggered when database backups resume after an alert.": "Triggered when database backups resume after an alert."
+    "Triggered when database backups resume after an alert.": "Triggered when database backups resume after an alert.",
+    "Save and preview": "Save and preview",
+    "Enable automatic cleanup": "Enable automatic cleanup",
+    "Clean up once": "Clean up once",
+    "Next cleanup": "Next cleanup",
+    "Waiting for scheduler": "Waiting for scheduler",
+    "Preview the rules, then confirm to enable automatic cleanup.": "Preview the rules, then confirm to enable automatic cleanup.",
+    "The first cleanup runs on the next scheduler check. Each subsequent run starts one hour after the previous run finishes.": "The first cleanup runs on the next scheduler check. Each subsequent run starts one hour after the previous run finishes.",
+    "Queued": "Queued"
   }
 }

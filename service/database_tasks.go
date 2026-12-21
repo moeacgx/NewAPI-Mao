@@ -12,8 +12,9 @@ import (
 )
 
 const (
-	databaseBackupTask  = "database_backup"
-	databaseCleanupTask = "database_cleanup"
+	databaseBackupTask      = "database_backup"
+	databaseCleanupTask     = "database_cleanup"
+	databaseCleanupInterval = int64(time.Hour / time.Second)
 )
 
 var backupVersionPattern = regexp.MustCompile("^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{32}$")
@@ -43,7 +44,7 @@ func (h databaseTaskHandler) Enabled() bool {
 	}
 	now := time.Now().Unix()
 	if h.kind == databaseCleanupTask {
-		return c.CleanupEnabled && now-c.LastCleanup >= 3600
+		return c.CleanupEnabled && now-c.LastCleanup >= databaseCleanupInterval
 	}
 	if !c.Enabled {
 		return false
@@ -257,7 +258,24 @@ func DatabaseManagementStatus(ctx context.Context) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
+	cleanup, err := model.GetActiveSystemTask(databaseCleanupTask)
+	if err != nil {
+		return nil, err
+	}
+	// 到期仅表示等待主节点调度，只有任务被认领后才显示为执行中。
+	var cleanupStatus string
+	var nextCleanupAt int64
+	if cleanup != nil {
+		cleanupStatus = string(cleanup.Status)
+	} else if c.CleanupEnabled {
+		if due := c.LastCleanup + databaseCleanupInterval; due > time.Now().Unix() {
+			nextCleanupAt = due
+		} else {
+			cleanupStatus = "waiting"
+		}
+	}
 	return map[string]any{
+		"cleanup_status": cleanupStatus, "next_cleanup_at": nextCleanupAt,
 		"last_success": c.LastSuccess, "last_attempt": c.LastAttempt, "last_cleanup": c.LastCleanup, "last_deleted": c.LastDeleted,
 		"error": c.BackupError, "cleanup_error": c.CleanupError, "running": active != nil, "failures": c.Failures, "verified_version": c.VerifiedVersion,
 	}, nil

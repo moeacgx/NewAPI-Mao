@@ -44,7 +44,10 @@ function useResource<T>(read: (signal: AbortSignal) => Promise<T>, active = true
     setError('')
     try {
       const result = await read(request.signal)
-      if (!request.signal.aborted) setData(result)
+      if (!request.signal.aborted) {
+        setData(result)
+        return result
+      }
     } catch (err) {
       if (!request.signal.aborted) setError(failureMessage(err, t('Request failed')))
     } finally {
@@ -75,29 +78,33 @@ export function useDatabase(tab: Tab) {
   const status = useResource(api.status)
   const stats = useResource(api.stats, tab === 'overview')
   const history = useResource(api.history, tab === 'history' && !!config.data?.has_credentials)
-  const [savedPreview, setPreview] = useState<{
-    revision: string | number
-    data: CleanupPreview
-  }>()
-  const preview = savedPreview?.revision === config.data?.revision ? savedPreview?.data : undefined
+  const [savedPreview, setPreview] = useState<CleanupPreview>()
+  const preview = savedPreview?.revision === config.data?.revision ? savedPreview : undefined
   const [task, setTask] = useState<ActiveTask>()
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState('')
   const lock = useRef(false)
   const busy = submitting || !!task || config.loading
   const running = !!status.data?.running
+  const pollFrequently = running || !!status.data?.cleanup_status
   const lastSuccess = status.data?.last_success
   const { load: getStatus } = status
   const { load: getConfig } = config
   const { load: getHistory } = history
   const { load: getStats } = stats
 
+  useEffect(() => {
+    if (!preview) return
+    const timer = window.setTimeout(() => setPreview(undefined), 30 * 60 * 1000)
+    return () => window.clearTimeout(timer)
+  }, [preview])
+
   // 定时任务由服务端发起，独立刷新状态，避免在轮询期间重复拉取所有表。
   useEffect(() => {
     if (task || status.loading) return
-    const timer = window.setTimeout(getStatus, running ? 5000 : 30000)
+    const timer = window.setTimeout(getStatus, pollFrequently ? 5000 : 30000)
     return () => window.clearTimeout(timer)
-  }, [getStatus, running, task, status.loading])
+  }, [getStatus, pollFrequently, task, status.loading])
 
   const previousSuccess = useRef(lastSuccess)
   useEffect(() => {
@@ -173,25 +180,30 @@ export function useDatabase(tab: Tab) {
     }
   }
 
+  async function persist(values: BackupConfig, onSaved?: () => void) {
+    const result = await api.save(values)
+    onSaved?.()
+    setPreview(undefined)
+    success(t('Settings saved'))
+    void getStatus()
+    // 后续预览必须使用服务端刚返回的配置版本。
+    if (
+      result?.revision != null &&
+      typeof result.verified === 'boolean' &&
+      typeof result.cleanup_enabled === 'boolean' &&
+      typeof result.endpoint === 'string'
+    ) {
+      config.setData(result)
+      return result
+    }
+    config.setData(undefined)
+    return getConfig()
+  }
+
   function save(values: BackupConfig, onSaved?: () => void) {
     return submit(async () => {
-      const result = await api.save(values)
-      onSaved?.()
-      setPreview(undefined)
-      // 服务端决定 revision 和校验结果，保存响应缺少完整配置时重新读取。
-      if (
-        result?.revision != null &&
-        typeof result.verified === 'boolean' &&
-        typeof result.cleanup_enabled === 'boolean' &&
-        typeof result.endpoint === 'string'
-      ) {
-        config.setData(result)
-      } else {
-        config.setData(undefined)
-        await getConfig()
-      }
-      success(t('Settings saved'))
-      void getStatus()
+      if (values.preview_at) setPreview(undefined)
+      await persist(values, onSaved)
     })
   }
 
@@ -202,17 +214,18 @@ export function useDatabase(tab: Tab) {
     })
   }
 
-  function previewCleanup() {
+  function previewCleanup(changes?: BackupConfig, onSaved?: () => void) {
     return submit(async () => {
-      if (!config.data) return
+      const saved = changes ? await persist(changes, onSaved) : config.data
+      if (!saved) return
       setPreview(undefined)
       const result = await api.preview()
       if (!result?.items || !result.preview_at) throw new Error(t('Request failed'))
-      if (result.revision !== config.data.revision) {
+      if (result.revision !== saved.revision) {
         await getConfig()
         throw new Error(t('Settings changed. Preview the saved rules again.'))
       }
-      setPreview({ revision: config.data.revision, data: result })
+      setPreview(result)
     })
   }
 

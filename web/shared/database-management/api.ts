@@ -48,6 +48,8 @@ export type DatabaseStatus = {
   last_attempt: number
   last_cleanup: number
   last_deleted: number
+  cleanup_status?: '' | 'waiting' | 'pending' | 'running'
+  next_cleanup_at?: number
   error: string
   running: boolean
   failures: number

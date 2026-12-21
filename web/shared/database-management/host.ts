@@ -63,6 +63,7 @@ export type DatabaseHost = {
   Confirm: ComponentType<{
     title: string
     description: string
+    confirmText: string
     onCancel: () => void
     onConfirm: () => void
   }>

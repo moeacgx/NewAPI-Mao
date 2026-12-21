@@ -7332,6 +7332,14 @@
     "Notification time (Unix seconds)": "Mise en file de la notification (secondes Unix)",
     "R2 upload timed out": "Délai d’envoi vers R2 dépassé",
     "Triggered once per database backup incident.": "Une notification par incident de sauvegarde de la base.",
-    "Triggered when database backups resume after an alert.": "Notification lorsque les sauvegardes reprennent après une alerte."
+    "Triggered when database backups resume after an alert.": "Notification lorsque les sauvegardes reprennent après une alerte.",
+    "Save and preview": "Enregistrer et prévisualiser",
+    "Enable automatic cleanup": "Activer le nettoyage automatique",
+    "Clean up once": "Nettoyer une seule fois",
+    "Next cleanup": "Prochain nettoyage",
+    "Waiting for scheduler": "En attente de planification",
+    "Preview the rules, then confirm to enable automatic cleanup.": "Prévisualisez les règles, puis confirmez l’activation du nettoyage automatique.",
+    "The first cleanup runs on the next scheduler check. Each subsequent run starts one hour after the previous run finishes.": "Le premier nettoyage démarre au prochain passage du planificateur. Les suivants démarrent une heure après la fin du précédent.",
+    "Queued": "En file"
   }
 }

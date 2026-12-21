@@ -7274,6 +7274,14 @@
     "Notification time (Unix seconds)": "通知のキュー登録時刻（Unix 秒）",
     "R2 upload timed out": "R2 へのアップロードがタイムアウトしました",
     "Triggered once per database backup incident.": "データベースのバックアップ障害ごとに 1 回通知します。",
-    "Triggered when database backups resume after an alert.": "アラート後にバックアップが再開されると通知します。"
+    "Triggered when database backups resume after an alert.": "アラート後にバックアップが再開されると通知します。",
+    "Save and preview": "保存してプレビュー",
+    "Enable automatic cleanup": "自動クリーンアップを有効にする",
+    "Clean up once": "今回のみ実行",
+    "Next cleanup": "次回のクリーンアップ",
+    "Waiting for scheduler": "スケジューラーの処理待ち",
+    "Preview the rules, then confirm to enable automatic cleanup.": "対象をプレビューしてから、自動クリーンアップの有効化を確定してください。",
+    "The first cleanup runs on the next scheduler check. Each subsequent run starts one hour after the previous run finishes.": "初回は次のスケジュール確認時に開始します。以降は前回の終了から1時間後に実行します。",
+    "Queued": "キュー中"
   }
 }

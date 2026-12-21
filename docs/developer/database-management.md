@@ -7,7 +7,7 @@ Root 在 Default 打开「系统设置 → 运维 → 数据库管理」，在 C
 1. 准备专用私有 R2 桶和独立前缀，允许列举、读、写和删除对象。端点使用 R2 的 HTTPS S3 地址，例如 `https://<account-id>.r2.cloudflarestorage.com`。每个站点使用独立前缀，避免桶生命周期提前删除共享块。
 2. 在「自动备份」填写端点、桶、前缀和凭据，测试连接并保存。显式配置稳定的 `CRYPTO_SECRET` 后可以加密保存访问凭据。也可直接在所有节点提供下表的环境变量。两项密钥留空表示沿用现有凭据，更换存储目标前先停用自动备份。
 3. 点「立即备份」生成首份快照，在「备份历史」校验最新版本后打开自动备份。重新启用时也会核对最新版本号。通知中心按需订阅 `database_backup_failed` 和 `database_backup_recovered`，参见[通知中心](notifications.md)。连续失败两次或核心快照落后超过 5 分钟会触发告警，同一故障合并提醒。该阈值固定，设置较长备份间隔也会触发。整站离线时应用内通知也会暂停。
-4. 在「自动清理」保存规则、预览各表待清条数和最早时间，再确认启用。手动清理使用预览时的截止时间。预览有效期 30 分钟，修改配置或其他管理员发起新预览后需重新预览。
+4. 在「自动清理」修改天数后点「保存并预览」，沿用现有天数时直接点「预览已保存的规则」。核对各表待清条数和最早时间，点预览旁的「启用自动清理」并确认。确认框取消后可继续查看预览。选择「仅清理一次」会按预览时的截止时间提交一次任务。预览有效期 30 分钟，修改配置或其他管理员发起新预览后需重新预览。
 
 | 环境变量               | 作用                                  |
 | ---------------------- | ------------------------------------- |
@@ -57,22 +57,25 @@ new-api backup restore --version '恢复点编号'
 
 - 业务日志只清理普通消费、登录和报错。充值、退款、管理、系统赠送、未结算错误和图片任务扣款证据受保护。旧手动清理与旧 `LogRetentionDays` 也使用同样的保护条件。新自动策略启用时接管旧定时器，关闭时旧设置重新生效。
 - 图片任务还在执行、待退款或待对账时，同时保护原消费日志和同请求号的订阅预扣记录。订阅清理沿用原有的 7 天期限，任务结清后才按期限回收。
-- 默认每小时轮流分批处理 7 天前的普通日志和可安全清理的已结清任务、90 天前的小时汇总和风控 IP。任务有下载依赖、待退款、对账标记或状态不明时保留。本地图片正文沿用独立期限。
+- 主节点约每 15 秒检查一次。没有清理记录时，启用后在下一次调度检查时安排首轮。之后以最近一次手动或自动清理结束时间为准，满一小时后再次调度。页面显示等待调度、排队中、清理中或下次可调度时间。
+- 默认轮流分批处理 7 天前的普通日志和可安全清理的已结清任务、90 天前的小时汇总和风控 IP。任务有下载依赖、待退款、对账标记或状态不明时保留。本地图片正文沿用独立期限。
 - 关系库先查询最多 5000 个主键，再按原条件复核删除。ClickHouse 以排序键同步提交变更，计数为估算，需关闭全表 TTL。表占用含索引，行数可为估算值，未知项显示为横线。释放的空间供数据库复用，物理缩容需另行维护。
 
 ## 管理 API
 
 所有路径以 `/api/database` 为前缀，使用 Root 鉴权和 `{success,message,data}` 响应。时间为 Unix 秒，耗时为毫秒，容量为字节。
 
-| 请求                                            | 数据契约                                                                                                                              |
-| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /config`                                   | 读取 `endpoint, bucket, prefix, has_credentials, verified, revision`、两个开关 `enabled, cleanup_enabled` 和频率、保留设置            |
-| `PUT /config`、`POST /probe`                    | 提交完整配置和当前 `revision`，可附 `access_key, secret_key`。启用自动清理须带上最近预览的 `preview_at`。探测仅创建并清除独立探测对象 |
-| `POST /backup`、`POST /verify`、`POST /cleanup` | 分别提交 `{}`、`{version}`、`{revision, preview_at}`，返回 `task_id`，通过 `GET /api/system-task/:task_id` 查询                       |
-| `GET /history`                                  | 版本列表含 `version, created_at, log_at, usage_at, daily_at, rows, uploaded_bytes, duration_ms`。上传量按新增压缩块统计               |
-| `GET /status`                                   | 返回 `last_success, last_attempt, failures, error, running, verified_version, last_cleanup, last_deleted, cleanup_error`              |
-| `POST /preview`                                 | 对已保存规则预览，返回 `revision, preview_at, total` 及 `items` 中的 `name, days, rows, oldest_at`                                    |
-| `GET /stats`                                    | 返回 `total_bytes` 和 `tables`，每项含 `database, name, bytes, index_bytes, rows`，未知值为 `-1`                                      |
+| 请求                                            | 数据契约                                                                                                                                                  |
+| ----------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /config`                                   | 读取 `endpoint, bucket, prefix, has_credentials, verified, revision`、两个开关 `enabled, cleanup_enabled` 和频率、保留设置                                |
+| `PUT /config`、`POST /probe`                    | 提交完整配置和当前 `revision`，可附 `access_key, secret_key`。启用自动清理须带上最近预览的 `preview_at`。探测仅创建并清除独立探测对象                     |
+| `POST /backup`、`POST /verify`、`POST /cleanup` | 分别提交 `{}`、`{version}`、`{revision, preview_at}`，返回 `task_id`，通过 `GET /api/system-task/:task_id` 查询                                           |
+| `GET /history`                                  | 版本列表含 `version, created_at, log_at, usage_at, daily_at, rows, uploaded_bytes, duration_ms`。上传量按新增压缩块统计                                   |
+| `GET /status`                                   | 返回 `last_success, last_attempt, failures, error, running, verified_version, last_cleanup, last_deleted, cleanup_error, cleanup_status, next_cleanup_at` |
+| `POST /preview`                                 | 对已保存规则预览，返回 `revision, preview_at, total` 及 `items` 中的 `name, days, rows, oldest_at`                                                        |
+| `GET /stats`                                    | 返回 `total_bytes` 和 `tables`，每项含 `database, name, bytes, index_bytes, rows`，未知值为 `-1`                                                          |
+
+`cleanup_status` 使用 `waiting`、`pending`、`running` 表示等待调度、排队中和清理中，其他情况为空字符串。`next_cleanup_at` 为下一次可调度的 Unix 秒数，已到期、任务活跃或关闭自动清理时为 0。
 
 `interval_minutes` 为 1 至 60，`usage_hours` 为 1 至 24，`daily_hour` 为 0 至 23，`retention_days` 为 1 至 90。`log_days, task_days, summary_days, ip_days` 均为 1 至 3650 天。主节点启动时迁移 `database_management` 单例表，回退版本前关闭新任务并核对旧日志保留策略。
 

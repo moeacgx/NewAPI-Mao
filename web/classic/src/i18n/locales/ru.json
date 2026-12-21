@@ -7364,6 +7364,14 @@
     "Notification time (Unix seconds)": "Время постановки уведомления в очередь (секунды Unix)",
     "R2 upload timed out": "Время загрузки в R2 истекло",
     "Triggered once per database backup incident.": "Одно уведомление на каждый сбой при копировании базы.",
-    "Triggered when database backups resume after an alert.": "Уведомление о возобновлении копирования базы после сбоя."
+    "Triggered when database backups resume after an alert.": "Уведомление о возобновлении копирования базы после сбоя.",
+    "Save and preview": "Сохранить и просмотреть",
+    "Enable automatic cleanup": "Включить автоочистку",
+    "Clean up once": "Очистить один раз",
+    "Next cleanup": "Следующая очистка",
+    "Waiting for scheduler": "Ожидание планировщика",
+    "Preview the rules, then confirm to enable automatic cleanup.": "Проверьте список записей и подтвердите включение автоочистки.",
+    "The first cleanup runs on the next scheduler check. Each subsequent run starts one hour after the previous run finishes.": "Первая очистка начнётся при следующей проверке планировщика. Последующие запускаются через час после завершения предыдущей.",
+    "Queued": "В очереди"
   }
 }

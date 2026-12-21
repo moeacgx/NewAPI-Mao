@@ -4285,6 +4285,14 @@
     "Notification time (Unix seconds)": "通知入队时间（Unix 秒）",
     "R2 upload timed out": "上传备份到 R2 超时",
     "Triggered once per database backup incident.": "数据库备份出现故障时，每次故障通知一次。",
-    "Triggered when database backups resume after an alert.": "告警后，数据库备份恢复正常时通知。"
+    "Triggered when database backups resume after an alert.": "告警后，数据库备份恢复正常时通知。",
+    "Save and preview": "保存并预览",
+    "Enable automatic cleanup": "启用自动清理",
+    "Clean up once": "仅清理一次",
+    "Next cleanup": "下次清理",
+    "Waiting for scheduler": "等待调度",
+    "Preview the rules, then confirm to enable automatic cleanup.": "先预览清理范围，再点「启用自动清理」并确认。",
+    "The first cleanup runs on the next scheduler check. Each subsequent run starts one hour after the previous run finishes.": "首次清理将在下一次调度检查时启动。之后每轮结束满 1 小时再清理。",
+    "Queued": "排队中"
   }
 }

@@ -7814,6 +7814,14 @@
     "Notification time (Unix seconds)": "Thời điểm xếp hàng thông báo (giây Unix)",
     "R2 upload timed out": "Hết thời gian tải bản sao lên R2",
     "Triggered once per database backup incident.": "Thông báo một lần cho mỗi sự cố sao lưu cơ sở dữ liệu.",
-    "Triggered when database backups resume after an alert.": "Thông báo khi sao lưu hoạt động lại sau cảnh báo."
+    "Triggered when database backups resume after an alert.": "Thông báo khi sao lưu hoạt động lại sau cảnh báo.",
+    "Save and preview": "Lưu và xem trước",
+    "Enable automatic cleanup": "Bật tự động dọn dẹp",
+    "Clean up once": "Chỉ dọn dẹp một lần",
+    "Next cleanup": "Lần dọn dẹp tiếp theo",
+    "Waiting for scheduler": "Đang chờ bộ lập lịch",
+    "Preview the rules, then confirm to enable automatic cleanup.": "Xem trước phạm vi rồi xác nhận bật tự động dọn dẹp.",
+    "The first cleanup runs on the next scheduler check. Each subsequent run starts one hour after the previous run finishes.": "Lần đầu chạy khi bộ lập lịch kiểm tra lần tới. Mỗi lần tiếp theo bắt đầu sau khi lần trước kết thúc một giờ.",
+    "Queued": "Trong hàng đợi"
   }
 }

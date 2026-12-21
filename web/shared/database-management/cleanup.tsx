@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { CalendarClock, Eraser, ScanSearch, Trash2 } from 'lucide-react'
+import { CalendarClock, Clock3, Eraser, ScanSearch, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -29,11 +29,19 @@ export function CleanupSettings(props: SettingsProps) {
   const { Card, Switch, Button, Table, Confirm } = useDatabaseHost()
   const format = useDisplay()
   const { config, db, draft } = props
-  const [confirm, setConfirm] = useState<'enable' | 'once'>()
+  const preview = draft.dirty ? undefined : db.preview
+  const [confirmation, setConfirmation] = useState<{ action: 'enable' | 'once'; preview: typeof preview }>()
+  const confirm = confirmation?.preview === preview ? confirmation?.action : undefined
   const values = draft.values
   if (!values) return null
   const status = db.status.data
-  const preview = draft.dirty ? undefined : db.preview
+  const cleanupActive = status?.cleanup_status === 'pending' || status?.cleanup_status === 'running'
+  const schedule = t('The first cleanup runs on the next scheduler check. Each subsequent run starts one hour after the previous run finishes.')
+  const enable = t('Enable automatic cleanup')
+  const once = t('Clean up once')
+  const deletion = t('The saved rules currently match {{rows}} rows in the source database. Deletion is permanent.', {
+    rows: format.count(preview?.total),
+  })
   const categories: Record<string, string> = {
     logs: t('Logs'),
     tasks: t('Completed tasks'),
@@ -45,13 +53,18 @@ export function CleanupSettings(props: SettingsProps) {
     <>
       <Card>
         <div className='dbm-between'>
-          <h3>{t('Automatic cleanup')}</h3>
+          <div className='dbm-row'>
+            <h3>{t('Automatic cleanup')}</h3>
+            <span className='dbm-state' data-enabled={config.cleanup_enabled} role='status'>
+              {config.cleanup_enabled ? t('Enabled') : t('Disabled')}
+            </span>
+          </div>
           <Switch
             label={t('Automatic cleanup')}
             checked={config.cleanup_enabled}
-            disabled={db.busy || (!config.cleanup_enabled && !preview)}
+            disabled={db.busy || (!config.cleanup_enabled && (!preview || cleanupActive))}
             onChange={(enabled) => {
-              if (enabled) setConfirm('enable')
+              if (enabled) setConfirmation({ action: 'enable', preview })
               else void db.save({ ...config, cleanup_enabled: false })
             }}
           />
@@ -61,7 +74,14 @@ export function CleanupSettings(props: SettingsProps) {
           <Metric icon={Eraser} label={t('Rows deleted')}>
             {status?.last_cleanup ? format.count(status.last_deleted) : '—'}
           </Metric>
+          {config.cleanup_enabled && !cleanupActive && (
+            <Metric icon={Clock3} label={t('Next cleanup')}>
+              {status?.cleanup_status === 'waiting' ? t('Waiting for scheduler') : format.time(status?.next_cleanup_at)}
+            </Metric>
+          )}
         </div>
+        {cleanupActive && <Notice loading>{status?.cleanup_status === 'pending' ? t('Queued') : t('Cleaning...')}</Notice>}
+        {config.cleanup_enabled && <p className='dbm-muted'>{schedule}</p>}
         {status?.cleanup_error && <Notice error>{status.cleanup_error}</Notice>}
       </Card>
       <Card>
@@ -69,14 +89,10 @@ export function CleanupSettings(props: SettingsProps) {
         <p className='dbm-muted'>
           {t('Only usage, login and error logs expire. Payments, refunds, admin audits and unsettled tasks are protected.')}
         </p>
-        <p className='dbm-muted'>
-          {config.cleanup_enabled
-            ? t('Turn off automatic cleanup to edit retention periods.')
-            : t('Save the rules, then preview eligible rows before enabling or running cleanup.')}
-        </p>
+        {config.cleanup_enabled && <p className='dbm-muted'>{t('Turn off automatic cleanup to edit retention periods.')}</p>}
         <NumberFields
           draft={draft}
-          disabled={db.busy || config.cleanup_enabled}
+          disabled={db.busy || cleanupActive || config.cleanup_enabled}
           onEdit={db.clearPreview}
           fields={[
             ['log_days', categories.logs],
@@ -85,27 +101,30 @@ export function CleanupSettings(props: SettingsProps) {
             ['ip_days', categories.user_ip_records],
           ]}
         />
-        <div className='dbm-row dbm-actions'>
-          <Button disabled={db.busy || !draft.dirty} onClick={draft.reset}>{t('Reset')}</Button>
-          <Button
-            disabled={db.busy || !draft.valid || config.cleanup_enabled}
-            kind='primary'
-            onClick={() => db.save(values, draft.reset)}
-          >
-            {t('Save rules')}
-          </Button>
-        </div>
-      </Card>
-      <Card>
-        <div className='dbm-between'>
+        <div className='dbm-between dbm-divider'>
           <h3>{t('Cleanup preview')}</h3>
-          <Button disabled={db.busy || draft.dirty} onClick={db.previewCleanup}>
-            <ScanSearch size={16} aria-hidden />{t('Preview saved rules')}
-          </Button>
+          <div className='dbm-row'>
+            {draft.dirty && <Button disabled={db.busy} onClick={draft.reset}>{t('Reset')}</Button>}
+            <Button
+              disabled={db.busy || cleanupActive || !draft.valid}
+              kind={preview ? undefined : 'primary'}
+              onClick={() => db.previewCleanup(draft.dirty ? values : undefined, draft.reset)}
+            >
+              <ScanSearch size={16} aria-hidden />
+              {draft.dirty ? t('Save and preview') : t('Preview saved rules')}
+            </Button>
+            {preview && !config.cleanup_enabled && (
+              <Button kind='primary' disabled={db.busy || cleanupActive} onClick={() => setConfirmation({ action: 'enable', preview })}>
+                <CalendarClock size={16} aria-hidden />{enable}
+              </Button>
+            )}
+          </div>
         </div>
-        {draft.dirty && <Notice>{t('Save your changes to preview these rules.')}</Notice>}
+        {!config.cleanup_enabled && !preview && <p className='dbm-muted'>{t('Preview the rules, then confirm to enable automatic cleanup.')}</p>}
+        {db.busy && !db.task && <Notice loading>{t('Processing...')}</Notice>}
         {preview && (
           <>
+            {!config.cleanup_enabled && <Notice>{schedule}</Notice>}
             <Table
               headings={[t('Category'), t('Table name'), t('Retention days'), t('Oldest eligible record'), t('Eligible rows')]}
               rows={preview.items.map((item) => ({
@@ -117,24 +136,23 @@ export function CleanupSettings(props: SettingsProps) {
               <strong>{t('Total eligible rows: {{rows}}', { rows: format.count(preview.total) })}</strong>
               <Button
                 kind='danger'
-                disabled={db.busy || preview.total <= 0}
-                onClick={() => setConfirm('once')}
+                disabled={db.busy || cleanupActive || preview.total <= 0}
+                onClick={() => setConfirmation({ action: 'once', preview })}
               >
-                <Trash2 size={16} aria-hidden />{t('Clean up now')}
+                <Trash2 size={16} aria-hidden />{once}
               </Button>
             </div>
           </>
         )}
       </Card>
-      {confirm && preview && (
+      {confirm && preview && !cleanupActive && (
         <Confirm
           title={confirm === 'enable' ? t('Enable automatic cleanup?') : t('Confirm Cleanup')}
-          description={t('The saved rules currently match {{rows}} rows in the source database. Deletion is permanent.', {
-            rows: format.count(preview.total),
-          })}
-          onCancel={() => setConfirm(undefined)}
+          description={confirm === 'enable' ? schedule + ' ' + deletion : deletion}
+          confirmText={confirm === 'enable' ? enable : once}
+          onCancel={() => setConfirmation(undefined)}
           onConfirm={() => {
-            setConfirm(undefined)
+            setConfirmation(undefined)
             if (confirm === 'once') void db.start('cleanup')
             else void db.save({ ...config, cleanup_enabled: true, preview_at: preview.preview_at })
           }}
