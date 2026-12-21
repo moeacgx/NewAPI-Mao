@@ -257,7 +257,7 @@ func fetchPrediction(c *gin.Context, info *relaycommon.RelayInfo, predictionID s
 	if err != nil {
 		return predictionData{}, err
 	}
-	resp, err := client.Do(req)
+	resp, err := service.DoChannelMetricHTTP(c, nil, client, req)
 	if err != nil {
 		return predictionData{}, err
 	}

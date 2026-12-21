@@ -3,27 +3,27 @@ import { initReactI18next } from 'react-i18next';
 import { afterEach, vi } from 'vitest';
 import { act, cleanup } from '@testing-library/react';
 
-// Node 25+ no longer exposes a localStorage global unless launched with
-// --localstorage-file, which breaks every test that reads quota settings.
-// Provide an in-memory implementation so the suite runs on any Node version.
-if (typeof localStorage === 'undefined' || typeof localStorage?.getItem !== 'function') {
-  const store = new Map();
-  const memoryStorage = {
-    getItem: (key) => (store.has(key) ? store.get(key) : null),
-    setItem: (key, value) => store.set(String(key), String(value)),
-    removeItem: (key) => store.delete(key),
-    clear: () => store.clear(),
-    key: (index) => Array.from(store.keys())[index] ?? null,
-    get length() {
-      return store.size;
-    },
-  };
-  Object.defineProperty(globalThis, 'localStorage', {
-    configurable: true,
-    writable: true,
-    value: memoryStorage,
-  });
-}
+// Keep browser and global storage consistent across Node/jsdom versions.
+const store = new Map();
+const memoryStorage = {
+  getItem: (key) => (store.has(key) ? store.get(key) : null),
+  setItem: (key, value) => store.set(String(key), String(value)),
+  removeItem: (key) => store.delete(String(key)),
+  clear: () => store.clear(),
+  key: (index) => Array.from(store.keys())[index] ?? null,
+  get length() {
+    return store.size;
+  },
+};
+Object.defineProperty(globalThis, 'localStorage', {
+  configurable: true,
+  writable: true,
+  value: memoryStorage,
+});
+Object.defineProperty(window, 'localStorage', {
+  configurable: true,
+  value: memoryStorage,
+});
 window.matchMedia = () => ({
   matches: false,
   addListener() {},

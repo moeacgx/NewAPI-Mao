@@ -36,6 +36,7 @@ import { UserContext } from '../../context/User';
 
 const user = {
   id: 7,
+  role: 100,
   username: 'existing',
   token: 'access',
   session: { sid: 'sid' },
@@ -157,6 +158,7 @@ function renderCallback(
           />
           <Route path='/console/personal' element={<div>个人中心</div>} />
           <Route path='/console/token' element={<div>令牌列表</div>} />
+          <Route path='/console/supplier-applications' element={<div>Supplier application form</div>} />
         </Routes>
       </UserContext.Provider>
     </MemoryRouter>,
@@ -168,7 +170,7 @@ test('绑定回调不接受登录包、不替换原账号', async () => {
   await onGitHubOAuthClicked('client', { intent: 'bind' });
   callbackResult = {
     success: true,
-    data: { user: { id: 99 }, access_token: 'other' },
+    data: { user: { id: 99, role: 100 }, access_token: 'other' },
   };
   const dispatch = renderCallback();
   await waitFor(() => expect(errorToast).toHaveBeenCalled());
@@ -188,7 +190,7 @@ test('绑定完成只返回个人中心，保留原身份凭证', async () => {
 test('普通登录回调仍接受并保存登录认证包', async () => {
   callbackResult = {
     success: true,
-    data: { user: { id: 99 }, access_token: 'login-access' },
+    data: { user: { id: 99, role: 100 }, access_token: 'login-access' },
   };
   const dispatch = renderCallback();
   await screen.findByText('令牌列表');
@@ -199,14 +201,14 @@ test('普通登录回调仍接受并保存登录认证包', async () => {
   });
 });
 
-test('会话存储不可用时绑定拒绝跳转，保留原账号', async () => {
-  const stored = Storage.prototype.setItem;
-  vi.spyOn(Storage.prototype, 'setItem').mockImplementation(
-    function (key, value) {
-      if (this === sessionStorage) throw new Error('storage blocked');
-      return stored.call(this, key, value);
+test('session storage failure blocks bind redirect', async () => {
+  vi.stubGlobal('sessionStorage', new Proxy(sessionStorage, {
+    get(target, property) {
+      if (property === 'setItem') return () => { throw new Error('storage blocked'); };
+      const value = Reflect.get(target, property, target);
+      return typeof value === 'function' ? value.bind(target) : value;
     },
-  );
+  }));
   await onGitHubOAuthClicked('client', { intent: 'bind' });
   expect(location.assign).not.toHaveBeenCalled();
   expect(JSON.parse(localStorage.getItem('user'))).toEqual(user);
@@ -220,7 +222,7 @@ test('会话存储不可用仍可完成普通登录', async () => {
   });
   callbackResult = {
     success: true,
-    data: { user: { id: 99 }, access_token: 'login-access' },
+    data: { user: { id: 99, role: 100 }, access_token: 'login-access' },
   };
   renderCallback();
   await screen.findByText('令牌列表');
@@ -250,4 +252,18 @@ test('Telegram 回调仅通知原窗口，不重新登录或再次请求上游',
   expect(requests).toEqual([]);
   expect(dispatch).not.toHaveBeenCalled();
   expect(JSON.parse(localStorage.getItem('user'))).toEqual(user);
+});
+
+test('OAuth login returns to the public supplier form without submitting', async () => {
+  location.search = '?redirect=%2Fconsole%2Fsupplier-applications';
+  await onGitHubOAuthClicked('client');
+  expect(sessionStorage.getItem('oauth:login:redirect:github:bind-state')).toBe(
+    '/console/supplier-applications',
+  );
+  callbackResult = { success: true, data: { id: 99, access_token: 'login-access' } };
+
+  renderCallback(vi.fn(), 'github', 'code=code&state=bind-state');
+  await screen.findByText('Supplier application form');
+  expect(sessionStorage.getItem('oauth:login:redirect:github:bind-state')).toBeNull();
+  expect(requests.filter((request) => request.url === '/api/supplier-applications')).toEqual([]);
 });

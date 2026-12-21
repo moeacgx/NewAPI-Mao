@@ -1,7 +1,23 @@
 # NewAPI-Mao 开发文档
 
+- [接入指南](connect-guide.md) 涵盖两套控制台的客户端配置、密钥选择、模型权限和导入协议。
+
+- [使用日志缓存 Token 百分比](../workflows/2026-12/14_usage_log_cache_token_percentage.md)：Default 使用日志 Token 列按总输入 Token 显示缓存读取比例，并记录字段语义、异常值与未知态边界。
+
+- [Default 发票管理侧栏名称恢复](../workflows/2026-12/14_invoice_management_sidebar_label.md)：Default 管理员 `/invoice-management` 侧栏恢复“Invoice Management / 发票管理”；Classic 已正确，计费与支付设置名称不变。
+
+- [渠道速度与首字等待持续监控](channel-observability-frontend.md)：配置持久化、稳定分组/模型/渠道范围、严格区分流式 TTFT 与生成速度，以及跨实例告警、恢复通知和多事件 Telegram 规则；Default / Classic 页面与原生扩展入口同步。
+- [渠道速度监控实现与静态验收](../workflows/2026-12/14_channel_speed_monitoring.md)：实现范围、数据/API/通知契约、双模板覆盖和本地静态验收边界。
+- [渠道可观测性 Default 原生 Hook SDK 缺项](../workflows/2026-12/14_channel_quality_native_hook_sdk.md)：模型、失败分析与错误统计首次渲染调用未从宿主 SDK 导出的 `useCallback`；修复宿主/构建映射并重建 Default 原生入口，构建成功，尚无浏览器实测。
+- [概览页移除完成引导后的独立快捷操作栏](../workflows/2026-12/06_overview_quick_actions_removal.md)：Default `/dashboard/overview` 完成新手引导后不再渲染右上角四项快捷操作 nav，概览从用量模块开始；引导内部入口保留，Classic 无同类残留。
+- [供货商申请管理列表网址列](../workflows/2026-12/02_supplier_application_admin_url_column.md)：Default 与 Classic 管理列表在站点列后直接展示站点网址，仅严格合规的 http(s) 地址可新标签点击，异常或空值显示 -。
+- [供货商申请页接入站点侧栏与公共导航](../workflows/2026-12/01_supplier_application_public_layout.md)：Default 与 Classic 的访客也能看到与相邻页面一致的侧栏，只显示公开导航、不请求账号数据；登录后保持原侧栏；表单、草稿、提交与鉴权未改。
+- [邮箱注册与绑定验证码 Redis 共享修复](../workflows/2026-11/30_signup_email_verification_shared_redis.md)：Redis 启用时验证码跨节点共享、绑定原子消费及滚动升级边界。
+- [Classic 供货商申请旧提交响应竞态](../workflows/2026-11/30_supplier_application_stale_submission.md)：过期回包不再覆盖切换后账号的表单或新请求状态。
+
 - [无限画布四类分组（#434）](../workflows/2026-11/28_issue434_canvas_modality_groups.md)：新版与经典版可分别预设文本、生图、音频、视频分组；留空跟随默认分组，打开链接使用相同查询参数。不改余额、渠道、计费；未做浏览器与部署验收。
-- [供货商申请与分组报价（#408）](supplier-applications.md)：登录用户提交站点资料与 1–20 个分组报价，管理员分页搜索并记录处理状态、内部备注、处理人和处理时间；申请人和有写权限的管理员可追加不可修改的对话，记录议价、优惠和人工标记的测试额度，但不改余额、渠道、分组或计费。列表和详情按钮只在 `unread_count > 0` 时显示当前用户的未读数，不显示消息总数；已读位置按用户和申请存在服务端，只有打开对话弹窗才写入。详情不再内嵌对话，处理块仍在顶部且默认折叠。对话在独立弹窗里单独滚动，发送区固定在弹窗底部。Default 与 Classic 都有入口。权限资源 `supplier_applications`；数据库对话隔离仅 SQLite 实测。
+- [日志导出功能](../LOG_EXPORT.md)：用户和管理员 CSV 下载、Skill/UserId 过滤、权限隔离、非 365 天限制支持。
+- [供货商申请与分组报价（#408）](supplier-applications.md)：访客可访问 Default 与 Classic 申请表并保存完整浏览器草稿，提交时才要求登录并安全返回；成功提交清理草稿，失败保留，个人 API 仍强制鉴权。登录申请、管理权限、报价、处理记录与对话说明见专题文档。权限资源 `supplier_applications`；数据库对话隔离仅 SQLite 实测。
 - [网关模型准入（#417）](model-admission.md)：模型广场和模型管理目录、路由前拒绝及日志契约。
 - [令牌周期额度保存与总额度上限修复](../workflows/2026-11/26_token_quota_period_and_total.md)：周期额度补齐后端字段与原子账本，总额度上限改用 64 位令牌额度边界；Default 与 Classic 都拆分周期额度与总额度，总额度不限仍受周期限制；真实 MySQL/PostgreSQL、Redis 多实例与浏览器未验。
 - [模型详情按分组定价显示分组倍率](../workflows/2026-11/21_pricing_detail_group_ratio.md)：Default 分档卡片标题右侧与常规定价「Multiplier」列显示 `getConfiguredGroupRatio` 倍率（0、1 照常显示，缺失为 1），折扣与价格不变；Classic 已有同等展示，只补回归测试；未做浏览器验证。
@@ -164,6 +180,7 @@
 - [工单批量操作与超时归档](../workflows/2026-10/24_ticket_bulk_archive.md)：批量状态/软删除、版本与事务保护、可配置自动归档、系统任务与操作审计。
 - [Default 工单实现](../workflows/2026-10/22_ticket_default.md)：个人和管理员页面、浮窗、消息历史、权限及账号切换回调隔离。
 - [Classic 工单实现](../workflows/2026-10/22_ticket_classic.md)：独立 UI、侧栏配置、通知编辑器与账号切换回归。
+- [后台工单首次加载复核修复](../workflows/2026-12/03_ticket_initial_load.md)：缓存权限快照落后时的单次复核、会话与快照绑定、整次复核截止及真实内存路由回归；线上“页内刷新恢复”根因仍未确认。
 
 - [令牌按分组限定渠道](../workflows/2026-10/23_token_group_channel_restriction.md)：双模板管理员逐组配置渠道 ID、正式路由约束、迁移保护与本地验证边界。
 
@@ -514,7 +531,10 @@
 - [返佣动态隐私与用户邀请汇总](../workflows/2026-08/13_affiliate_privacy_admin_summary.md): 普通用户返佣动态只返回下级脱敏名称，管理员用户邀请页直接展示搜索范围产生充值、产生额度、返佣和可提现汇总。
 - [异步图片使用日志时间对齐](../workflows/2026-08/13_async_image_usage_log_alignment.md): 成功使用日志按任务结束时间落库，并单独展示图片交付数量与计费标记。
 
-- [扩展模块开发](extensions.md)：可信的一方页面默认使用 `native v1` 宿主原生 UI。
+- [扩展模块开发](extensions.md)：可信的一方页面默认使用 `native v1` 宿主原生 UI；内置 `channel-quality` 的原生入口由可读页面经 Bun 构建生成，不再手改压缩 JS。
+- [渠道可观测性后端](channel-observability.md)：采集、聚合、健康/错误统计与 HTTP 契约。
+- [渠道尝试事件流](channel-event-feed.md)：外部只读授权、受限增量游标、提交水位与采集缺口。
+- [渠道可观测性前端](channel-observability-frontend.md)：Default/Classic 双模板页面、统一窗口、三类比例、稀疏矩阵、覆盖状态与原生构建。
 - [对话归档扩展](extensions.md)：按分组和用户筛选保存清洗后的对话，并提供 Root 在线预览；Realtime 文本增量在连接结束时合并归档。
 - [通知中心与模块事件](notifications.md)
 - [本项目二次开发能力](custom-development.md)

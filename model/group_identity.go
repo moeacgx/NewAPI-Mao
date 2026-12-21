@@ -1,6 +1,7 @@
 package model
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -65,6 +66,12 @@ const (
 
 func isVirtualAutoCode(code string) bool {
 	return strings.EqualFold(strings.TrimSpace(code), TokenGroupModeAuto)
+}
+
+// IsVirtualAutoCode reports whether the supplied legacy group string is the
+// virtual token auto-group mode rather than a persisted Group entity.
+func IsVirtualAutoCode(code string) bool {
+	return isVirtualAutoCode(code)
 }
 
 var reservedGroupCodes = map[string]struct{}{
@@ -547,12 +554,16 @@ func ResolveGroupIDByCodeWithDB(tx *gorm.DB, code string) (int, error) {
 }
 
 func GetGroupsByIds(ids []int) (map[int]*Group, error) {
+	return GetGroupsByIDsWithContext(context.Background(), ids)
+}
+
+func GetGroupsByIDsWithContext(ctx context.Context, ids []int) (map[int]*Group, error) {
 	result := make(map[int]*Group, len(ids))
 	if len(ids) == 0 {
 		return result, nil
 	}
 	var groups []*Group
-	if err := DB.Where("id IN ?", ids).Find(&groups).Error; err != nil {
+	if err := DB.WithContext(ctx).Where("id IN ?", ids).Find(&groups).Error; err != nil {
 		return nil, err
 	}
 	for _, group := range groups {

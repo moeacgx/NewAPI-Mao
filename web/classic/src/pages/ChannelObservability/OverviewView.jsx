@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-
+import { CacheBadge, TokenCount } from '../../../../shared/channel-impact';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Banner,
@@ -72,9 +72,11 @@ const MetricItem = ({ icon, label, value, hint }) => (
         <Title heading={5} className='mt-1'>
           {value}
         </Title>
-        <Text type='secondary' size='small' ellipsis={{ showTooltip: true }}>
-          {hint}
-        </Text>
+        {hint && (
+          <Text type='secondary' size='small' ellipsis={{ showTooltip: true }}>
+            {hint}
+          </Text>
+        )}
       </div>
       <div
         className='flex h-8 w-8 shrink-0 items-center justify-center rounded-md'
@@ -188,12 +190,12 @@ const OverviewView = ({
   const metrics = summaryPayload?.summary || {};
   const points = trendPayload?.points || [];
   const statuses = normalizeStatusItems(statusPayload || {});
-  const totalTokens = Number(metrics.total_tokens || 0);
+  const totalTokens = metrics.total_tokens;
   const tokenParts = [
-    [t('未缓存输入'), Number(metrics.uncached_input_tokens || 0)],
-    [t('缓存读取'), Number(metrics.cache_read_tokens || 0)],
-    [t('缓存写入'), Number(metrics.cache_write_tokens || 0)],
-    [t('输出 Token'), Number(metrics.output_tokens || 0)],
+    [t('未缓存输入'), metrics.uncached_input_tokens],
+    [t('Cache reads'), metrics.cache_paired_read_tokens],
+    [t('Cache writes'), metrics.cache_reported_write_tokens],
+    [t('输出 Token'), metrics.output_tokens],
   ];
 
   const trendSpec = useMemo(() => {
@@ -266,17 +268,27 @@ const OverviewView = ({
               <MetricItem
                 icon={<Sigma size={18} />}
                 label={t('已记录 Token')}
-                value={formatCompact(metrics.total_tokens)}
+                value={<TokenCount value={metrics.total_tokens} />}
                 hint={t('具有可用量记录的渠道尝试')}
               />
               <MetricItem
                 icon={<Database size={18} />}
-                label={t('缓存读取')}
-                value={formatCompact(metrics.cache_read_tokens)}
-                hint={t('写入 {{count}} · 命中 {{rate}}', {
-                  count: formatCompact(metrics.cache_write_tokens),
-                  rate: formatPercent(metrics.cache_token_hit_rate),
-                })}
+                label={t('Cache reads')}
+                value={
+                  <span className='flex flex-wrap items-center gap-2'>
+                    <TokenCount value={metrics.cache_paired_read_tokens} />
+                    <CacheBadge
+                      row={{ cache_ratio: metrics.cache_read_ratio }}
+                      t={t}
+                    />
+                  </span>
+                }
+                hint={
+                  <span>
+                    {t('Cache writes')}{' '}
+                    <TokenCount value={metrics.cache_reported_write_tokens} />
+                  </span>
+                }
               />
               <MetricItem
                 icon={<RotateCcw size={18} />}
@@ -288,10 +300,6 @@ const OverviewView = ({
                 icon={<Clock3 size={18} />}
                 label={t('平均 / P95 延迟')}
                 value={`${formatDuration(metrics.avg_latency_ms)} / ${formatDuration(metrics.p95_latency_ms)}`}
-                hint={t('TTFT {{avg}} / {{p95}}', {
-                  avg: formatDuration(metrics.avg_ttft_ms),
-                  p95: formatDuration(metrics.p95_ttft_ms),
-                })}
               />
               <MetricItem
                 icon={<BadgeDollarSign size={18} />}
@@ -326,24 +334,38 @@ const OverviewView = ({
             <Card title={t('Token 构成')}>
               <div className='mb-4 flex items-center justify-between'>
                 <Text type='tertiary'>{t('总 Token')}</Text>
-                <Title heading={5}>{formatCompact(totalTokens)}</Title>
+                <Title heading={5}>
+                  <TokenCount value={totalTokens} />
+                </Title>
               </div>
-              <div className='space-y-4'>
+              <div
+                className='space-y-4'
+                role='region'
+                aria-label={t('Token 构成')}
+              >
+                <Text type='tertiary' size='small'>
+                  {t('Bars show a share of all recorded tokens.')}
+                </Text>
                 {tokenParts.map(([label, value]) => {
                   const percent =
-                    totalTokens > 0 ? (value / totalTokens) * 100 : 0;
+                    totalTokens > 0 && Number.isFinite(value)
+                      ? (value / totalTokens) * 100
+                      : null;
                   return (
-                    <div key={label}>
+                    <div key={label} role='group' aria-label={label}>
                       <div className='mb-1 flex justify-between gap-3'>
                         <Text size='small'>{label}</Text>
                         <Text size='small'>
-                          {formatCompact(value)} · {percent.toFixed(1)}%
+                          <TokenCount value={value} /> ·{' '}
+                          {percent == null ? '—' : `${percent.toFixed(1)}%`}
                         </Text>
                       </div>
-                      <Progress
-                        percent={Math.min(100, percent)}
-                        showInfo={false}
-                      />
+                      {percent != null && (
+                        <Progress
+                          percent={Math.max(0, Math.min(100, percent))}
+                          showInfo={false}
+                        />
+                      )}
                     </div>
                   );
                 })}
@@ -390,7 +412,9 @@ const OverviewView = ({
                     <div key={`${item.present}-${item.code}`}>
                       <div className='mb-1 flex items-center justify-between gap-3'>
                         <Tag color={statusTagColor(item.code, item.present)}>
-                          {item.label}
+                          {item.present
+                            ? item.code || t('No HTTP response')
+                            : t('Unknown status')}
                         </Tag>
                         <Text strong>{formatInteger(item.count)}</Text>
                       </div>

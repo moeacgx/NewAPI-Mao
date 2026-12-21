@@ -86,6 +86,16 @@ const LoginForm = () => {
   });
   const { username, password } = inputs;
   const [searchParams, setSearchParams] = useSearchParams();
+  const authRedirect = searchParams.get('redirect');
+  const getPostLoginPath = () => {
+    if (typeof authRedirect !== 'string' || !authRedirect.startsWith('/') || authRedirect.startsWith('//')) return '/console';
+    try {
+      const target = new URL(authRedirect, window.location.origin);
+      return target.origin === window.location.origin ? `${target.pathname}${target.search}${target.hash}` : '/console';
+    } catch {
+      return '/console';
+    }
+  };
   const [submitted, setSubmitted] = useState(false);
   const [userState, userDispatch] = useContext(UserContext);
   const [statusState] = useContext(StatusContext);
@@ -265,7 +275,7 @@ const LoginForm = () => {
               centered: true,
             });
           }
-          navigate('/console');
+          navigate(getPostLoginPath());
         } else {
           showError(message);
         }
@@ -484,7 +494,7 @@ const LoginForm = () => {
         setUserData(authData);
         updateAPI();
         showSuccess('登录成功！');
-        navigate('/console');
+        navigate(getPostLoginPath());
       } else {
         showError(finish.message || 'Passkey 登录失败，请重试');
       }
@@ -521,7 +531,7 @@ const LoginForm = () => {
     setUserData(authData);
     updateAPI();
     showSuccess('登录成功！');
-    navigate('/console');
+    navigate(getPostLoginPath());
   };
 
   // 返回登录页面

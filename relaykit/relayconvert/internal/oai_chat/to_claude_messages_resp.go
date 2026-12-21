@@ -60,8 +60,10 @@ func buildClaudeUsageFromOpenAIUsage(oaiUsage *dto.Usage) *dto.ClaudeUsage {
 	)
 	inputTokens := oaiUsage.PromptTokens
 	cachedTokens := oaiUsage.PromptTokensDetails.CachedTokens
+	readPresent := oaiUsage.PromptTokensDetails.HasCachedTokens
 	if oaiUsage.InputTokensDetails != nil {
 		cachedTokens = oaiUsage.InputTokensDetails.CachedTokens
+		readPresent = readPresent || oaiUsage.InputTokensDetails.HasCachedTokens
 	}
 	if cacheCreationTokens > 0 {
 		// OpenAI native cache-write usage counts cached and cache-write tokens
@@ -75,6 +77,8 @@ func buildClaudeUsageFromOpenAIUsage(oaiUsage *dto.Usage) *dto.ClaudeUsage {
 	}
 	usage := &dto.ClaudeUsage{
 		InputTokens:              inputTokens,
+		HasInputTokens:           oaiUsage.HasPromptTokens,
+		HasCacheReadInputTokens:  readPresent,
 		OutputTokens:             oaiUsage.CompletionTokens,
 		CacheCreationInputTokens: cacheCreationTokens,
 		CacheReadInputTokens:     cachedTokens,

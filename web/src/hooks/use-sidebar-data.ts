@@ -34,6 +34,7 @@ import {
   LayoutDashboard,
   ListTodo,
   MessageSquare,
+  Plug,
   Puzzle,
   Radio,
   ReceiptText,
@@ -61,6 +62,8 @@ import {
 import { parseSidebarModulesFromStatus } from '@/lib/nav-modules'
 import { ROLE } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth-store'
+
+import { guideIds, guides } from '../../shared/connect-guide/catalog'
 
 /** Root navigation groups shown outside contextual drill-in sidebars. */
 export function useSidebarData(): SidebarData {
@@ -135,6 +138,16 @@ export function useSidebarData(): SidebarData {
             title: t('Infinite Canvas'),
             url: '/canvas',
             icon: CanvasIcon,
+          },
+          {
+            title: t('Connection guide'),
+            icon: Plug,
+            compact: true,
+            items: guideIds.map((id) => ({
+              title: guides[id].name,
+              url: `/connect/${id}`,
+              icon: guides[id].icon,
+            })),
           },
           {
             title: t('Chat'),
@@ -244,7 +257,7 @@ export function useSidebarData(): SidebarData {
             icon: CreditCard,
           },
           {
-            title: t('Billing & Payment'),
+            title: t('Invoice Management'),
             url: '/invoice-management',
             icon: CreditCard,
             requiredRole: ROLE.ADMIN,

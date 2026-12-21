@@ -9,8 +9,10 @@ import (
 
 // ChannelMetricBucketFilter 统一表达指标桶的半开时间区间和维度过滤。
 type ChannelMetricBucketFilter struct {
-	StartTs int64
-	EndTs   int64
+	Overview       *ChannelOverviewScope
+	GroupValidFrom map[string]int64
+	StartTs        int64
+	EndTs          int64
 
 	BucketLevel           string
 	MetricScopes          []string
@@ -87,6 +89,7 @@ func applyChannelMetricBucketFilter(query *gorm.DB, filter ChannelMetricBucketFi
 	query = whereIntsIn(query, "channel_type", filter.ChannelTypes)
 	query = whereStringsIn(query, "group", filter.Groups)
 	query = whereStringsIn(query, "group_hash", filter.GroupHashes)
+	query = applyImpactGroupDates(query, "bucket_ts", filter.GroupValidFrom)
 	query = whereStringsIn(query, "requested_model", filter.RequestedModels)
 	query = whereStringsIn(query, "requested_model_hash", filter.RequestedModelHashes)
 	query = whereStringsIn(query, "upstream_model", filter.UpstreamModels)
@@ -135,14 +138,18 @@ func applyChannelMetricBucketFilter(query *gorm.DB, filter ChannelMetricBucketFi
 
 // ChannelFailureEventFilter 保持失败明细的查询字段有界且可索引。
 type ChannelFailureEventFilter struct {
-	StartTs int64
-	EndTs   int64
+	GroupValidFrom   map[string]int64
+	ExactGroupHashes []string
+	ImpactScope      *ChannelPerformanceQuery
+	StartTs          int64
+	EndTs            int64
 
 	ChannelIds            []int
 	ChannelTypes          []int
 	TrafficSources        []string
 	DataOrigins           []string
 	Groups                []string
+	GroupHashes           []string
 	RequestedModels       []string
 	RequestedModelHashes  []string
 	UpstreamModels        []string
@@ -161,6 +168,11 @@ type ChannelFailureEventFilter struct {
 	UpstreamStatusPresent   *bool
 	NormalizedStatusPresent *bool
 	ClientStatusPresent     *bool
+	Stream                  *bool
+	Fingerprint             string
+	IssueType               string
+	Classification          string
+	Search                  string
 
 	Limit  int
 	Offset int
@@ -195,6 +207,11 @@ func QueryChannelFailureEvents(db *gorm.DB, filter ChannelFailureEventFilter) ([
 }
 
 func applyChannelFailureEventFilter(query *gorm.DB, filter ChannelFailureEventFilter) (*gorm.DB, error) {
+	query = whereStringsIn(query, "group_hash", filter.ExactGroupHashes)
+	query = applyImpactGroupDates(query, "created_at", filter.GroupValidFrom)
+	if filter.ImpactScope != nil {
+		query = applyChannelPerformanceScopes(query, *filter.ImpactScope)
+	}
 	if filter.StartTs > 0 {
 		query = query.Where("created_at >= ?", filter.StartTs)
 	}
@@ -209,6 +226,9 @@ func applyChannelFailureEventFilter(query *gorm.DB, filter ChannelFailureEventFi
 	query = whereStringsIn(query, "traffic_source", filter.TrafficSources)
 	query = whereStringsIn(query, "data_origin", filter.DataOrigins)
 	query = whereStringsIn(query, "group", filter.Groups)
+	if len(filter.GroupHashes) > 0 {
+		query = query.Where("(group_hash IN ? OR group_hash = '')", filter.GroupHashes)
+	}
 	query = whereStringsIn(query, "requested_model", filter.RequestedModels)
 	query = whereStringsIn(query, "requested_model_hash", filter.RequestedModelHashes)
 	query = whereStringsIn(query, "upstream_model", filter.UpstreamModels)
@@ -227,6 +247,25 @@ func applyChannelFailureEventFilter(query *gorm.DB, filter ChannelFailureEventFi
 	query = whereOptionalBool(query, "upstream_status_present", filter.UpstreamStatusPresent)
 	query = whereOptionalBool(query, "normalized_status_present", filter.NormalizedStatusPresent)
 	query = whereOptionalBool(query, "client_status_present", filter.ClientStatusPresent)
+	query = whereOptionalBool(query, "stream", filter.Stream)
+	if filter.Fingerprint != "" {
+		query = query.Where("fingerprint = ?", filter.Fingerprint)
+	}
+	if filter.IssueType != "" {
+		query = query.Where("issue_type = ?", filter.IssueType)
+	}
+	switch filter.Classification {
+	case "classified":
+		query = query.Where("fingerprint <> ''")
+	case "typed":
+		query = query.Where("issue_type <> ''")
+	case "unclassified":
+		query = query.Where("fingerprint = ''")
+	}
+	if filter.Search != "" {
+		pattern := channelObservabilitySearchPattern(filter.Search)
+		query = query.Where("(LOWER(safe_error_template) LIKE ? ESCAPE '!' OR LOWER(error_code) LIKE ? ESCAPE '!')", pattern, pattern)
+	}
 
 	if len(filter.UpstreamStatusCodes) > 0 {
 		query = query.Where(columnEquals("upstream_status_present", true))

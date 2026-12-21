@@ -18,6 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 
 import React from 'react';
+import { Button } from '@douyinfe/semi-ui';
 import ActiveRequestsPanel from '../../active-requests/ActiveRequestsPanel';
 import CardPro from '../../common/ui/CardPro';
 import LogsTable from './UsageLogsTable';
@@ -27,6 +28,7 @@ import ColumnSelectorModal from './modals/ColumnSelectorModal';
 import UserInfoModal from './modals/UserInfoModal';
 import ChannelAffinityUsageCacheModal from './modals/ChannelAffinityUsageCacheModal';
 import ParamOverrideModal from './modals/ParamOverrideModal';
+import ExportLogsModal from './modals/ExportLogsModal';
 import { useLogsData } from '../../../hooks/usage-logs/useUsageLogsData';
 import { useIsMobile } from '../../../hooks/common/useIsMobile';
 import { createCardProPagination } from '../../../helpers/utils';
@@ -42,6 +44,14 @@ const LogsPage = () => {
       <UserInfoModal {...logsData} />
       <ChannelAffinityUsageCacheModal {...logsData} />
       <ParamOverrideModal {...logsData} />
+      <ExportLogsModal
+        showExportModal={logsData.showExportModal}
+        setShowExportModal={logsData.setShowExportModal}
+        filters={logsData.getFormValues()}
+        isAdminUser={logsData.isAdminUser}
+        stat={logsData.stat}
+        t={logsData.t}
+      />
 
       <ActiveRequestsPanel subject={logsData.activeRequestSubject} />
 
@@ -49,7 +59,7 @@ const LogsPage = () => {
       <CardPro
         type='type2'
         statsArea={<LogsActions {...logsData} />}
-        searchArea={<LogsFilters {...logsData} />}
+        searchArea={<LogsFilters {...logsData} setShowExportModal={logsData.setShowExportModal} />}
         paginationArea={createCardProPagination({
           currentPage: logsData.activePage,
           pageSize: logsData.pageSize,

@@ -13,6 +13,9 @@ WORKDIR /build/classic
 COPY web/classic/package.json web/classic/bun.lock ./
 RUN bun install --frozen-lockfile
 COPY ./web/classic ./
+COPY web/shared/channel-impact.jsx /build/shared/channel-impact.jsx
+COPY web/src/features/supplier-applications/draft-security.ts /build/src/features/supplier-applications/draft-security.ts
+COPY ./web/shared /build/shared
 COPY ./VERSION /build/VERSION
 RUN VITE_REACT_APP_VERSION=$(cat /build/VERSION) bun run build
 

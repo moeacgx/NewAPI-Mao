@@ -123,6 +123,7 @@ func TestAddTokenPersistsOrderedAutoGroupsSnapshot(t *testing.T) {
 
 	var token model.Token
 	require.NoError(t, model.DB.Where("name = ?", "ordered-snapshot").First(&token).Error)
+	assert.JSONEq(t, fmt.Sprintf(`{"id":%d}`, token.Id), string(decodeAPIResponse(t, recorder).Data))
 	assert.JSONEq(t, `["vip","default"]`, token.AutoGroups)
 
 	getCtx, getRecorder := newTokenAutoGroupsAuthenticatedContext(t, http.MethodGet, "/api/token/"+stringInt(token.Id), nil, user.Id)

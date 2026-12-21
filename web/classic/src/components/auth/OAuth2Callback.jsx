@@ -88,7 +88,21 @@ const OAuth2Callback = (props) => {
         setUserData(data);
         updateAPI();
         showSuccess(t('登录成功！'));
-        navigate('/console/token');
+        let postLoginPath = '/console/token';
+        try {
+          const redirectKey = 'oauth:login:redirect:' + props.type + ':' + state;
+          const savedRedirect = sessionStorage.getItem(redirectKey);
+          sessionStorage.removeItem(redirectKey);
+          if (savedRedirect?.startsWith('/') && !savedRedirect.startsWith('//')) {
+            const target = new URL(savedRedirect, window.location.origin);
+            if (target.origin === window.location.origin) {
+              postLoginPath = target.pathname + target.search + target.hash;
+            }
+          }
+        } catch {
+          // OAuth falls back to its normal destination when storage is unavailable.
+        }
+        navigate(postLoginPath);
       }
     } catch (error) {
       const authErrorMessage = getAuthErrorMessage(error, t);

@@ -28,6 +28,14 @@ const (
 	MsgBatchTooMany      = "common.batch_too_many"
 )
 
+// Log related messages
+const (
+	MsgLogExportDisabled       = "log.export_disabled"
+	MsgLogExportAlreadyRunning = "log.export_already_running"
+	MsgLogExportFailed         = "log.export_failed"
+	MsgLogTimeRangeExceeded    = "log.time_range_exceeded"
+)
+
 // Auth middleware messages
 const (
 	MsgAuthNotLoggedIn           = "auth.not_logged_in"

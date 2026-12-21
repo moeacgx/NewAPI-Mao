@@ -549,7 +549,7 @@ func uploadMedia(c *gin.Context, info *relaycommon.RelayInfo, reader io.Reader, 
 	if err != nil {
 		return "", fmt.Errorf("atlascloud: create upload http client failed: %w", err)
 	}
-	resp, err := client.Do(req)
+	resp, err := service.DoChannelMetricHTTP(c, nil, client, req)
 	if err != nil {
 		return "", fmt.Errorf("atlascloud: upload media failed: %w", err)
 	}

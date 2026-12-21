@@ -793,8 +793,10 @@ func SetupContextForSelectedChannel(c *gin.Context, channel *model.Channel, mode
 		selectedGroup = common.GetContextKeyString(c, constant.ContextKeyUsingGroup)
 	}
 	common.SetContextKey(c, constant.ContextKeySelectedChannelGroup, selectedGroup)
+	common.SetContextKey(c, constant.ContextKeySelectedChannelGroupID, 0)
 	if selectedGroup != "" {
 		if group, err := model.GetGroupByCodeOrAlias(selectedGroup); err == nil && group != nil {
+			common.SetContextKey(c, constant.ContextKeySelectedChannelGroupID, group.Id)
 			if !tryAcquireGroupUserConcurrencyForContext(c, group) {
 				return types.NewError(model.ErrGroupUserConcurrencyLimitReached, types.ErrorCodeChannelConcurrencyLimit, types.ErrOptionWithSkipRetry())
 			}

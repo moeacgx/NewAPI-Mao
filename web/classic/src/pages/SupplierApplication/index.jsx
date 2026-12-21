@@ -23,11 +23,13 @@ import { Briefcase } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import SupplierApplicationForm from '../../components/supplier/SupplierApplicationForm';
 import MySupplierSubmissions from '../../components/supplier/MySupplierSubmissions';
+import { readStoredUser } from '../../helpers';
 
 const { Title } = Typography;
 
 const SupplierApplication = () => {
   const { t } = useTranslation();
+  const user = readStoredUser();
 
   return (
     <main className='classic-console-page'>
@@ -40,7 +42,7 @@ const SupplierApplication = () => {
             </Title>
           </div>
           <div className='classic-console-panel-content'>
-            <Tabs
+            {user?.token ? <Tabs
               type='line'
               className='supplier-application-tabs'
               defaultActiveKey='submit'
@@ -51,7 +53,7 @@ const SupplierApplication = () => {
               <Tabs.TabPane tab={t('My submissions')} itemKey='my-submissions'>
                 <MySupplierSubmissions />
               </Tabs.TabPane>
-            </Tabs>
+            </Tabs> : <SupplierApplicationForm />}
           </div>
         </section>
       </div>

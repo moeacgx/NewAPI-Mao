@@ -20,15 +20,19 @@ var channelMetricSecretPatterns = []*regexp.Regexp{
 }
 
 type channelMetricsRuntime struct {
-	collector    *channelmetrics.Collector
-	setting      channel_metrics_setting.ChannelMetricsSetting
-	startedAt    int64
-	cancel       context.CancelFunc
-	done         chan struct{}
-	failureCh    chan []model.ChannelFailureEvent
-	failureDone  chan struct{}
-	cleanupDone  chan struct{}
-	backfillDone chan struct{}
+	collector       *channelmetrics.Collector
+	setting         channel_metrics_setting.ChannelMetricsSetting
+	startedAt       int64
+	cancel          context.CancelFunc
+	done            chan struct{}
+	failureCh       chan []model.ChannelFailureEvent
+	failureDone     chan struct{}
+	cleanupDone     chan struct{}
+	backfillDone    chan struct{}
+	fingerprintMu   sync.Mutex
+	fingerprintHour int64
+	fingerprints    map[string]struct{}
+	eventWriter     *channelEventWriter
 }
 
 const (
@@ -79,6 +83,10 @@ func InitChannelMetrics() error {
 	}
 	channelMetricsCurrent = runtime
 
+	if settingSnapshot.Enabled && common.NodeNameManuallyConfigured && channelEventInstancePattern.MatchString(common.NodeName) {
+		runtime.eventWriter = newChannelEventWriter(common.NodeName, model.LOG_DB)
+		go runtime.eventWriter.run(ctx)
+	}
 	go func() {
 		defer close(runtime.done)
 		if err := collector.Run(ctx); err != nil {
@@ -101,6 +109,13 @@ func ShutdownChannelMetrics() {
 	runtime.cancel()
 
 	timeout := channelMetricFinalFlushTimeout(runtime.setting)
+	if runtime.eventWriter != nil {
+		select {
+		case <-runtime.eventWriter.done:
+		case <-time.After(timeout):
+			common.SysError("channel event feed final flush timed out")
+		}
+	}
 	collectorStopped := false
 	select {
 	case <-runtime.done:
@@ -187,6 +202,8 @@ func channelMetricCollector() *channelmetrics.Collector {
 
 // channelMetricsEffectiveSetting 返回与当前采集器一致的启动快照。
 // 采集粒度和维度快照不能在进程内混用，因此配置变更需重启后生效。
+func ChannelSpeedBucketSeconds() int { return channelMetricsEffectiveSetting().BucketSeconds }
+
 func channelMetricsEffectiveSetting() channel_metrics_setting.ChannelMetricsSetting {
 	channelMetricsRuntimeMu.RLock()
 	defer channelMetricsRuntimeMu.RUnlock()
@@ -225,6 +242,7 @@ func enqueueChannelFailureEvents(events []model.ChannelFailureEvent) {
 		return
 	}
 	copyEvents := append([]model.ChannelFailureEvent(nil), events...)
+	runtime.boundFailureFingerprints(time.Now().Unix()/3600, copyEvents)
 	select {
 	case runtime.failureCh <- copyEvents:
 		channelMetricsRuntimeMu.RUnlock()
@@ -232,6 +250,34 @@ func enqueueChannelFailureEvents(events []model.ChannelFailureEvent) {
 		collector := runtime.collector
 		channelMetricsRuntimeMu.RUnlock()
 		collector.RecordDroppedFailureEvents(int64(len(events)))
+	}
+}
+
+func (runtime *channelMetricsRuntime) boundFailureFingerprints(hour int64, events []model.ChannelFailureEvent) {
+	runtime.fingerprintMu.Lock()
+	defer runtime.fingerprintMu.Unlock()
+	if runtime.fingerprints == nil || hour > runtime.fingerprintHour {
+		runtime.fingerprintHour = hour
+		runtime.fingerprints = make(map[string]struct{})
+	}
+	limit := runtime.setting.MaxErrorFingerprintsPerHour
+	if limit <= 0 {
+		limit = channel_metrics_setting.DefaultSetting().MaxErrorFingerprintsPerHour
+	}
+	for index := range events {
+		event := &events[index]
+		if event.Fingerprint == "" {
+			continue
+		}
+		if _, admitted := runtime.fingerprints[event.Fingerprint]; admitted {
+			continue
+		}
+		if len(runtime.fingerprints) < limit {
+			runtime.fingerprints[event.Fingerprint] = struct{}{}
+			continue
+		}
+		event.Fingerprint = ""
+		event.ClassificationLimited = true
 	}
 }
 
@@ -435,59 +481,69 @@ func channelMetricBucketToModel(bucket channelmetrics.Bucket) model.ChannelMetri
 	dimension := bucket.Dimension
 	counters := bucket.Counters
 	result := model.ChannelMetricBucket{
-		BucketLevel:              bucket.BucketLevel,
-		BucketTs:                 bucket.BucketTs,
-		DimensionHash:            bucket.DimensionHash,
-		DimensionVersion:         dimension.Version,
-		MetricScope:              string(dimension.Scope),
-		ChannelPresent:           dimension.ChannelPresent,
-		ChannelId:                dimension.ChannelID,
-		ChannelNameSnapshot:      dimension.ChannelNameSnapshot,
-		ChannelNameHash:          dimension.ChannelNameHash,
-		ChannelType:              dimension.ChannelType,
-		RequestedModelPresent:    dimension.RequestedModelPresent,
-		RequestedModel:           dimension.RequestedModel,
-		RequestedModelHash:       dimension.RequestedModelHash,
-		UpstreamModelPresent:     dimension.UpstreamModelPresent,
-		UpstreamModel:            dimension.UpstreamModel,
-		UpstreamModelHash:        dimension.UpstreamModelHash,
-		Group:                    dimension.Group,
-		GroupHash:                dimension.GroupHash,
-		TrafficSource:            string(dimension.TrafficSource),
-		DataOrigin:               string(dimension.DataOrigin),
-		Stream:                   dimension.Stream,
-		Outcome:                  string(dimension.Outcome),
-		ErrorStage:               string(dimension.ErrorStage),
-		FailureOwner:             string(dimension.FailureOwner),
-		QualityEligible:          dimension.QualityEligible,
-		PartialResponse:          dimension.PartialResponse,
-		Overflowed:               dimension.Overflowed,
-		ClientStatusPresent:      dimension.ClientStatus.Present,
-		ClientStatusCode:         dimension.ClientStatus.Code,
-		UpstreamStatusPresent:    dimension.UpstreamStatus.Present,
-		UpstreamStatusCode:       dimension.UpstreamStatus.Code,
-		NormalizedStatusPresent:  dimension.NormalizedStatus.Present,
-		NormalizedStatusCode:     dimension.NormalizedStatus.Code,
-		EventCount:               counters.EventCount,
-		SuccessCount:             counters.SuccessCount,
-		NonFirstAttemptCount:     counters.NonFirstAttemptCount,
-		RetryPlannedCount:        counters.RetryPlannedCount,
-		QualityEligibleCount:     counters.QualityEligibleCount,
-		QualitySuccessCount:      counters.QualitySuccessCount,
-		PartialResponseCount:     counters.PartialResponseCount,
-		UsageSampleCount:         counters.UsageSampleCount,
-		CacheHitRequestCount:     counters.CacheHitRequestCount,
-		InputTokensTotal:         counters.InputTokensTotal,
-		UncachedInputTokens:      counters.UncachedInputTokens,
-		OutputTokens:             counters.OutputTokens,
-		CacheReadTokens:          counters.CacheReadTokens,
-		CacheWriteTokens:         counters.CacheWriteTokens,
+		BucketLevel:             bucket.BucketLevel,
+		BucketTs:                bucket.BucketTs,
+		DimensionHash:           bucket.DimensionHash,
+		DimensionVersion:        dimension.Version,
+		MetricScope:             string(dimension.Scope),
+		ChannelPresent:          dimension.ChannelPresent,
+		ChannelId:               dimension.ChannelID,
+		ChannelNameSnapshot:     dimension.ChannelNameSnapshot,
+		ChannelNameHash:         dimension.ChannelNameHash,
+		ChannelType:             dimension.ChannelType,
+		RequestedModelPresent:   dimension.RequestedModelPresent,
+		RequestedModel:          dimension.RequestedModel,
+		RequestedModelHash:      dimension.RequestedModelHash,
+		UpstreamModelPresent:    dimension.UpstreamModelPresent,
+		UpstreamModel:           dimension.UpstreamModel,
+		UpstreamModelHash:       dimension.UpstreamModelHash,
+		Group:                   dimension.Group,
+		GroupHash:               dimension.GroupHash,
+		TrafficSource:           string(dimension.TrafficSource),
+		DataOrigin:              string(dimension.DataOrigin),
+		Stream:                  dimension.Stream,
+		Outcome:                 string(dimension.Outcome),
+		ErrorStage:              string(dimension.ErrorStage),
+		FailureOwner:            string(dimension.FailureOwner),
+		QualityEligible:         dimension.QualityEligible,
+		PartialResponse:         dimension.PartialResponse,
+		Overflowed:              dimension.Overflowed,
+		ClientStatusPresent:     dimension.ClientStatus.Present,
+		ClientStatusCode:        dimension.ClientStatus.Code,
+		UpstreamStatusPresent:   dimension.UpstreamStatus.Present,
+		UpstreamStatusCode:      dimension.UpstreamStatus.Code,
+		NormalizedStatusPresent: dimension.NormalizedStatus.Present,
+		NormalizedStatusCode:    dimension.NormalizedStatus.Code,
+		EventCount:              counters.EventCount,
+		SuccessCount:            counters.SuccessCount,
+		NonFirstAttemptCount:    counters.NonFirstAttemptCount,
+		RetryPlannedCount:       counters.RetryPlannedCount,
+		QualityEligibleCount:    counters.QualityEligibleCount,
+		QualitySuccessCount:     counters.QualitySuccessCount,
+		PartialResponseCount:    counters.PartialResponseCount,
+		UsageSampleCount:        counters.UsageSampleCount,
+		CacheHitRequestCount:    counters.CacheHitRequestCount,
+		InputTokensTotal:        counters.InputTokensTotal,
+		UncachedInputTokens:     counters.UncachedInputTokens,
+		OutputTokens:            counters.OutputTokens,
+		CacheReadTokens:         counters.CacheReadTokens,
+		CacheWriteTokens:        counters.CacheWriteTokens,
+		CacheUsageInput:         counters.CacheUsageInput, CacheUsageOutput: counters.CacheUsageOutput, CacheUsageWrite: counters.CacheUsageWrite,
+		CacheUsagePairedInput: counters.CacheUsagePairedInput, CacheUsagePairedRead: counters.CacheUsagePairedRead,
+		CacheUsageInputCount: counters.CacheUsageInputCount, CacheUsageOutputCount: counters.CacheUsageOutputCount, CacheUsageWriteCount: counters.CacheUsageWriteCount, CacheUsagePairCount: counters.CacheUsagePairCount,
 		ChargedQuota:             counters.ChargedQuota,
 		ChargedMicroUsd:          counters.ChargedMicroUSD,
 		LatencySumMs:             counters.LatencySumMs,
 		LatencyCount:             counters.LatencyCount,
 		TtftSumMs:                counters.TTFTSumMs,
 		TtftCount:                counters.TTFTCount,
+		ObservabilityV2Count:     counters.ObservabilityV2Count,
+		RealTtftCount:            counters.RealTTFTCount,
+		RealTtftSumMs:            counters.RealTTFTSumMs,
+		GenerationCandidateCount: counters.GenerationCandidateCount,
+		GenerationSampleCount:    counters.GenerationSampleCount,
+		GenerationOutputTokens:   counters.GenerationOutputTokens,
+		GenerationDurationMs:     counters.GenerationDurationMs,
 		DimensionOverflowCount:   counters.DimensionOverflowCount,
 		DroppedMetricEventCount:  counters.DroppedMetricEventCount,
 		DroppedFailureEventCount: counters.DroppedFailureEventCount,

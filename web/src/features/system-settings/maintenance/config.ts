@@ -77,6 +77,7 @@ export const SIDEBAR_MODULES_DEFAULT: SidebarModulesAdminConfig = {
     enabled: true,
     playground: true,
     canvas: true,
+    connect: true,
     chat: true,
     canvasOrigin: DEFAULT_CANVAS_APP_ORIGIN,
     canvasIcon: DEFAULT_CANVAS_ICON,

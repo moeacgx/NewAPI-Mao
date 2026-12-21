@@ -127,14 +127,16 @@ test.each([false, true])(
         };
       return { data: { success: true, data: [] } };
     });
+    const onCreated = vi.fn();
     const save = vi
       .spyOn(API, editing ? 'put' : 'post')
-      .mockResolvedValue({ data: { success: true } });
+      .mockResolvedValue({ data: { success: true, data: { id: 75 } } });
     render(
       <StatusContext.Provider value={[{ status: {} }, () => {}]}>
         <EditTokenModal
           visiable
           editingToken={editing ? { id: 9 } : {}}
+          onCreated={onCreated}
           refresh={() => {}}
           handleClose={() => {}}
         />
@@ -172,5 +174,7 @@ test.each([false, true])(
         }),
       ),
     );
+    if (editing) expect(onCreated).not.toHaveBeenCalled();
+    else expect(onCreated).toHaveBeenCalledWith(75);
   },
 );

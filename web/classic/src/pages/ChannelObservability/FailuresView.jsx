@@ -17,7 +17,6 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 
-import React, { useEffect, useMemo, useState } from 'react';
 import {
   Banner,
   Button,
@@ -32,7 +31,9 @@ import {
   Typography,
 } from '@douyinfe/semi-ui';
 import { ExternalLink } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+
 import { API } from '../../helpers';
 import {
   API_ROOT,
@@ -100,6 +101,10 @@ const FailuresView = ({
   const [error, setError] = useState('');
 
   useEffect(() => setPage(1), [queryKey, scope]);
+  const frozen = useMemo(
+    () => makeParams({}, { statusScope: scope }),
+    [makeParams, scope, refreshKey],
+  );
 
   useEffect(() => {
     const controller = new AbortController();
@@ -108,22 +113,14 @@ const FailuresView = ({
       setError('');
       onStatus?.({ loading: true, error: '', meta: null });
       try {
-        const statusParams = makeParams(
-          {
-            metric_scope:
-              scope === 'client' ? 'final_request' : 'upstream_call',
-          },
-          { statusScope: scope },
+        const statusParams = new URLSearchParams(frozen);
+        statusParams.set(
+          'metric_scope',
+          scope === 'client' ? 'final_request' : 'upstream_call',
         );
-        const failureParams = makeParams(
-          {
-            page,
-            page_size: PAGE_SIZE,
-            sort_by: 'created_at',
-            sort_order: 'desc',
-          },
-          { statusScope: scope, includeStream: false },
-        );
+        const failureParams = new URLSearchParams(frozen);
+        failureParams.set('page', String(page));
+        failureParams.set('page_size', String(PAGE_SIZE));
         const [statusRes, failureRes] = await Promise.all([
           API.get(`${API_ROOT}/status-codes`, {
             params: statusParams,
@@ -136,6 +133,9 @@ const FailuresView = ({
             skipErrorHandler: true,
           }),
         ]);
+        if (controller.signal.aborted) return;
+        if (!statusRes.data?.success || !failureRes.data?.success)
+          throw new Error(t('加载失败'));
         const statusPayload = statusRes.data?.data || {};
         const failurePayload = failureRes.data?.data || {};
         const statusRows = normalizeStatusItems(statusPayload);
@@ -173,7 +173,7 @@ const FailuresView = ({
     };
     load();
     return () => controller.abort();
-  }, [makeParams, onStatus, page, queryKey, refreshKey, scope, t]);
+  }, [frozen, onStatus, page, queryKey, refreshKey, scope, t]);
 
   const groups = useMemo(() => {
     const result = {

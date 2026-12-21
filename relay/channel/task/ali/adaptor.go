@@ -157,6 +157,9 @@ func (a *TaskAdaptor) BuildRequestBody(c *gin.Context, info *relaycommon.RelayIn
 	if err != nil {
 		return nil, errors.Wrap(err, "convert_to_ali_request_failed")
 	}
+	if info.ChannelEventCaptureModels {
+		info.ChannelEventRouteModel = aliReq.Model
+	}
 	logger.LogJson(c, "ali video request body", aliReq)
 
 	bodyBytes, err := common.Marshal(aliReq)

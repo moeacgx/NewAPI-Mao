@@ -20,6 +20,29 @@ func TestNewGeminiChatBillingUsageRequiresTokenContent(t *testing.T) {
 	assert.False(t, billingUsage.Estimated)
 }
 
+func TestMergeGeminiUsageMetadataReplacesReportedModalityAndKeepsOmitted(t *testing.T) {
+	merged := MergeGeminiUsageMetadataNonZero(
+		&GeminiUsageMetadata{
+			PromptTokensDetails:     []GeminiPromptTokensDetails{{Modality: "IMAGE", TokenCount: 1089}, {Modality: "AUDIO", TokenCount: 60}},
+			CandidatesTokensDetails: []GeminiPromptTokensDetails{{Modality: "IMAGE", TokenCount: 1089}},
+		},
+		&GeminiUsageMetadata{
+			PromptTokensDetails:     []GeminiPromptTokensDetails{{Modality: "IMAGE", TokenCount: 20}, {Modality: "IMAGE", TokenCount: 30}},
+			CandidatesTokensDetails: []GeminiPromptTokensDetails{{Modality: "AUDIO", TokenCount: 25}},
+		},
+	)
+	require.NotNil(t, merged)
+	assert.Equal(t, []GeminiPromptTokensDetails{
+		{Modality: "AUDIO", TokenCount: 60},
+		{Modality: "IMAGE", TokenCount: 20},
+		{Modality: "IMAGE", TokenCount: 30},
+	}, merged.PromptTokensDetails)
+	assert.Equal(t, []GeminiPromptTokensDetails{
+		{Modality: "IMAGE", TokenCount: 1089},
+		{Modality: "AUDIO", TokenCount: 25},
+	}, merged.CandidatesTokensDetails)
+}
+
 func TestNewClaudeMessagesBillingUsageRequiresTokenContent(t *testing.T) {
 	require.Nil(t, NewClaudeMessagesBillingUsage(nil))
 	require.Nil(t, NewClaudeMessagesBillingUsage(&ClaudeUsage{}))

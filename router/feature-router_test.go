@@ -148,6 +148,29 @@ func TestFeatureRoutesRejectInsufficientAuthorizationBeforeHandlers(t *testing.T
 	assert.Equal(t, http.StatusForbidden, serveFeatureRouterRequest(engine, http.MethodGet, "/api/notification/bots", userToken).Code)
 	assert.Equal(t, http.StatusForbidden, serveFeatureRouterRequest(engine, http.MethodGet, "/api/channel-analytics/summary", userToken).Code)
 }
+
+func TestChannelObservabilityV2SQLiteHTTP(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	db := setupFeatureRouterAuthTest(t)
+	previousLogDB := model.LOG_DB
+	model.LOG_DB = db
+	t.Cleanup(func() { model.LOG_DB = previousLogDB })
+	require.NoError(t, model.MigrateChannelAnalyticsLogDB(db))
+	require.NoError(t, db.AutoMigrate(&model.Channel{}, &model.Group{}))
+	require.NoError(t, db.Create(&model.Group{Code: "default", Name: "默认展示分组"}).Error)
+	_, rootToken := issueFeatureRouterSession(t, common.RoleRootUser, "observability-root")
+	_, userToken := issueFeatureRouterSession(t, common.RoleCommonUser, "observability-user")
+	engine := gin.New()
+	registerChannelAnalyticsRoutes(engine.Group("/api"))
+	for _, endpoint := range []string{"model-performance", "health", "issues", "errors", "error-trend"} {
+		path := "/api/channel-analytics/" + endpoint
+		assert.Equal(t, http.StatusUnauthorized, serveFeatureRouterRequest(engine, http.MethodGet, path, "").Code)
+		assert.Equal(t, http.StatusForbidden, serveFeatureRouterRequest(engine, http.MethodGet, path, userToken).Code)
+		result := serveFeatureRouterRequest(engine, http.MethodGet, path, rootToken)
+		assert.Equal(t, http.StatusOK, result.Code, result.Body.String())
+		assert.Contains(t, result.Body.String(), `"success":true`)
+	}
+}
 func TestNotificationRoutesRejectOversizedBodiesBeforeStorageWork(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	setupFeatureRouterAuthTest(t)

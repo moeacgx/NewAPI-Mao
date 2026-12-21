@@ -60,6 +60,16 @@ func newAwsInvokeError(requestContext context.Context, err error, operation stri
 	)
 }
 
+type awsChannelMetricClient struct {
+	client *http.Client
+	ctx    *gin.Context
+	info   *relaycommon.RelayInfo
+}
+
+func (client awsChannelMetricClient) Do(req *http.Request) (*http.Response, error) {
+	return service.DoChannelMetricHTTP(client.ctx, client.info, client.client, req)
+}
+
 func newAwsClient(c *gin.Context, info *relaycommon.RelayInfo) (*bedrockruntime.Client, error) {
 	httpClient, err := service.GetHttpClientWithProxySettings(info.ChannelSetting.Proxy, info.ChannelSetting)
 	if err != nil {
@@ -67,6 +77,7 @@ func newAwsClient(c *gin.Context, info *relaycommon.RelayInfo) (*bedrockruntime.
 	}
 
 	awsSecret := strings.Split(info.ApiKey, "|")
+	transport := awsChannelMetricClient{client: httpClient, ctx: c, info: info}
 	var client *bedrockruntime.Client
 	switch len(awsSecret) {
 	case 2:
@@ -75,7 +86,7 @@ func newAwsClient(c *gin.Context, info *relaycommon.RelayInfo) (*bedrockruntime.
 		client = bedrockruntime.New(bedrockruntime.Options{
 			Region:                  region,
 			BearerAuthTokenProvider: bearer.StaticTokenProvider{Token: bearer.Token{Value: apiKey}},
-			HTTPClient:              httpClient,
+			HTTPClient:              transport,
 		})
 	case 3:
 		ak := awsSecret[0]
@@ -84,7 +95,7 @@ func newAwsClient(c *gin.Context, info *relaycommon.RelayInfo) (*bedrockruntime.
 		client = bedrockruntime.New(bedrockruntime.Options{
 			Region:      region,
 			Credentials: aws.NewCredentialsCache(credentials.NewStaticCredentialsProvider(ak, sk, "")),
-			HTTPClient:  httpClient,
+			HTTPClient:  transport,
 		})
 	default:
 		return nil, errors.New("invalid aws secret key")
@@ -107,6 +118,9 @@ func doAwsClientRequest(c *gin.Context, info *relaycommon.RelayInfo, a *Adaptor,
 	canCrossRegion := awsModelCanCrossRegion(awsModelId, awsRegionPrefix)
 	if canCrossRegion {
 		awsModelId = awsModelCrossRegion(awsModelId, awsRegionPrefix)
+	}
+	if info.ChannelEventCaptureModels {
+		info.ChannelEventRouteModel = awsModelId
 	}
 
 	// init empty request.header
@@ -308,6 +322,13 @@ streamLoop:
 		}
 	}
 
+	if requestContext.Err() == nil && info.ChannelEventCaptureModels {
+		if err := stream.Err(); err != nil {
+			service.RecordChannelMetricUpstreamStreamError(c, err)
+		} else if err := ctx.Err(); err != nil {
+			service.RecordChannelMetricUpstreamStreamError(c, err)
+		}
+	}
 	_ = stream.Close()
 	claude.HandleStreamFinalResponse(c, info, claudeInfo)
 	return nil, claudeInfo.Usage

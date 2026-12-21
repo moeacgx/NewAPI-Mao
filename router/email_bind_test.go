@@ -38,7 +38,7 @@ func TestEmailBindRouteKeepsAuthenticatedAccount(t *testing.T) {
 			user.Quota, user.UsedQuota = 12345, 345
 			require.NoError(t, model.DB.Model(user).Updates(map[string]any{"quota": user.Quota, "used_quota": user.UsedQuota}).Error)
 			const email, code = "bind+identity@example.com", "123456"
-			common.RegisterVerificationCodeWithKey(email, code, common.EmailVerificationPurpose)
+			require.NoError(t, common.RegisterEmailVerificationCode(email, code))
 			t.Cleanup(func() { common.DeleteKey(email, common.EmailVerificationPurpose) })
 			engine := gin.New()
 			SetApiRouter(engine)

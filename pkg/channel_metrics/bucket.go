@@ -16,12 +16,28 @@ type MetricCounters struct {
 	OutputTokens             int64            `json:"output_tokens"`
 	CacheReadTokens          int64            `json:"cache_read_tokens"`
 	CacheWriteTokens         int64            `json:"cache_write_tokens"`
+	CacheUsageInput          int64            `json:"cache_usage_input"`
+	CacheUsageOutput         int64            `json:"cache_usage_output"`
+	CacheUsageWrite          int64            `json:"cache_usage_write"`
+	CacheUsagePairedInput    int64            `json:"cache_usage_paired_input"`
+	CacheUsagePairedRead     int64            `json:"cache_usage_paired_read"`
+	CacheUsageInputCount     int64            `json:"cache_usage_input_count"`
+	CacheUsageOutputCount    int64            `json:"cache_usage_output_count"`
+	CacheUsageWriteCount     int64            `json:"cache_usage_write_count"`
+	CacheUsagePairCount      int64            `json:"cache_usage_pair_count"`
 	ChargedQuota             int64            `json:"charged_quota"`
 	ChargedMicroUSD          int64            `json:"charged_micro_usd"`
 	LatencySumMs             int64            `json:"latency_sum_ms"`
 	LatencyCount             int64            `json:"latency_count"`
 	TTFTSumMs                int64            `json:"ttft_sum_ms"`
 	TTFTCount                int64            `json:"ttft_count"`
+	ObservabilityV2Count     int64            `json:"observability_v2_count"`
+	RealTTFTCount            int64            `json:"real_ttft_count"`
+	RealTTFTSumMs            int64            `json:"real_ttft_sum_ms"`
+	GenerationCandidateCount int64            `json:"generation_candidate_count"`
+	GenerationSampleCount    int64            `json:"generation_sample_count"`
+	GenerationOutputTokens   int64            `json:"generation_output_tokens"`
+	GenerationDurationMs     int64            `json:"generation_duration_ms"`
 	LatencyHistogram         LatencyHistogram `json:"latency_histogram"`
 	TTFTHistogram            LatencyHistogram `json:"ttft_histogram"`
 	DimensionOverflowCount   int64            `json:"dimension_overflow_count"`
@@ -31,6 +47,21 @@ type MetricCounters struct {
 
 func (c *MetricCounters) addSample(sample Sample, overflowed bool) {
 	c.EventCount++
+	if sample.ObservabilityV2 {
+		c.ObservabilityV2Count++
+	}
+	if sample.RealTTFTPresent {
+		c.RealTTFTCount++
+		c.RealTTFTSumMs += sample.RealTTFTMs
+	}
+	if sample.Stream && sample.UsagePresent && sample.OutputTokens > 0 {
+		c.GenerationCandidateCount++
+		if sample.GenerationDurationMs > 0 {
+			c.GenerationSampleCount++
+			c.GenerationOutputTokens += sample.OutputTokens
+			c.GenerationDurationMs += sample.GenerationDurationMs
+		}
+	}
 	if sample.Outcome == OutcomeSuccess {
 		c.SuccessCount++
 	}
@@ -50,6 +81,23 @@ func (c *MetricCounters) addSample(sample Sample, overflowed bool) {
 		c.PartialResponseCount++
 	}
 	if sample.UsagePresent {
+		if sample.CacheUsageInputKnown {
+			c.CacheUsageInput += sample.CacheUsageInput
+			c.CacheUsageInputCount++
+		}
+		if sample.CacheUsageOutputKnown {
+			c.CacheUsageOutput += sample.CacheUsageOutput
+			c.CacheUsageOutputCount++
+		}
+		if sample.CacheUsageWriteKnown {
+			c.CacheUsageWrite += sample.CacheUsageWrite
+			c.CacheUsageWriteCount++
+		}
+		if sample.CacheUsagePairKnown {
+			c.CacheUsagePairedInput += sample.CacheUsagePairedInput
+			c.CacheUsagePairedRead += sample.CacheUsagePairedRead
+			c.CacheUsagePairCount++
+		}
 		c.UsageSampleCount++
 		if sample.CacheReadTokens > 0 {
 			c.CacheHitRequestCount++
@@ -93,12 +141,28 @@ func (c *MetricCounters) Merge(other MetricCounters) {
 	c.OutputTokens += other.OutputTokens
 	c.CacheReadTokens += other.CacheReadTokens
 	c.CacheWriteTokens += other.CacheWriteTokens
+	c.CacheUsageInput += other.CacheUsageInput
+	c.CacheUsageOutput += other.CacheUsageOutput
+	c.CacheUsageWrite += other.CacheUsageWrite
+	c.CacheUsagePairedInput += other.CacheUsagePairedInput
+	c.CacheUsagePairedRead += other.CacheUsagePairedRead
+	c.CacheUsageInputCount += other.CacheUsageInputCount
+	c.CacheUsageOutputCount += other.CacheUsageOutputCount
+	c.CacheUsageWriteCount += other.CacheUsageWriteCount
+	c.CacheUsagePairCount += other.CacheUsagePairCount
 	c.ChargedQuota += other.ChargedQuota
 	c.ChargedMicroUSD += other.ChargedMicroUSD
 	c.LatencySumMs += other.LatencySumMs
 	c.LatencyCount += other.LatencyCount
 	c.TTFTSumMs += other.TTFTSumMs
 	c.TTFTCount += other.TTFTCount
+	c.ObservabilityV2Count += other.ObservabilityV2Count
+	c.RealTTFTCount += other.RealTTFTCount
+	c.RealTTFTSumMs += other.RealTTFTSumMs
+	c.GenerationCandidateCount += other.GenerationCandidateCount
+	c.GenerationSampleCount += other.GenerationSampleCount
+	c.GenerationOutputTokens += other.GenerationOutputTokens
+	c.GenerationDurationMs += other.GenerationDurationMs
 	c.LatencyHistogram.Merge(other.LatencyHistogram)
 	c.TTFTHistogram.Merge(other.TTFTHistogram)
 	c.DimensionOverflowCount += other.DimensionOverflowCount

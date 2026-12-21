@@ -181,6 +181,7 @@ func main() {
 	// switch are enforced inside the runner and each handler's Enabled().
 	controller.RegisterScheduledSystemTasks()
 	service.RegisterSystemTaskHandler(service.NotificationDispatcherSystemTaskHandler{})
+	service.RegisterChannelSpeedMonitorSystemTask()
 	service.RegisterImageTaskMaintenanceSystemTask()
 	service.RegisterTicketArchiveSystemTask()
 	service.StartSystemTaskRunner()
@@ -384,6 +385,11 @@ func InitResources() error {
 				common.SysLog("channel analytics disabled: selected log database is unsupported")
 			} else {
 				return fmt.Errorf("migrate channel analytics log database: %w", err)
+			}
+		}
+		if model.ChannelAnalyticsLogDBSupported(model.LOG_DB) {
+			if err = model.MigrateChannelEventFeed(model.LOG_DB); err != nil {
+				common.SysError("channel event feed migration failed")
 			}
 		}
 	}

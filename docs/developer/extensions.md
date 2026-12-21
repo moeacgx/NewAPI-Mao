@@ -62,6 +62,46 @@ Default 与 Classic 的 Root 扩展管理页在操作区提供“在线模块”
 `native v1` 页面由宿主前端动态加载模块声明的入口和样式资源。入口文件必须默认
 导出 React 组件，宿主会注入 `globalThis.__NEW_API_EXTENSION_NATIVE_SDK__`。
 
+### channel-quality 原生入口的可复现构建
+
+分组影响、模型与渠道总表、Token 计数展示和分层弹窗由两套入口共同打包。总表依赖宿主 `impact?view=overview`，Default 使用 `zh.json`，Classic 使用 `zh-CN.json` 的 `translation` 字典；Default 根节点作为可收缩 flex 子项，由 SectionPageLayout 承担纵向滚动。Classic 继续使用宿主 Layout。Classic 镜像构建阶段需复制 `web/shared/channel-impact.jsx` 到 `/build/shared/`，Vite 和兼容测试统一解析 Classic 的 React、React DOM 和 react-i18next。
+
+内置 `channel-quality` 模块的实际入口是
+`extension/builtin/channel-quality/public/native/default.mjs` 与 `classic.mjs`，
+历史 `compat.html`/`public/app.js` 只是依赖未就绪页面，不是运行时主入口。
+
+可读源码与产物之间必须通过脚本构建，不能直接手改压缩 JS：
+
+- Default 可读页面：`web/src/features/channel-observability/`
+- Classic 可读页面：`web/classic/src/pages/ChannelObservability/`
+- 入口：`extension/native-source/channel-quality/default.entry.tsx`、
+  `classic.entry.jsx`
+- 构建：`bun extension/native-source/channel-quality/build.mjs`
+  （输出目录可省略，默认写入 `extension/builtin/channel-quality/public/native`）
+
+构建使用 Bun 打包入口，并把宿主 SDK 模块解析为虚拟模块：入口只从
+`globalThis.__NEW_API_EXTENSION_NATIVE_SDK__` 读取 React、Semi UI、宿主组件和
+API 客户端，不在扩展包内重复打包应用依赖。新增 SDK 导出必须同时增量更新
+`web/src/features/extensions/native-sdk.ts`、`web/classic/src/pages/Extensions/native-sdk.js`
+和构建脚本中的模块表；缺失模块时入口显示“宿主版本缺少原生组件”，不白屏。
+
+样式由两部分组成：已编译的 `default.tailwind.css`/`classic.tailwind.css` 与
+`insights.css` 语义样式。构建统一把选择器限定在 `.channel-quality-native` 下，
+`@keyframes`/`@property` 也改写为带前缀的局部名称，避免覆盖宿主导航。旧宿主缺少
+新 SDK 导出时显示能力不足提示，不向全局注入 Tailwind。
+
+验证命令：
+
+```bash
+bun extension/native-source/channel-quality/build.mjs
+node --test extension/channel_quality_group_names.test.mjs \
+  extension/channel_quality_native_css_scope.test.mjs
+```
+
+`channel_quality_group_names.test.mjs` 通过数据 URL 真实导入两份 native 入口并
+断言默认导出、稳定命名导出、作用域根节点和历史分组 code 提交；CSS 测试断言所有
+选择器都在作用域内、没有全局 `@property`/`@keyframes`。
+
 Default 前端可使用宿主 SDK 暴露的 `@/lib/api` 客户端；Classic 前端可使用
 `../../helpers` 中的 `API`。模块页面应通过这些宿主客户端访问后端接口，继承当前
 后台登录态，不应在扩展资源中持久化 bearer token、个人访问令牌或 API Key。
@@ -71,6 +111,10 @@ Default 前端可使用宿主 SDK 暴露的 `@/lib/api` 客户端；Classic 前�
 使用 Classic 宿主公开的模块（例如 `react`、`react/jsx-runtime`、`react-i18next`、
 `../../helpers` 及按需的 Semi UI）。每个 `targets.default` 与 `targets.classic` 入口都应
 在对应宿主 SDK 下独立加载验证。
+
+React 的逐项导出也是 native SDK 契约：Default 宿主导出和构建脚本 `DEFAULT_SDK` 表必须
+同步，Classic 使用独立的 `CLASSIC_SDK` 表。新增 Hook 若只加入应用源码、没有加入宿主
+模块与构建映射，打包后的 `undefined` 调用会在页面首次渲染时报错，而不是显示 SDK 缺失提示。
 
 原生资源通过同源 `/api/extensions/{id}/native/{pageKey}/{target}/{asset}` 加载。
 浏览器加载这类资源时不一定带 `Authorization` 头，因此宿主会在已认证的扩展列表

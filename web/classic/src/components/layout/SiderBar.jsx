@@ -18,10 +18,11 @@ For commercial licensing, please contact support@quantumnous.com
 */
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { useLocation } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { getLucideIcon } from '../../helpers/render';
-import { ChevronLeft } from 'lucide-react';
+import { ChevronLeft, Plug } from 'lucide-react';
+import { guideIds, guides } from '../../../../shared/connect-guide/catalog';
 import { useSidebar } from '../../hooks/common/useSidebar';
 import { useUserPermissions } from '../../hooks/common/useUserPermissions';
 import { useMinimumLoadingTime } from '../../hooks/common/useMinimumLoadingTime';
@@ -35,7 +36,15 @@ import SkeletonWrapper from './components/SkeletonWrapper';
 
 import { Nav, Divider, Button } from '@douyinfe/semi-ui';
 
+const guideItems = guideIds.map((id) => ({
+  text: guides[id].name,
+  itemKey: 'connect:' + id,
+  to: '/console/connect/' + id,
+  icon: guides[id].icon,
+}));
+
 const routerMap = {
+  ...Object.fromEntries(guideItems.map((item) => [item.itemKey, item.to])),
   home: '/',
   channel: '/console/channel',
   token: '/console/token',
@@ -426,6 +435,12 @@ const SiderBar = ({
         iconName: adminConfig?.chat?.canvasIcon,
       },
       {
+        text: t('Connection guide'),
+        itemKey: 'connect',
+        items: guideItems,
+        icon: Plug,
+      },
+      {
         text: t('聊天'),
         itemKey: 'chat',
         items: chatItems,
@@ -548,7 +563,7 @@ const SiderBar = ({
 
   // 根据当前路径设置选中的菜单项
   useEffect(() => {
-    const currentPath = location.pathname;
+    const currentPath = location.pathname.replace(/\/+$/, '') || '/';
     let matchingKey = Object.keys(routerMapState).find(
       (key) => routerMapState[key] === currentPath,
     );
@@ -580,6 +595,11 @@ const SiderBar = ({
       setSelectedKeys((keys) =>
         keys.length === 1 && keys[0] === matchingKey ? keys : [matchingKey],
       );
+      if (matchingKey.startsWith('connect:')) {
+        setOpenedKeys((keys) =>
+          keys.includes('connect') ? keys : [...keys, 'connect'],
+        );
+      }
       if (
         matchingKey === 'extension_admin' ||
         String(matchingKey).startsWith('extension:')
@@ -640,13 +660,19 @@ const SiderBar = ({
   // 渲染子菜单项
   const renderSubItem = (item) => {
     if (item.items && item.items.length > 0) {
-      const isSelected = selectedKeys.includes(item.itemKey);
+      const isSelected =
+        selectedKeys.includes(item.itemKey) ||
+        (item.itemKey === 'connect' &&
+          item.items.some((child) => selectedKeys.includes(child.itemKey)));
       const textColor = isSelected ? SELECTED_COLOR : 'inherit';
 
       return (
         <Nav.Sub
           key={item.itemKey}
           itemKey={item.itemKey}
+          className={
+            item.itemKey === 'connect' ? 'sidebar-guide-group' : undefined
+          }
           text={
             <span
               className='truncate font-medium text-sm'
@@ -657,7 +683,11 @@ const SiderBar = ({
           }
           icon={
             <div className='sidebar-icon-container flex-shrink-0'>
-              {getLucideIcon(item.itemKey, isSelected)}
+              {item.icon ? (
+                <item.icon size={18} aria-hidden />
+              ) : (
+                getLucideIcon(item.itemKey, isSelected)
+              )}
             </div>
           }
         >
@@ -669,9 +699,18 @@ const SiderBar = ({
               <Nav.Item
                 key={subItem.itemKey}
                 itemKey={subItem.itemKey}
+                icon={
+                  subItem.icon ? (
+                    <subItem.icon size={15} aria-hidden />
+                  ) : undefined
+                }
                 text={
                   <span
-                    className='truncate font-medium text-sm'
+                    className={
+                      item.itemKey === 'connect'
+                        ? 'sidebar-guide-title'
+                        : 'truncate font-medium text-sm'
+                    }
                     style={{ color: subTextColor }}
                   >
                     {subItem.text}
@@ -718,6 +757,18 @@ const SiderBar = ({
 
             // 如果没有路由，直接返回元素
             if (!to) return itemElement;
+
+            if (String(props.itemKey).startsWith('connect:')) {
+              return (
+                <Link
+                  className='sidebar-guide-link'
+                  to={to}
+                  onClick={onNavigate}
+                >
+                  {itemElement}
+                </Link>
+              );
+            }
 
             if (customItem?.external || customItem?.openInNewTab) {
               return (

@@ -92,11 +92,9 @@ jobs:
       - name: Test
         run: bun run test
 
-      - name: Build classic frontend
-        run: |
-          cd classic
-          bun install --frozen-lockfile
-          VITE_REACT_APP_VERSION=${{ github.sha }} bun run build
+      - name: Build Classic release stage without publishing
+        working-directory: .
+        run: docker build --target builder-classic .
 
   dev-image:
     name: Build verified dev image (amd64)

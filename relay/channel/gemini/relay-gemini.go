@@ -2,11 +2,16 @@ package gemini
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
+	"math"
+	"mime"
 	"net/http"
 	"net/url"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -42,28 +47,48 @@ func attachEstimatedGeminiBillingUsage(usage *dto.Usage) *dto.Usage {
 	return usage
 }
 
-// patchGeminiZeroCompletionUsage estimates completion tokens locally when upstream
-// usageMetadata was billable but reported zero completion tokens even though output
-// content was actually received. Typical case: the client aborts a stream before the
-// final chunk that carries candidatesTokenCount, leaving prompt-only metadata; without
-// this patch the output side would settle at zero quota.
-func patchGeminiZeroCompletionUsage(c *gin.Context, info *relaycommon.RelayInfo, usage *dto.Usage, responseText string, imageCount int) {
+func patchGeminiZeroCompletionUsage(c *gin.Context, info *relaycommon.RelayInfo, usage *dto.Usage, responseText string, inlineOutput geminiInlineOutput, stream bool) {
 	if usage == nil || usage.CompletionTokens > 0 {
 		return
 	}
-	if responseText == "" && imageCount == 0 {
+	inlineTokens, _ := inlineOutput.estimate()
+	if responseText == "" && inlineTokens == 0 {
 		return
+	}
+	if !stream && usage.BillingUsage != nil {
+		metadata := usage.BillingUsage.GeminiUsageMetadata
+		if metadata == nil || metadata.CandidatesTokenCount > 0 || metadata.ThoughtsTokenCount > 0 {
+			return
+		}
 	}
 	estimated := service.ResponseText2Usage(c, responseText, info.UpstreamModelName, usage.PromptTokens)
 	usage.CompletionTokens = estimated.CompletionTokens
-	if imageCount != 0 && usage.CompletionTokens == 0 {
-		usage.CompletionTokens = imageCount * 1400
+	usedInline := false
+	if usage.CompletionTokenDetails.AudioTokens > 0 {
+		usage.CompletionTokens = usage.CompletionTokenDetails.AudioTokens
+	} else {
+		usedInline = inlineOutput.fillZeroCompletion(usage)
 	}
 	usage.TotalTokens = usage.PromptTokens + usage.CompletionTokens
-	// Overwrite the metadata-derived billing usage: effectiveBillingUsage prefers
-	// BillingUsage during settlement, so keeping the prompt-only metadata there
-	// would still bill zero completion tokens.
-	usage.BillingUsage = dto.NewEstimatedGeminiChatBillingUsage(usage)
+	// 流式结算沿用原有估算快照。非流式在上游快照的副本中补齐输出。
+	if stream || usage.BillingUsage == nil {
+		usage.BillingUsage = dto.NewEstimatedGeminiChatBillingUsage(usage)
+		return
+	}
+	snapshot := dto.CloneBillingUsage(usage.BillingUsage)
+	snapshot.Estimated = true
+	snapshot.GeminiUsageMetadata.CandidatesTokenCount = usage.CompletionTokens
+	snapshot.GeminiUsageMetadata.TotalTokenCount = usage.TotalTokens
+	if usedInline && snapshot.GeminiUsageMetadata != nil {
+		metadata := snapshot.GeminiUsageMetadata
+		metadata.CandidatesTokensDetails = slices.DeleteFunc(metadata.CandidatesTokensDetails, func(detail dto.GeminiPromptTokensDetails) bool {
+			return strings.EqualFold(strings.TrimSpace(detail.Modality), "AUDIO")
+		})
+		if audioTokens := usage.CompletionTokenDetails.AudioTokens; audioTokens > 0 {
+			metadata.CandidatesTokensDetails = append(metadata.CandidatesTokensDetails, dto.GeminiPromptTokensDetails{Modality: "AUDIO", TokenCount: audioTokens})
+		}
+	}
+	usage.BillingUsage = snapshot
 }
 
 func geminiResponseUsageText(response *dto.GeminiChatResponse) string {
@@ -97,27 +122,119 @@ func buildUsageFromGeminiResponse(c *gin.Context, info *relaycommon.RelayInfo, r
 	metadata := response.GetUsageMetadata()
 	if dto.HasGeminiUsageMetadataTokens(metadata) {
 		usage := buildUsageFromGeminiMetadata(metadata, info.GetEstimatePromptTokens())
-		patchGeminiZeroCompletionUsage(c, info, &usage, geminiResponseUsageText(response), geminiResponseInlineImageCount(response))
+		var inlineOutput geminiInlineOutput
+		if usage.CompletionTokens == 0 {
+			inlineOutput.observe(response)
+		}
+		patchGeminiZeroCompletionUsage(c, info, &usage, geminiResponseUsageText(response), inlineOutput, false)
 		return usage
 	}
+	var inlineOutput geminiInlineOutput
+	inlineOutput.observe(response)
 	usage := service.ResponseText2Usage(c, geminiResponseUsageText(response), info.UpstreamModelName, info.GetEstimatePromptTokens())
+	usage.PromptTokensDetails.TextTokens = usage.PromptTokens
+	inlineOutput.fillAudioZeroCompletion(usage)
+	usage.TotalTokens = usage.PromptTokens + usage.CompletionTokens
 	attachEstimatedGeminiBillingUsage(usage)
 	return *usage
 }
 
-func geminiResponseInlineImageCount(response *dto.GeminiChatResponse) int {
+const (
+	geminiInlineImageCompletionTokens = 1400
+	geminiAudioTokensPerSecond        = 25
+)
+
+type geminiInlineOutput struct {
+	images int
+	audio  time.Duration
+}
+
+func (o *geminiInlineOutput) observe(response *dto.GeminiChatResponse) {
 	if response == nil {
-		return 0
+		return
 	}
-	count := 0
 	for _, candidate := range response.Candidates {
 		for _, part := range candidate.Content.Parts {
-			if part.InlineData != nil && part.InlineData.MimeType != "" {
-				count++
+			if part.InlineData == nil {
+				continue
 			}
+			mediaType, params, err := mime.ParseMediaType(part.InlineData.MimeType)
+			if err != nil {
+				continue
+			}
+			if strings.HasPrefix(mediaType, "image/") {
+				if strings.TrimSpace(part.InlineData.Data) != "" {
+					o.images++
+				}
+				continue
+			}
+			o.audio += geminiPCMDuration(mediaType, params, part.InlineData.Data)
 		}
 	}
-	return count
+}
+
+func (o geminiInlineOutput) audioTokens() int {
+	if o.audio <= 0 {
+		return 0
+	}
+	return common.QuotaFromFloat(math.Ceil(float64(o.audio) / float64(time.Second) * geminiAudioTokensPerSecond))
+}
+
+func (o geminiInlineOutput) estimate() (int, int) {
+	audioTokens := o.audioTokens()
+	completionTokens := common.QuotaFromFloat(float64(o.images*geminiInlineImageCompletionTokens + audioTokens))
+	return completionTokens, min(audioTokens, completionTokens)
+}
+
+func (o geminiInlineOutput) fillZeroCompletion(usage *dto.Usage) bool {
+	completionTokens, audioTokens := o.estimate()
+	if usage == nil || usage.CompletionTokens != 0 || completionTokens == 0 {
+		return false
+	}
+	usage.CompletionTokens = completionTokens
+	usage.CompletionTokenDetails.AudioTokens = audioTokens
+	return true
+}
+
+func (o geminiInlineOutput) fillAudioZeroCompletion(usage *dto.Usage) bool {
+	if usage == nil || usage.CompletionTokens != 0 {
+		return false
+	}
+	audioTokens := o.audioTokens()
+	if audioTokens == 0 {
+		return false
+	}
+	usage.CompletionTokens = audioTokens
+	usage.CompletionTokenDetails.AudioTokens = audioTokens
+	return true
+}
+
+func geminiPCMDuration(mediaType string, params map[string]string, data string) time.Duration {
+	if mediaType != "audio/l16" && mediaType != "audio/pcm" {
+		return 0
+	}
+	if bits, ok := params["bits"]; ok && bits != "16" {
+		return 0
+	}
+	if mediaType == "audio/pcm" && params["bits"] != "16" {
+		return 0
+	}
+	rate, err := strconv.Atoi(params["rate"])
+	if err != nil || rate < 8000 || rate > 192000 {
+		return 0
+	}
+	channels := 1
+	if value, ok := params["channels"]; ok {
+		channels, err = strconv.Atoi(value)
+		if err != nil || channels < 1 || channels > 8 {
+			return 0
+		}
+	}
+	decoded, err := base64.StdEncoding.DecodeString(data)
+	if err != nil || len(decoded) == 0 || len(decoded)%(channels*2) != 0 {
+		return 0
+	}
+	return time.Duration(len(decoded)) * time.Second / time.Duration(rate*channels*2)
 }
 
 func responseGeminiChat2OpenAI(c *gin.Context, response *dto.GeminiChatResponse) *dto.OpenAITextResponse {
@@ -149,10 +266,45 @@ func handleFinalStream(c *gin.Context, info *relaycommon.RelayInfo, resp *dto.Ch
 	return nil
 }
 
+// 转换流按模态补齐展示明细。原生流直接透传，不需要收集。
+type geminiStreamDetails struct {
+	merged *dto.GeminiUsageMetadata
+}
+
+func (d *geminiStreamDetails) observe(metadata *dto.GeminiUsageMetadata) {
+	if metadata == nil || len(metadata.PromptTokensDetails)+len(metadata.ToolUsePromptTokensDetails)+len(metadata.CandidatesTokensDetails) == 0 {
+		return
+	}
+	d.merged = dto.MergeGeminiUsageMetadataNonZero(d.merged, &dto.GeminiUsageMetadata{
+		PromptTokensDetails:        metadata.PromptTokensDetails,
+		ToolUsePromptTokensDetails: metadata.ToolUsePromptTokensDetails,
+		CandidatesTokensDetails:    metadata.CandidatesTokensDetails,
+	})
+}
+
+func (d *geminiStreamDetails) clientUsage(settlement *dto.Usage) *dto.Usage {
+	client := *settlement
+	client.BillingUsage = dto.CloneBillingUsage(settlement.BillingUsage)
+	if d.merged == nil {
+		return &client
+	}
+	details := buildUsageFromGeminiMetadata(d.merged, settlement.PromptTokens)
+	client.PromptTokensDetails.TextTokens = details.PromptTokensDetails.TextTokens
+	client.PromptTokensDetails.ImageTokens = details.PromptTokensDetails.ImageTokens
+	client.PromptTokensDetails.AudioTokens = details.PromptTokensDetails.AudioTokens
+	client.CompletionTokenDetails.TextTokens = details.CompletionTokenDetails.TextTokens
+	client.CompletionTokenDetails.ImageTokens = details.CompletionTokenDetails.ImageTokens
+	if details.CompletionTokenDetails.AudioTokens > 0 {
+		client.CompletionTokenDetails.AudioTokens = details.CompletionTokenDetails.AudioTokens
+	}
+	return &client
+}
+
 func geminiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Response, callback func(data string, geminiResponse *dto.GeminiChatResponse) bool) (*dto.Usage, *types.NewAPIError) {
 	var usage = &dto.Usage{}
-	var imageCount int
+	var inlineOutput geminiInlineOutput
 	var hasBillableUsageMetadata bool
+	var observed relaycommon.GeminiStreamMetrics
 	var streamErr *types.NewAPIError
 	responseText := strings.Builder{}
 
@@ -178,22 +330,31 @@ func geminiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http
 
 		markGeminiGoogleSearchCall(c, &geminiResponse)
 
-		// 统计图片数量
+		inlineOutput.observe(&geminiResponse)
+		// 统计文本输出
 		for _, candidate := range geminiResponse.Candidates {
 			for _, part := range candidate.Content.Parts {
-				if part.InlineData != nil && part.InlineData.MimeType != "" {
-					imageCount++
-				}
 				if part.Text != "" {
 					responseText.WriteString(part.Text)
 				}
 			}
 		}
 
-		// 更新使用量统计
-		if metadata := geminiResponse.GetUsageMetadata(); dto.HasGeminiUsageMetadataTokens(metadata) {
-			mappedUsage := buildUsageFromGeminiMetadata(metadata, info.GetEstimatePromptTokens())
-			*usage = mappedUsage
+		metadata := geminiResponse.GetUsageMetadata()
+		if metadata != nil {
+			// 上游重复上报累计值。只有显式出现的读取字段能更新观测值，包括单独上报的零。
+			observed.PromptTokens = max(observed.PromptTokens, metadata.PromptTokenCount)
+			observed.ToolTokens = max(observed.ToolTokens, metadata.ToolUsePromptTokenCount)
+			observed.CandidateTokens = max(observed.CandidateTokens, metadata.CandidatesTokenCount)
+			observed.ThoughtTokens = max(observed.ThoughtTokens, metadata.ThoughtsTokenCount)
+			if metadata.HasCachedContentTokenCount {
+				observed.CacheRead = metadata.CachedContentTokenCount
+				observed.CacheReadKnown = true
+			}
+		}
+		// Chat 根据外层音频明细选择扣费入口，内外层必须来自同一有效分片。
+		if dto.HasGeminiUsageMetadataTokens(metadata) {
+			*usage = buildUsageFromGeminiMetadata(metadata, info.GetEstimatePromptTokens())
 			hasBillableUsageMetadata = true
 		}
 
@@ -208,19 +369,25 @@ func geminiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http
 	if !hasBillableUsageMetadata {
 		if info.ReceivedResponseCount > 0 {
 			usage = service.ResponseText2Usage(c, responseText.String(), info.UpstreamModelName, info.GetEstimatePromptTokens())
+			usage.PromptTokensDetails.TextTokens = usage.PromptTokens
 		} else {
 			usage = &dto.Usage{}
 		}
-		if imageCount != 0 && usage.CompletionTokens == 0 {
-			usage.CompletionTokens = imageCount * 1400
+		if inlineOutput.fillAudioZeroCompletion(usage) {
+			usage.TotalTokens = usage.PromptTokens + usage.CompletionTokens
+			common.SetContextKey(c, constant.ContextKeyLocalCountTokens, true)
+		}
+		if inlineOutput.images > 0 && usage.CompletionTokens == 0 {
+			usage.CompletionTokens = inlineOutput.images * geminiInlineImageCompletionTokens
 			usage.TotalTokens = usage.PromptTokens + usage.CompletionTokens
 			common.SetContextKey(c, constant.ContextKeyLocalCountTokens, true)
 		}
 		attachEstimatedGeminiBillingUsage(usage)
 	} else {
-		patchGeminiZeroCompletionUsage(c, info, usage, responseText.String(), imageCount)
+		patchGeminiZeroCompletionUsage(c, info, usage, responseText.String(), inlineOutput, true)
 	}
 
+	info.ChannelMetricGemini = observed
 	return usage, nil
 }
 
@@ -228,16 +395,40 @@ func GeminiChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *
 	id := helper.GetResponseID(c)
 	createAt := common.GetTimestamp()
 	finishReason := constant.FinishReasonStop
+	finishEmitted := false
+	sawToolCall := false
 	toolCallIndexByChoice := make(map[int]map[string]int)
 	nextToolCallIndexByChoice := make(map[int]int)
+	var details geminiStreamDetails
 
 	usage, err := geminiStreamHandler(c, info, resp, func(data string, geminiResponse *dto.GeminiChatResponse) bool {
+		details.observe(geminiResponse.GetUsageMetadata())
 		response, isStop := streamResponseGeminiChat2OpenAI(geminiResponse)
 
 		response.Id = id
 		response.Created = createAt
 		response.Model = info.UpstreamModelName
+		hasUpstreamFinish := isStop
+		upstreamNonStopReason := ""
+		hasDelta := false
+		for choiceIdx := range response.Choices {
+			choice := &response.Choices[choiceIdx]
+			if choice.FinishReason != nil && *choice.FinishReason != "" {
+				hasUpstreamFinish = true
+				if upstreamNonStopReason == "" {
+					upstreamNonStopReason = *choice.FinishReason
+				}
+				choice.FinishReason = nil
+			}
+			if len(choice.Delta.ToolCalls) > 0 {
+				sawToolCall = true
+			}
+			if choice.Delta.GetContentString() != "" || choice.Delta.GetReasoningContent() != "" || len(choice.Delta.ToolCalls) > 0 {
+				hasDelta = true
+			}
+		}
 		if response.IsToolCall() {
+			sawToolCall = true
 			finishReason = constant.FinishReasonToolCalls
 			if info.RelayFormat == types.RelayFormatClaude {
 				for choiceIdx := range response.Choices {
@@ -300,13 +491,21 @@ func GeminiChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *
 			}
 		}
 
-		err := handleStream(c, info, response)
-		if err != nil {
-			logger.LogError(c, err.Error())
+		if hasDelta && !finishEmitted {
+			err := handleStream(c, info, response)
+			if err != nil {
+				logger.LogError(c, err.Error())
+			}
 		}
-		if isStop {
+		if upstreamNonStopReason != "" {
+			finishReason = upstreamNonStopReason
+		} else if sawToolCall {
+			finishReason = constant.FinishReasonToolCalls
+		}
+		if hasUpstreamFinish && !finishEmitted {
 			if info.RelayFormat != types.RelayFormatClaude {
 				_ = handleStream(c, info, helper.GenerateStopResponse(id, createAt, info.UpstreamModelName, finishReason))
+				finishEmitted = true
 			}
 		}
 		return true
@@ -315,11 +514,15 @@ func GeminiChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *
 	if err != nil {
 		return usage, err
 	}
+	if info.RelayFormat != types.RelayFormatClaude && info.SendResponseCount > 0 && !finishEmitted && info.StreamStatus.IsNormalEnd() && c.Request.Context().Err() == nil {
+		_ = handleStream(c, info, helper.GenerateStopResponse(id, createAt, info.UpstreamModelName, finishReason))
+	}
 
-	response := helper.GenerateFinalUsageResponse(id, createAt, info.UpstreamModelName, *usage)
+	clientUsage := details.clientUsage(usage)
+	response := helper.GenerateFinalUsageResponse(id, createAt, info.UpstreamModelName, *clientUsage)
 	if info.RelayFormat == types.RelayFormatClaude && info.ClaudeConvertInfo != nil && !info.ClaudeConvertInfo.Done {
 		response = helper.GenerateStopResponse(id, createAt, info.UpstreamModelName, finishReason)
-		response.Usage = usage
+		response.Usage = clientUsage
 	}
 	handleErr := handleFinalStream(c, info, response)
 	if handleErr != nil {

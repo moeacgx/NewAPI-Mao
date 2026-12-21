@@ -21,14 +21,20 @@ import (
 )
 
 const (
-	NotificationEndpointTypeTelegram     = "telegram"
-	NotificationEventTypeInvoicePending  = "invoice_pending"
-	NotificationEventTypeChannelDisabled = "channel_disabled"
-	NotificationEventTypeChannelEnabled  = "channel_enabled"
-	SystemTaskTypeNotificationDispatch   = "notification_dispatch"
+	NotificationEndpointTypeTelegram           = "telegram"
+	NotificationEventTypeInvoicePending        = "invoice_pending"
+	NotificationEventTypeChannelDisabled       = "channel_disabled"
+	NotificationEventTypeChannelEnabled        = "channel_enabled"
+	NotificationEventTypeChannelSpeedLow       = "channel_speed_low"
+	NotificationEventTypeChannelTTFTSlow       = "channel_ttft_slow"
+	NotificationEventTypeChannelSpeedRecovered = "channel_speed_recovered"
+	SystemTaskTypeNotificationDispatch         = "notification_dispatch"
 
-	NotificationChannelDisabledTemplate = "{{mention}} 渠道「{{channel_name}}」（#{{channel_id}}）已被禁用\n原因：{{reason}}"
-	NotificationChannelEnabledTemplate  = "{{mention}} 渠道「{{channel_name}}」（#{{channel_id}}）已被启用"
+	NotificationChannelDisabledTemplate       = "{{mention}} 渠道「{{channel_name}}」（#{{channel_id}}）已被禁用\n原因：{{reason}}"
+	NotificationChannelEnabledTemplate        = "{{mention}} 渠道「{{channel_name}}」（#{{channel_id}}）已被启用"
+	NotificationChannelSpeedLowTemplate       = "{{mention}} 渠道速度持续偏低\n分组：{{group_name}}\n模型：{{model_name}}\n渠道：{{channel_name}}（#{{channel_id}}）\n输出速度：{{metric_value}} {{metric_unit}}（门槛 {{threshold}} {{metric_unit}}）\n窗口：{{window_seconds}} 秒；持续：{{duration_seconds}} 秒；有效样本：{{effective_samples}}"
+	NotificationChannelTTFTSlowTemplate       = "{{mention}} 渠道首字等待持续过长\n分组：{{group_name}}\n模型：{{model_name}}\n渠道：{{channel_name}}（#{{channel_id}}）\n首字等待：{{metric_value}} 秒（门槛 {{threshold}} 秒）\n窗口：{{window_seconds}} 秒；持续：{{duration_seconds}} 秒；有效样本：{{effective_samples}}"
+	NotificationChannelSpeedRecoveredTemplate = "{{mention}} 渠道速度已恢复\n指标：{{metric_label}}\n分组：{{group_name}}\n模型：{{model_name}}\n渠道：{{channel_name}}（#{{channel_id}}）\n当前值：{{metric_value}} {{metric_unit}}；原门槛：{{threshold}} {{metric_unit}}\n窗口：{{window_seconds}} 秒；有效样本：{{effective_samples}}"
 
 	NotificationDeliveryPending  = "pending"
 	NotificationDeliveryClaimed  = "claimed"
@@ -118,6 +124,7 @@ type NotificationTaskFilterConfig struct {
 }
 
 type NotificationTask struct {
+	Revision           int64  `json:"revision" gorm:"not null;default:0"`
 	Id                 int    `json:"id" gorm:"primaryKey"`
 	Name               string `json:"name" gorm:"type:varchar(128);not null"`
 	EventType          string `json:"event_type" gorm:"type:varchar(64);not null;index"`
@@ -129,6 +136,32 @@ type NotificationTask struct {
 	CreatedAt          int64  `json:"created_at" gorm:"index"`
 	UpdatedAt          int64  `json:"updated_at"`
 }
+
+type NotificationTaskEvent struct {
+	EffectiveAt        int64  `json:"-" gorm:"not null;default:0"`
+	ActiveAfterEventId int    `json:"-" gorm:"not null;default:0"`
+	TaskRevision       int64  `json:"-" gorm:"->;-:migration"`
+	Id                 int    `json:"id" gorm:"primaryKey"`
+	TaskId             int    `json:"task_id" gorm:"not null;uniqueIndex:idx_notification_task_event_type,priority:1;index"`
+	EventType          string `json:"event_type" gorm:"type:varchar(64);not null;uniqueIndex:idx_notification_task_event_type,priority:2;index"`
+	Template           string `json:"template" gorm:"type:text;not null"`
+	FilterConfig       string `json:"-" gorm:"type:text"`
+	AlertConfig        string `json:"-" gorm:"type:text"`
+	SortOrder          int    `json:"sort_order" gorm:"not null;default:0"`
+	CreatedAt          int64  `json:"created_at" gorm:"index"`
+	UpdatedAt          int64  `json:"updated_at"`
+}
+
+type NotificationSpeedAlertConfig struct {
+	OutputSpeedBelow float64 `json:"output_speed_below"`
+	TTFTAboveSeconds float64 `json:"ttft_above_seconds"`
+	WindowMinutes    int     `json:"window_minutes,omitempty"`
+	SustainMinutes   int     `json:"sustain_minutes,omitempty"`
+	MinimumSamples   int     `json:"minimum_samples,omitempty"`
+	CooldownMinutes  int     `json:"cooldown_minutes,omitempty"`
+}
+
+func (NotificationTaskEvent) TableName() string { return "notification_task_events" }
 
 type NotificationTarget struct {
 	Id            int    `json:"id" gorm:"primaryKey"`
@@ -142,11 +175,12 @@ type NotificationTarget struct {
 }
 
 type NotificationEvent struct {
-	Id        int    `json:"id" gorm:"primaryKey"`
-	EventType string `json:"event_type" gorm:"type:varchar(64);not null;uniqueIndex:idx_notification_event,priority:1;index"`
-	EventKey  string `json:"event_key" gorm:"type:varchar(255);not null;uniqueIndex:idx_notification_event,priority:2"`
-	Payload   string `json:"-" gorm:"type:text;not null"`
-	CreatedAt int64  `json:"created_at" gorm:"index"`
+	Id          int    `json:"id" gorm:"primaryKey"`
+	EventType   string `json:"event_type" gorm:"type:varchar(64);not null;uniqueIndex:idx_notification_event,priority:1;index"`
+	EventKey    string `json:"event_key" gorm:"type:varchar(255);not null;uniqueIndex:idx_notification_event,priority:2"`
+	TaskScopeId int    `json:"-" gorm:"not null;default:0;index"`
+	Payload     string `json:"-" gorm:"type:text;not null"`
+	CreatedAt   int64  `json:"created_at" gorm:"index"`
 }
 
 // NotificationEventReceipt 保存不可逆事件哈希和插入所有权，按有限窗口去重。
@@ -158,6 +192,7 @@ type NotificationEventReceipt struct {
 }
 
 type NotificationDelivery struct {
+	SpeedCycle    string `json:"-" gorm:"size:64;index"`
 	Id            int    `json:"id" gorm:"primaryKey"`
 	EventId       int    `json:"event_id" gorm:"not null;uniqueIndex:idx_notification_delivery,priority:1;index"`
 	TaskId        int    `json:"task_id" gorm:"not null;uniqueIndex:idx_notification_delivery,priority:2;index"`
@@ -172,11 +207,12 @@ type NotificationDelivery struct {
 }
 
 type NotificationDeliveryWork struct {
-	Delivery NotificationDelivery
-	Event    NotificationEvent
-	Task     NotificationTask
-	Target   NotificationTarget
-	Bot      NotificationBot
+	Delivery  NotificationDelivery
+	Event     NotificationEvent
+	Task      NotificationTask
+	TaskEvent NotificationTaskEvent
+	Target    NotificationTarget
+	Bot       NotificationBot
 }
 
 func nowUnix() int64 { return time.Now().Unix() }
@@ -437,6 +473,17 @@ func UpdateNotificationBot(bot *NotificationBot, token *string) error {
 		if err := tx.Model(&NotificationBot{}).Where("id = ?", bot.Id).Updates(updates).Error; err != nil {
 			return err
 		}
+		if (!bot.Enabled || token != nil) && tx.Migrator().HasTable(&ChannelSpeedMonitorAlertState{}) {
+			var ids []int
+			if err := tx.Model(&NotificationTask{}).Where("bot_id = ?", bot.Id).Pluck("id", &ids).Error; err != nil {
+				return err
+			}
+			for _, id := range ids {
+				if err := InvalidateSpeedTaskTx(tx, id); err != nil {
+					return err
+				}
+			}
+		}
 		if !bot.Enabled {
 			return cancelNotificationBotDeliveriesTx(tx, bot.Id)
 		}
@@ -584,7 +631,16 @@ func CreateNotificationTask(task *NotificationTask) error {
 		}
 		task.ActiveAfterEventId = latest.Id
 		task.CreatedAt, task.UpdatedAt = nowUnix(), nowUnix()
-		return tx.Create(task).Error
+		if err := tx.Create(task).Error; err != nil {
+			return err
+		}
+		if tx.Migrator().HasTable(&NotificationTaskEvent{}) {
+			_, err := ReplaceNotificationTaskEventsTx(tx, task.Id, []NotificationTaskEvent{{
+				EventType: task.EventType, Template: task.Template, FilterConfig: task.FilterConfig,
+			}})
+			return err
+		}
+		return nil
 	})
 }
 
@@ -592,6 +648,239 @@ func ListNotificationTasks() ([]NotificationTask, error) {
 	var tasks []NotificationTask
 	err := DB.Order("id asc").Find(&tasks).Error
 	return tasks, err
+}
+
+func ListNotificationTaskEventsByTaskIDs(taskIDs []int) (map[int][]NotificationTaskEvent, error) {
+	result := make(map[int][]NotificationTaskEvent, len(taskIDs))
+	if !DB.Migrator().HasTable(&NotificationTaskEvent{}) {
+		return result, nil
+	}
+	if len(taskIDs) == 0 {
+		return result, nil
+	}
+	var events []NotificationTaskEvent
+	if err := DB.Where("task_id IN ?", taskIDs).Order("task_id ASC").Order("sort_order ASC").Order("id ASC").Find(&events).Error; err != nil {
+		return nil, err
+	}
+	for _, event := range events {
+		result[event.TaskId] = append(result[event.TaskId], event)
+	}
+	return result, nil
+}
+
+func ListEnabledNotificationTaskIDsForEvent(eventType string) ([]int, error) {
+	if strings.TrimSpace(eventType) == "" || DB == nil || !DB.Migrator().HasTable(&NotificationTaskEvent{}) {
+		return []int{}, nil
+	}
+	var rows []struct {
+		TaskId int `gorm:"column:task_id"`
+	}
+	if err := DB.Table("notification_task_events AS subscribed").
+		Distinct("subscribed.task_id").
+		Select("subscribed.task_id").
+		Joins("JOIN notification_tasks AS task ON task.id = subscribed.task_id").
+		Joins("JOIN notification_bots AS bot ON bot.id = task.bot_id").
+		Joins("JOIN notification_targets AS target ON target.task_id = task.id AND target.enabled = ?", true).
+		Where("subscribed.event_type = ? AND task.enabled = ? AND bot.enabled = ?", eventType, true, true).
+		Order("subscribed.task_id ASC").Scan(&rows).Error; err != nil {
+		return nil, err
+	}
+	ids := make([]int, 0, len(rows))
+	for _, row := range rows {
+		ids = append(ids, row.TaskId)
+	}
+	return ids, nil
+}
+
+func ListEnabledNotificationTaskEventsForEvent(eventType string) ([]NotificationTaskEvent, error) {
+	if strings.TrimSpace(eventType) == "" || DB == nil || !DB.Migrator().HasTable(&NotificationTaskEvent{}) {
+		return []NotificationTaskEvent{}, nil
+	}
+	taskIDs, err := ListEnabledNotificationTaskIDsForEvent(eventType)
+	if err != nil || len(taskIDs) == 0 {
+		return []NotificationTaskEvent{}, err
+	}
+	var rows []NotificationTaskEvent
+	err = DB.Table("notification_task_events AS e").Select("e.*, t.revision AS task_revision").Joins("JOIN notification_tasks AS t ON t.id=e.task_id").Where("e.task_id IN ? AND e.event_type = ? AND t.enabled = ?", taskIDs, eventType, true).Order("e.task_id ASC").Scan(&rows).Error
+	return rows, err
+}
+
+// ReplaceNotificationTaskEventsTx synchronizes one rule's event subscriptions,
+// preserving delivery history while cancelling only work for removed events.
+func ReplaceNotificationTaskEventsTx(tx *gorm.DB, taskID int, events []NotificationTaskEvent) (bool, error) {
+	if tx == nil || taskID <= 0 || len(events) == 0 {
+		return false, errors.New("notification task events are required")
+	}
+	if !tx.Migrator().HasTable(&NotificationTaskEvent{}) {
+		if len(events) != 1 {
+			return false, errors.New("multiple notification events require notification event migrations")
+		}
+		var current NotificationTask
+		if err := tx.Select("event_type").First(&current, taskID).Error; err != nil {
+			return false, err
+		}
+		if current.EventType != strings.TrimSpace(events[0].EventType) {
+			if err := CancelNotificationTaskDeliveriesTx(tx, taskID, "notification task event type changed"); err != nil {
+				return false, err
+			}
+		}
+		return false, nil
+	}
+	var current []NotificationTaskEvent
+	if err := tx.Where("task_id = ?", taskID).Order("sort_order ASC").Order("id ASC").Find(&current).Error; err != nil {
+		return false, err
+	}
+	currentByType := make(map[string]NotificationTaskEvent, len(current))
+	for _, event := range current {
+		currentByType[event.EventType] = event
+	}
+	wanted := make(map[string]struct{}, len(events))
+	added := false
+	now := nowUnix()
+	for index := range events {
+		event := &events[index]
+		event.EventType = strings.TrimSpace(event.EventType)
+		if event.EventType == "" {
+			return false, errors.New("notification event type is required")
+		}
+		if _, exists := wanted[event.EventType]; exists {
+			return false, errors.New("notification event type is duplicated")
+		}
+		wanted[event.EventType] = struct{}{}
+		event.TaskId = taskID
+		event.SortOrder = index
+		event.UpdatedAt = now
+		if previous, exists := currentByType[event.EventType]; exists {
+			event.Id = previous.Id
+			event.CreatedAt = previous.CreatedAt
+			if err := tx.Model(&NotificationTaskEvent{}).Where("id = ?", previous.Id).Updates(map[string]any{
+				"template": event.Template, "filter_config": event.FilterConfig, "alert_config": event.AlertConfig, "sort_order": index, "updated_at": now,
+			}).Error; err != nil {
+				return false, err
+			}
+			continue
+		}
+		added = true
+		event.EffectiveAt = now
+		if event.EventType == NotificationEventTypeTicketUserMessage {
+			var latest NotificationEvent
+			if err := tx.Order("id desc").Limit(1).Find(&latest).Error; err != nil {
+				return false, err
+			}
+			event.ActiveAfterEventId = latest.Id
+		}
+		event.CreatedAt = now
+		if err := tx.Create(event).Error; err != nil {
+			return false, err
+		}
+	}
+	removed := make([]string, 0)
+	for _, event := range current {
+		if _, exists := wanted[event.EventType]; !exists {
+			removed = append(removed, event.EventType)
+		}
+	}
+	_, hadRecovery := currentByType[NotificationEventTypeChannelSpeedRecovered]
+	_, wantsRecovery := wanted[NotificationEventTypeChannelSpeedRecovered]
+	if hadRecovery != wantsRecovery {
+		if err := DeleteChannelSpeedMonitorAlertStatesForTaskTx(tx, taskID); err != nil {
+			return false, err
+		}
+	}
+	if len(removed) == 0 {
+		return added, nil
+	}
+	if err := CancelNotificationTaskEventDeliveriesTx(tx, taskID, removed, "notification task event unsubscribed"); err != nil {
+		return false, err
+	}
+	if err := tx.Where("task_id = ? AND event_type IN ?", taskID, removed).Delete(&NotificationTaskEvent{}).Error; err != nil {
+		return false, err
+	}
+	for _, eventType := range removed {
+		if eventType == NotificationEventTypeTicketUserMessage {
+			if err := ClearTicketNotificationTaskMessagesTx(tx, taskID); err != nil {
+				return false, err
+			}
+		}
+		if eventType == NotificationEventTypeChannelSpeedLow || eventType == NotificationEventTypeChannelTTFTSlow {
+			metric := ChannelSpeedMetricOutput
+			if eventType == NotificationEventTypeChannelTTFTSlow {
+				metric = ChannelSpeedMetricTTFT
+			}
+			if err := DeleteChannelSpeedMonitorAlertStatesForTaskMetricTx(tx, taskID, metric); err != nil {
+				return false, err
+			}
+		}
+	}
+	return added, nil
+}
+
+func CancelNotificationTaskEventDeliveriesTx(tx *gorm.DB, taskID int, eventTypes []string, reason string) error {
+	if tx == nil || taskID <= 0 || len(eventTypes) == 0 {
+		return errors.New("invalid notification event delivery cancellation")
+	}
+	return tx.Model(&NotificationDelivery{}).
+		Where("task_id = ? AND event_id IN (?) AND status IN ?", taskID,
+			tx.Model(&NotificationEvent{}).Select("id").Where("event_type IN ?", eventTypes),
+			[]string{NotificationDeliveryPending, NotificationDeliveryRetrying, NotificationDeliveryClaimed}).
+		Updates(map[string]any{
+			"status": NotificationDeliveryCanceled, "last_error": truncateNotificationError(reason), "updated_at": nowUnix(),
+		}).Error
+}
+
+// MigrateNotificationTaskEvents projects every existing single-event task into
+// its event table. The unique key makes this safe to repeat on all supported DBs.
+func MigrateNotificationTaskEvents() error {
+	if DB == nil || !DB.Migrator().HasTable(&NotificationTaskEvent{}) {
+		return nil
+	}
+	return DB.Transaction(func(tx *gorm.DB) error {
+		if err := LockNotificationSequenceTx(tx); err != nil {
+			return err
+		}
+		var tasks []NotificationTask
+		if err := tx.Select("id", "event_type", "template", "filter_config", "created_at", "updated_at").Order("id ASC").Find(&tasks).Error; err != nil {
+			return err
+		}
+		if len(tasks) == 0 {
+			return nil
+		}
+		if err := tx.Model(&NotificationTaskEvent{}).Where("effective_at = 0").UpdateColumn("effective_at", nowUnix()).Error; err != nil {
+			return err
+		}
+		var existing []NotificationTaskEvent
+		if err := tx.Select("task_id", "event_type").Find(&existing).Error; err != nil {
+			return err
+		}
+		seen := make(map[string]struct{}, len(existing))
+		for _, event := range existing {
+			seen[fmt.Sprintf("%d\x00%s", event.TaskId, event.EventType)] = struct{}{}
+		}
+		rows := make([]NotificationTaskEvent, 0, len(tasks))
+		for _, task := range tasks {
+			if task.Id <= 0 || strings.TrimSpace(task.EventType) == "" {
+				continue
+			}
+			key := fmt.Sprintf("%d\x00%s", task.Id, task.EventType)
+			if _, exists := seen[key]; exists {
+				continue
+			}
+			createdAt := task.CreatedAt
+			if createdAt <= 0 {
+				createdAt = nowUnix()
+			}
+			rows = append(rows, NotificationTaskEvent{EffectiveAt: nowUnix(),
+				TaskId: task.Id, EventType: task.EventType,
+				Template:     NormalizeNotificationTaskTemplate(task.EventType, task.Template),
+				FilterConfig: task.FilterConfig, CreatedAt: createdAt,
+				UpdatedAt: task.UpdatedAt,
+			})
+		}
+		if len(rows) == 0 {
+			return nil
+		}
+		return tx.Clauses(clause.OnConflict{DoNothing: true}).CreateInBatches(&rows, 100).Error
+	})
 }
 
 func NotificationTaskLastTriggeredAt() (map[int]int64, error) {
@@ -659,7 +948,35 @@ func UpdateNotificationTask(task *NotificationTask) error {
 			"enabled":    task.Enabled,
 			"updated_at": nowUnix(),
 		}
-		if task.Enabled && (!current.Enabled || eventTypeChanged) {
+		var currentEvents []NotificationTaskEvent
+		hasTaskEventTable := tx.Migrator().HasTable(&NotificationTaskEvent{})
+		if hasTaskEventTable {
+			if err := tx.Where("task_id = ?", task.Id).Order("sort_order ASC").Order("id ASC").Find(&currentEvents).Error; err != nil {
+				return err
+			}
+		}
+		events := make([]NotificationTaskEvent, 0, len(currentEvents)+1)
+		primaryFound := false
+		for _, event := range currentEvents {
+			if eventTypeChanged && event.EventType == current.EventType {
+				continue
+			}
+			if event.EventType == eventType {
+				event.Template, event.FilterConfig = task.Template, task.FilterConfig
+				primaryFound = true
+			}
+			events = append(events, event)
+		}
+		if !primaryFound {
+			events = append([]NotificationTaskEvent{{EventType: eventType, Template: task.Template, FilterConfig: task.FilterConfig}}, events...)
+		}
+		if _, err := ReplaceNotificationTaskEventsTx(tx, task.Id, events); err != nil {
+			return err
+		}
+		if err := InvalidateSpeedTaskTx(tx, task.Id); err != nil {
+			return err
+		}
+		if task.Enabled && !current.Enabled {
 			var latest NotificationEvent
 			if err := tx.Order("id desc").First(&latest).Error; err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 				return err
@@ -670,10 +987,10 @@ func UpdateNotificationTask(task *NotificationTask) error {
 			return err
 		}
 		if !task.Enabled {
-			return CancelNotificationTaskDeliveriesTx(tx, task.Id, "notification task disabled")
-		}
-		if eventTypeChanged {
-			return CancelNotificationTaskDeliveriesTx(tx, task.Id, "notification task event type changed")
+			if err := CancelNotificationTaskDeliveriesTx(tx, task.Id, "notification task disabled"); err != nil {
+				return err
+			}
+			return DeleteChannelSpeedMonitorAlertStatesForTaskTx(tx, task.Id)
 		}
 		return nil
 	})
@@ -703,6 +1020,14 @@ func DeleteNotificationTask(id int) error {
 		if err := tx.Where("task_id = ?", id).Delete(&NotificationTarget{}).Error; err != nil {
 			return err
 		}
+		if tx.Migrator().HasTable(&NotificationTaskEvent{}) {
+			if err := tx.Where("task_id = ?", id).Delete(&NotificationTaskEvent{}).Error; err != nil {
+				return err
+			}
+		}
+		if err := DeleteChannelSpeedMonitorAlertStatesForTaskTx(tx, id); err != nil {
+			return err
+		}
 		return tx.Delete(&NotificationTask{}, id).Error
 	})
 }
@@ -716,21 +1041,41 @@ func SetNotificationTaskEnabled(id int, enabled bool) error {
 		if err := LockNotificationSequenceTx(tx); err != nil {
 			return err
 		}
-		updates := map[string]interface{}{"enabled": enabled, "updated_at": nowUnix()}
+		var current NotificationTask
+		if err := tx.Select("id", "enabled").Where("id = ?", id).Take(&current).Error; err != nil {
+			return err
+		}
+		if current.Enabled == enabled {
+			return nil
+		}
+		now := nowUnix()
+		updates := map[string]interface{}{"enabled": enabled, "updated_at": now, "revision": gorm.Expr("revision + 1")}
 		if enabled {
 			var latest NotificationEvent
 			if err := tx.Order("id desc").First(&latest).Error; err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 				return err
 			}
 			updates["active_after_event_id"] = latest.Id
+			if tx.Migrator().HasTable(&NotificationTaskEvent{}) {
+				if err := tx.Model(&NotificationTaskEvent{}).
+					Where("task_id = ? AND event_type IN ?", id, []string{NotificationEventTypeChannelSpeedLow, NotificationEventTypeChannelTTFTSlow}).
+					Update("effective_at", now).Error; err != nil {
+					return err
+				}
+			}
 		}
 		if err := tx.Model(&NotificationTask{}).Where("id = ?", id).Updates(updates).Error; err != nil {
 			return err
 		}
-		if !enabled {
-			return CancelNotificationTaskDeliveriesTx(tx, id, "notification task disabled")
+		if err := CancelNotificationTaskEventDeliveriesTx(tx, id, []string{NotificationEventTypeChannelSpeedLow, NotificationEventTypeChannelTTFTSlow, NotificationEventTypeChannelSpeedRecovered}, "notification task state changed"); err != nil {
+			return err
 		}
-		return nil
+		if !enabled {
+			if err := CancelNotificationTaskDeliveriesTx(tx, id, "notification task disabled"); err != nil {
+				return err
+			}
+		}
+		return DeleteChannelSpeedMonitorAlertStatesForTaskTx(tx, id)
 	})
 }
 
@@ -744,6 +1089,9 @@ func CreateNotificationTarget(target *NotificationTarget) error {
 		}
 		now := nowUnix()
 		target.CreatedAt, target.UpdatedAt = now, now
+		if err := InvalidateSpeedTaskTx(tx, target.TaskId); err != nil {
+			return err
+		}
 		return tx.Create(target).Error
 	})
 }
@@ -767,7 +1115,10 @@ func UpdateNotificationTarget(target *NotificationTarget) error {
 			return err
 		}
 		var existing NotificationTarget
-		if err := tx.Select("id").First(&existing, target.Id).Error; err != nil {
+		if err := tx.Select("id", "task_id").First(&existing, target.Id).Error; err != nil {
+			return err
+		}
+		if err := InvalidateSpeedTaskTx(tx, existing.TaskId); err != nil {
 			return err
 		}
 		result := tx.Model(&NotificationTarget{}).Where("id = ?", target.Id).Updates(map[string]interface{}{
@@ -798,6 +1149,13 @@ func DeleteNotificationTarget(id int) error {
 		}
 		if active > 0 {
 			return errors.New("notification target still has active deliveries")
+		}
+		var target NotificationTarget
+		if err := tx.First(&target, id).Error; err != nil {
+			return err
+		}
+		if err := InvalidateSpeedTaskTx(tx, target.TaskId); err != nil {
+			return err
 		}
 		result := tx.Delete(&NotificationTarget{}, id)
 		if result.Error != nil {
@@ -834,6 +1192,16 @@ func EnqueueNotificationEventTx(tx *gorm.DB, eventType, eventKey string, payload
 // EnqueueNotificationEventTxWithResult 返回首次入队、重复或无订阅者状态，供宿主 API 使用。
 func EnqueueNotificationEventTxWithResult(tx *gorm.DB, eventType, eventKey string, payload map[string]any) (NotificationEnqueueResult, error) {
 	return enqueueNotificationEventTx(tx, eventType, eventKey, payload)
+}
+
+// EnqueueNotificationEventTxForTaskWithResult targets one already-subscribed
+// rule. It is used for recovery notices, which must return only to the task
+// whose alert was opened.
+func EnqueueNotificationEventTxForTaskWithResult(tx *gorm.DB, taskID int, eventType, eventKey string, payload map[string]any) (NotificationEnqueueResult, error) {
+	if taskID <= 0 {
+		return NotificationEnqueueResult{}, errors.New("notification task scope is invalid")
+	}
+	return enqueueNotificationEventTxForTask(tx, taskID, eventType, eventKey, payload)
 }
 
 func cleanupExpiredNotificationReceiptsTx(tx *gorm.DB, currentDedupeKey string, now int64) error {
@@ -914,6 +1282,10 @@ func claimNotificationReceiptTx(tx *gorm.DB, dedupeKey string, now int64) (bool,
 }
 
 func enqueueNotificationEventTx(tx *gorm.DB, eventType, eventKey string, payload map[string]any) (NotificationEnqueueResult, error) {
+	return enqueueNotificationEventTxForTask(tx, 0, eventType, eventKey, payload)
+}
+
+func enqueueNotificationEventTxForTask(tx *gorm.DB, taskScopeID int, eventType, eventKey string, payload map[string]any) (NotificationEnqueueResult, error) {
 	if tx == nil {
 		return NotificationEnqueueResult{}, errors.New("notification transaction is nil")
 	}
@@ -960,7 +1332,7 @@ func enqueueNotificationEventTx(tx *gorm.DB, eventType, eventKey string, payload
 	if err != nil {
 		return NotificationEnqueueResult{}, fmt.Errorf("marshal notification event: %w", err)
 	}
-	event := NotificationEvent{EventType: eventType, EventKey: eventKey, Payload: string(data), CreatedAt: now}
+	event := NotificationEvent{EventType: eventType, EventKey: eventKey, TaskScopeId: taskScopeID, Payload: string(data), CreatedAt: now}
 	if err := tx.Create(&event).Error; err != nil {
 		return NotificationEnqueueResult{}, err
 	}
@@ -971,14 +1343,24 @@ func enqueueNotificationEventTx(tx *gorm.DB, eventType, eventKey string, payload
 		MentionUserId string `gorm:"column:mention_user_id"`
 		MentionName   string `gorm:"column:mention_name"`
 		FilterConfig  string `gorm:"column:filter_config"`
+		Template      string `gorm:"column:template"`
 	}
 	var subscribers []notificationSubscriber
-	if err := tx.Table("notification_targets AS target").
-		Select("target.id AS target_id, target.task_id, target.chat_id, target.mention_user_id, target.mention_name, task.filter_config").
+	subscriberQuery := tx.Table("notification_targets AS target").
 		Joins("JOIN notification_tasks AS task ON task.id = target.task_id").
-		Joins("JOIN notification_bots AS bot ON bot.id = task.bot_id").
-		Where("task.enabled = ? AND target.enabled = ? AND bot.enabled = ? AND task.event_type = ? AND task.active_after_event_id < ?", true, true, true, eventType, event.Id).
-		Find(&subscribers).Error; err != nil {
+		Joins("JOIN notification_bots AS bot ON bot.id = task.bot_id")
+	if tx.Migrator().HasTable(&NotificationTaskEvent{}) {
+		subscriberQuery = subscriberQuery.Select("target.id AS target_id, target.task_id, target.chat_id, target.mention_user_id, target.mention_name, subscribed.filter_config, subscribed.template").
+			Joins("JOIN notification_task_events AS subscribed ON subscribed.task_id = task.id").
+			Where("task.enabled = ? AND target.enabled = ? AND bot.enabled = ? AND subscribed.event_type = ? AND task.active_after_event_id < ?", true, true, true, eventType, event.Id)
+	} else {
+		subscriberQuery = subscriberQuery.Select("target.id AS target_id, target.task_id, target.chat_id, target.mention_user_id, target.mention_name, task.filter_config, task.template").
+			Where("task.enabled = ? AND target.enabled = ? AND bot.enabled = ? AND task.event_type = ? AND task.active_after_event_id < ?", true, true, true, eventType, event.Id)
+	}
+	if taskScopeID > 0 {
+		subscriberQuery = subscriberQuery.Where("task.id = ?", taskScopeID)
+	}
+	if err := subscriberQuery.Find(&subscribers).Error; err != nil {
 		return NotificationEnqueueResult{}, err
 	}
 	filtered := subscribers[:0]
@@ -1004,7 +1386,18 @@ func enqueueNotificationEventTx(tx *gorm.DB, eventType, eventKey string, payload
 	}
 	deliveryCount := 0
 	for _, subscriber := range filtered {
+		cycle, _ := payload["speed_cycle"].(string)
+		if taskScopeID == 0 {
+			cycle = ""
+		}
+		if eventType == NotificationEventTypeChannelSpeedRecovered {
+			confirmed, _ := payload["speed_confirmed"].(string)
+			if !speedConfirmed(confirmed, subscriber.TargetId) {
+				continue
+			}
+		}
 		delivery := NotificationDelivery{EventId: event.Id, TaskId: subscriber.TaskId, TargetId: subscriber.TargetId, Status: NotificationDeliveryPending, NextAttemptAt: now, CreatedAt: now, UpdatedAt: now}
+		delivery.SpeedCycle = cycle
 		if err := tx.Create(&delivery).Error; err != nil {
 			return NotificationEnqueueResult{}, err
 		}
@@ -1102,6 +1495,17 @@ func ClaimNotificationDeliveries(limit int, now int64, leaseSeconds int64) ([]No
 			loadErr = DB.First(&work.Task, work.Delivery.TaskId).Error
 		}
 		if loadErr == nil {
+			if !DB.Migrator().HasTable(&NotificationTaskEvent{}) && work.Task.EventType == work.Event.EventType {
+				work.TaskEvent = NotificationTaskEvent{TaskId: work.Task.Id, EventType: work.Task.EventType, Template: work.Task.Template, FilterConfig: work.Task.FilterConfig}
+			} else {
+				loadErr = DB.Where("task_id = ? AND event_type = ?", work.Task.Id, work.Event.EventType).First(&work.TaskEvent).Error
+				if errors.Is(loadErr, gorm.ErrRecordNotFound) && work.Task.EventType == work.Event.EventType {
+					work.TaskEvent = NotificationTaskEvent{TaskId: work.Task.Id, EventType: work.Task.EventType, Template: work.Task.Template, FilterConfig: work.Task.FilterConfig}
+					loadErr = nil
+				}
+			}
+		}
+		if loadErr == nil {
 			loadErr = DB.First(&work.Target, work.Delivery.TargetId).Error
 		}
 		if loadErr == nil {
@@ -1126,12 +1530,20 @@ func notificationDeliveryStateError(id int) error {
 	return fmt.Errorf("%w: delivery %d", ErrNotificationDeliveryState, id)
 }
 
-func MarkNotificationDeliverySending(id int, startedAt int64) (int, error) {
+func MarkNotificationDeliverySending(id int, startedAt int64, snapshot ...NotificationDeliveryWork) (int, error) {
 	if startedAt <= 0 {
 		startedAt = nowUnix()
 	}
 	attemptCount := 0
 	err := DB.Transaction(func(tx *gorm.DB) error {
+		if len(snapshot) > 0 && snapshot[0].Event.TaskScopeId > 0 {
+			if err := LockNotificationSequenceTx(tx); err != nil {
+				return err
+			}
+			if err := validateSpeedDeliveryTx(tx, snapshot[0]); err != nil {
+				return err
+			}
+		}
 		result := tx.Model(&NotificationDelivery{}).Where("id = ? AND status = ?", id, NotificationDeliveryClaimed).
 			Updates(map[string]interface{}{
 				"status":        NotificationDeliverySending,
@@ -1178,28 +1590,60 @@ func MarkNotificationDeliveryRetry(id int, nextAttemptAt int64, lastError string
 	if nextAttemptAt <= 0 {
 		nextAttemptAt = nowUnix() + 60
 	}
-	result := DB.Model(&NotificationDelivery{}).Where("id = ? AND status = ?", id, NotificationDeliverySending).
-		Updates(map[string]interface{}{
-			"status":          NotificationDeliveryRetrying,
-			"next_attempt_at": nextAttemptAt,
-			"updated_at":      nowUnix(),
-			"last_error":      truncateNotificationError(lastError),
-		})
-	if result.Error != nil {
-		return result.Error
-	}
-	if result.RowsAffected != 1 {
-		return notificationDeliveryStateError(id)
-	}
-	return nil
+	return DB.Transaction(func(tx *gorm.DB) error {
+		if err := LockNotificationSequenceTx(tx); err != nil {
+			return err
+		}
+		var d NotificationDelivery
+		if err := tx.Where("id=? AND status=?", id, NotificationDeliverySending).Take(&d).Error; err != nil {
+			return err
+		}
+		status := NotificationDeliveryRetrying
+		if d.SpeedCycle != "" {
+			var e NotificationEvent
+			if err := tx.First(&e, d.EventId).Error; err != nil {
+				return err
+			}
+			var count int64
+			if err := tx.Model(&ChannelSpeedMonitorAlertState{}).Where("cycle=? AND alert_active=?", d.SpeedCycle, e.EventType != NotificationEventTypeChannelSpeedRecovered).Count(&count).Error; err != nil {
+				return err
+			}
+			if count == 0 {
+				status = NotificationDeliveryCanceled
+			}
+		}
+		result := tx.Model(&NotificationDelivery{}).Where("id=? AND status=?", id, NotificationDeliverySending).Updates(map[string]any{"status": status, "next_attempt_at": nextAttemptAt, "updated_at": nowUnix(), "last_error": truncateNotificationError(lastError)})
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return notificationDeliveryStateError(id)
+		}
+		return nil
+	})
 }
 
 func markNotificationDeliveryTerminal(id int, fromStatuses []string, status string, updates map[string]interface{}) error {
 	taskID := 0
 	if err := DB.Transaction(func(tx *gorm.DB) error {
 		var delivery NotificationDelivery
-		if err := tx.Select("task_id").First(&delivery, id).Error; err != nil {
+		if err := tx.Select("task_id", "speed_cycle", "target_id", "event_id").First(&delivery, id).Error; err != nil {
 			return err
+		}
+		if delivery.SpeedCycle != "" && status == NotificationDeliverySuccess {
+			if err := LockNotificationSequenceTx(tx); err != nil {
+				return err
+			}
+			var state ChannelSpeedMonitorAlertState
+			err := lockForUpdate(tx).Where("cycle=?", delivery.SpeedCycle).Take(&state).Error
+			if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+				return err
+			}
+			if err == nil && !speedConfirmed(state.Confirmed, delivery.TargetId) {
+				if err := tx.Model(&state).UpdateColumn("confirmed", state.Confirmed+fmt.Sprintf(",%d,", delivery.TargetId)).Error; err != nil {
+					return err
+				}
+			}
 		}
 		updates["status"] = status
 		result := tx.Model(&NotificationDelivery{}).Where("id = ? AND status IN ?", id, fromStatuses).Updates(updates)

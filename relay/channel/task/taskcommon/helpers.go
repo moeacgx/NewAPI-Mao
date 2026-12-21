@@ -3,6 +3,7 @@ package taskcommon
 import (
 	"encoding/base64"
 	"fmt"
+	"strings"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
@@ -17,9 +18,14 @@ func UnmarshalMetadata(metadata map[string]any, target any) error {
 	if metadata == nil {
 		return nil
 	}
-	// Prevent metadata from overriding model fields to avoid billing bypass.
-	delete(metadata, "model")
-	metaBytes, err := common.Marshal(metadata)
+	// JSON 结构体字段匹配忽略大小写，元数据不能覆盖已经授权的模型。
+	filtered := make(map[string]any, len(metadata))
+	for name, value := range metadata {
+		if !strings.EqualFold(name, "model") {
+			filtered[name] = value
+		}
+	}
+	metaBytes, err := common.Marshal(filtered)
 	if err != nil {
 		return fmt.Errorf("marshal metadata failed: %w", err)
 	}

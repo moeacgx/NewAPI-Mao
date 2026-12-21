@@ -3,6 +3,7 @@ package router
 import (
 	"github.com/QuantumNous/new-api/controller"
 	"github.com/QuantumNous/new-api/middleware"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/service/authz"
 	"github.com/gin-gonic/gin"
 )
@@ -16,6 +17,17 @@ func registerFeatureAPIRoutes(apiRouter *gin.RouterGroup) {
 	registerSupplierApplicationRoutes(apiRouter)
 	registerNotificationRoutes(apiRouter)
 	registerChannelAnalyticsRoutes(apiRouter)
+	registerChannelEventFeedRoutes(apiRouter)
+}
+
+func registerChannelEventFeedRoutes(apiRouter *gin.RouterGroup) {
+	feed := apiRouter.Group("/channel-event-feed", middleware.DisableCache())
+	grants := feed.Group("/grants", middleware.RootAuth())
+	grants.GET("", controller.ListChannelEventGrants)
+	grants.POST("", middleware.AnonymousRequestBodyLimit(), controller.CreateChannelEventGrant)
+	grants.PUT("/:id", middleware.AnonymousRequestBodyLimit(), controller.UpdateChannelEventGrant)
+	grants.POST("/:id/rotate-token", controller.RotateChannelEventGrant)
+	grants.POST("/:id/revoke", controller.RevokeChannelEventGrant)
 }
 
 func registerExtensionRoutes(apiRouter *gin.RouterGroup) {
@@ -99,6 +111,7 @@ func registerNotificationRoutes(apiRouter *gin.RouterGroup) {
 
 func registerChannelAnalyticsRoutes(apiRouter *gin.RouterGroup) {
 	analyticsRoute := apiRouter.Group("/channel-analytics")
+	mutationBodyLimit := middleware.AnonymousRequestBodyLimit()
 	analyticsRoute.Use(
 		middleware.AdminAuth(),
 		middleware.RequirePermission(controller.ChannelAnalyticsRequiredPermission()),
@@ -113,5 +126,15 @@ func registerChannelAnalyticsRoutes(apiRouter *gin.RouterGroup) {
 		analyticsRoute.GET("/failures", controller.GetChannelAnalyticsFailures)
 		analyticsRoute.GET("/filters", controller.GetChannelAnalyticsFilters)
 		analyticsRoute.GET("/filters/models", controller.GetChannelAnalyticsFilterModels)
+		analyticsRoute.GET("/speed-monitor/config", controller.GetChannelSpeedMonitorConfig)
+		analyticsRoute.PUT("/speed-monitor/config", middleware.RootAuth(), middleware.AdminRateLimitBypass(middleware.CriticalRateLimit()), mutationBodyLimit, controller.UpdateChannelSpeedMonitorConfig)
+		analyticsRoute.GET("/speed-monitor/options", controller.GetChannelSpeedMonitorOptions)
+		analyticsRoute.GET("/speed-monitor", controller.GetChannelSpeedMonitor)
+		for _, endpoint := range []string{
+			service.ChannelObservabilityModels, service.ChannelObservabilityTrend, service.ChannelObservabilityHealth,
+			service.ChannelObservabilityIssues, service.ChannelObservabilityErrors, service.ChannelObservabilityErrorTrend, service.ChannelObservabilityImpact,
+		} {
+			analyticsRoute.GET("/"+endpoint, controller.ChannelObservabilityHandler(endpoint))
+		}
 	}
 }

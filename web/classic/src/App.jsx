@@ -18,7 +18,13 @@ For commercial licensing, please contact support@quantumnous.com
 */
 
 import React, { lazy, Suspense, useContext, useMemo } from 'react';
-import { Route, Routes, useLocation, useParams } from 'react-router-dom';
+import {
+  Navigate,
+  Route,
+  Routes,
+  useLocation,
+  useParams,
+} from 'react-router-dom';
 import Loading from './components/common/ui/Loading';
 import User from './pages/User';
 import { AuthRedirect, PrivateRoute, AdminRoute, RootRoute } from './helpers';
@@ -66,6 +72,7 @@ const TaskPlugins = lazy(() => import('./pages/TaskPlugins'));
 const MCPManagement = lazy(() => import('./pages/MCPManagement'));
 const Tickets = lazy(() => import('./pages/Tickets'));
 const PromptCenter = lazy(() => import('./pages/PromptCenter'));
+const ConnectionGuide = lazy(() => import('./features/connect-guide'));
 const Dashboard = lazy(() => import('./pages/Dashboard'));
 const About = lazy(() => import('./pages/About'));
 const UserAgreement = lazy(() => import('./pages/UserAgreement'));
@@ -272,6 +279,25 @@ function App() {
           }
         />
         <Route
+          path='/connect/*'
+          element={
+            <Navigate
+              replace
+              to={'/console' + location.pathname + location.search}
+            />
+          }
+        />
+        <Route
+          path='/console/connect/:guide?'
+          element={
+            <PrivateRoute>
+              <Suspense fallback={<Loading />}>
+                <ConnectionGuide />
+              </Suspense>
+            </PrivateRoute>
+          }
+        />
+        <Route
           path='/console/canvas'
           element={
             <PrivateRoute>
@@ -297,11 +323,7 @@ function App() {
         />
         <Route
           path='/console/supplier-applications'
-          element={
-            <PrivateRoute>
-              <SupplierApplication />
-            </PrivateRoute>
-          }
+          element={<SupplierApplication />}
         />
         <Route
           path='/console/supplier-application-management'

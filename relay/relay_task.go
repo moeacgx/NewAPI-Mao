@@ -466,6 +466,9 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (submitResult 
 		if taskErr == nil {
 			upstreamTaskID = pluginResponse.UpstreamTaskID
 			taskData = pluginResponse.TaskData
+			if pluginResponse.Immediate != nil && pluginResponse.Immediate.Status == model.TaskStatusFailure {
+				service.RecordChannelMetricTaskBusinessFailure(c)
+			}
 		}
 		if taskErr != nil {
 			taskErr.NoRetry = true

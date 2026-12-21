@@ -119,7 +119,7 @@ func TestMCPAccountTokenCreateReturnsIDAndKeepsSecretSeparate(t *testing.T) {
 	for _, token := range created {
 		assert.NotContains(t, string(saved), token.Key)
 	}
-	// JWT 后台调用即使伪造 MCP 请求头，也保持原响应且不返回 ID 或密钥。
+	// JWT 后台调用即使伪造 MCP 请求头，也只返回创建 ID，不暴露明文密钥。
 	rawBody, err := common.Marshal(body)
 	require.NoError(t, err)
 	request := httptest.NewRequest(http.MethodPost, "/api/token/", strings.NewReader(string(rawBody)))
@@ -129,7 +129,16 @@ func TestMCPAccountTokenCreateReturnsIDAndKeepsSecretSeparate(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	f.engine.ServeHTTP(recorder, request)
 	require.Equal(t, http.StatusOK, recorder.Code)
-	assert.JSONEq(t, `{"success":true,"message":""}`, recorder.Body.String())
+	var jwtResponse struct {
+		Data struct {
+			ID int `json:"id"`
+		} `json:"data"`
+	}
+	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &jwtResponse))
+	require.Positive(t, jwtResponse.Data.ID)
+	var jwtToken model.Token
+	require.NoError(t, model.DB.First(&jwtToken, jwtResponse.Data.ID).Error)
+	assert.Equal(t, f.user.Id, jwtToken.UserId)
 }
 
 func TestMCPAccountTokenReadThenUpdateNormalizesEmptyCollections(t *testing.T) {

@@ -27,6 +27,7 @@ import HeaderLogo from './HeaderLogo';
 import Navigation from './Navigation';
 import ActionButtons from './ActionButtons';
 import PricingTemplateHeader from './PricingTemplateHeader';
+import { isPublicConsolePath } from './consoleHeaderBehavior';
 
 const HeaderBar = ({
   onMobileMenuToggle,
@@ -81,9 +82,16 @@ const HeaderBar = ({
   );
 
   const isConsoleShellRoute =
-    isConsoleRoute || location.pathname === '/notification-center';
+    isConsoleRoute ||
+    location.pathname.toLowerCase() === '/notification-center';
   const usePricingTemplateHeader =
     location.pathname === '/pricing' || isConsoleShellRoute;
+  // 只有确实会渲染侧栏的路由才显示移动开关：已登录用户，或供货商申请这类
+  // 允许匿名的公开控制台页。其它匿名控制台路由仍由 PrivateRoute 拦截，
+  // 不显示一个打不开任何侧栏的空开关。
+  const hasConsoleSidebar =
+    isConsoleRoute &&
+    (Boolean(userState?.user) || isPublicConsolePath(location.pathname));
 
   if (usePricingTemplateHeader) {
     return (
@@ -113,9 +121,9 @@ const HeaderBar = ({
           logout={logout}
           isConsoleMode={isConsoleShellRoute}
           consoleSidebarToggle={
-            isConsoleShellRoute && isMobile ? (
+            hasConsoleSidebar && isMobile ? (
               <MobileMenuButton
-                isConsoleRoute={isConsoleShellRoute}
+                isConsoleRoute={hasConsoleSidebar}
                 isMobile={isMobile}
                 drawerOpen={drawerOpen}
                 collapsed={collapsed}
@@ -144,7 +152,7 @@ const HeaderBar = ({
         <div className='flex items-center justify-between h-16'>
           <div className='flex items-center'>
             <MobileMenuButton
-              isConsoleRoute={isConsoleRoute}
+              isConsoleRoute={hasConsoleSidebar}
               isMobile={isMobile}
               drawerOpen={drawerOpen}
               collapsed={collapsed}

@@ -158,6 +158,7 @@ func usageFromClaudeBillingUsage(billingUsage *dto.BillingUsage) *dto.Usage {
 	}
 	usage.PromptTokensDetails.CachedTokens = claudeUsage.CacheReadInputTokens
 	usage.SetCacheCreationTokens(claudeUsage.CacheCreationInputTokens)
+	claudeUsage.MergeInputPresenceInto(usage)
 	return usage
 }
 
@@ -174,6 +175,7 @@ func usageFromGeminiBillingUsage(billingUsage *dto.BillingUsage) *dto.Usage {
 	}
 	usage.CompletionTokenDetails.ReasoningTokens = metadata.ThoughtsTokenCount
 	usage.PromptTokensDetails.CachedTokens = metadata.CachedContentTokenCount
+	usage.PromptTokensDetails.HasCachedTokens = metadata.HasCachedContentTokenCount
 
 	for _, detail := range metadata.PromptTokensDetails {
 		addGeminiInputTokenDetail(&usage.PromptTokensDetails, detail)

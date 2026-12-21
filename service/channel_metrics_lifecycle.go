@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"strings"
 	"sync"
@@ -16,6 +17,7 @@ import (
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
+	"github.com/QuantumNous/new-api/setting/model_setting"
 	"github.com/gin-gonic/gin"
 )
 
@@ -25,15 +27,18 @@ const (
 )
 
 type ChannelMetricUsage struct {
-	InputTokensTotal    int64
-	UncachedInputTokens int64
-	OutputTokens        int64
-	CacheReadTokens     int64
-	CacheWriteTokens    int64
-	ChargedQuota        int64
+	InputTokensTotal                                                                                int64
+	UncachedInputTokens                                                                             int64
+	OutputTokens                                                                                    int64
+	CacheReadTokens                                                                                 int64
+	CacheWriteTokens                                                                                int64
+	ChargedQuota                                                                                    int64
+	NonTextOutput                                                                                   bool
+	CacheUsageInput, CacheUsageOutput, CacheUsageWrite, CacheUsagePairedInput, CacheUsagePairedRead int64
+	CacheUsageInputKnown, CacheUsageOutputKnown, CacheUsageWriteKnown, CacheUsagePairKnown          bool
 }
 
-func channelMetricUsageFromDTO(usage *dto.Usage) ChannelMetricUsage {
+func channelMetricUsageFromDTO(usage *dto.Usage, semantic ...string) ChannelMetricUsage {
 	if usage == nil {
 		return ChannelMetricUsage{}
 	}
@@ -55,11 +60,110 @@ func channelMetricUsageFromDTO(usage *dto.Usage) ChannelMetricUsage {
 			cacheWriteTokens = value
 		}
 	}
-	return ChannelMetricUsage{
+	result := ChannelMetricUsage{
 		InputTokensTotal: int64(inputTokens),
 		OutputTokens:     int64(outputTokens),
 		CacheReadTokens:  int64(cacheReadTokens),
 		CacheWriteTokens: int64(cacheWriteTokens),
+		NonTextOutput: usage.CompletionTokenDetails.AudioTokens > 0 || usage.CompletionTokenDetails.ImageTokens > 0 ||
+			(usage.OutputTokensDetails != nil && (usage.OutputTokensDetails.AudioTokens > 0 || usage.OutputTokensDetails.ImageTokens > 0)),
+	}
+	if (usage.HasCompletionTokens || usage.HasOutputTokens || outputTokens != 0) && outputTokens >= 0 {
+		result.CacheUsageOutputKnown = true
+		result.CacheUsageOutput = int64(outputTokens)
+	}
+	mode := usage.UsageSemantic
+	if len(semantic) > 0 && mode == "" {
+		mode = semantic[0]
+	}
+	result.recordCacheUsage(usage, mode)
+	return result
+}
+
+// 观测用的读写量按协议配对，不修改结算快照或使用旧桶归一化后的估计值。
+func (result *ChannelMetricUsage) recordCacheUsage(usage *dto.Usage, mode string) {
+	prompt := usage.PromptTokensDetails
+	read := int64(prompt.CachedTokens)
+	readKnown := prompt.HasCachedTokens || read != 0
+	readConflict := false
+	if details := usage.InputTokensDetails; details != nil && (details.HasCachedTokens || details.CachedTokens != 0) {
+		readConflict = readKnown && read != int64(details.CachedTokens)
+		read, readKnown = int64(details.CachedTokens), true
+	}
+	if !readKnown && promptCacheHitTokensPresent(usage) {
+		read, readKnown = int64(usage.PromptCacheHitTokens), true
+	}
+	canonical, writeKnown := usage.GetCacheCreationTokensWithPresence()
+	write := int64(canonical)
+	short, long := int64(usage.ClaudeCacheCreation5mTokens), int64(usage.ClaudeCacheCreation1hTokens)
+	writeValid := short >= 0 && long >= 0 && short <= math.MaxInt64-long
+	// 计费接口会把负写入归零，观测层不能把这样的零当成上游明确上报。
+	if canonical == 0 && writeKnown {
+		writeValid = writeValid && usage.CacheWriteTokens >= 0 && usage.CacheCreationInputTokens >= 0 &&
+			usage.CacheWriteInputTokens >= 0 && usage.CacheCreationTokens >= 0 &&
+			prompt.CacheWriteTokens >= 0 && prompt.CacheCreationTokens >= 0 && prompt.CachedCreationTokens >= 0
+		if details := usage.InputTokensDetails; details != nil {
+			writeValid = writeValid && details.CacheWriteTokens >= 0 && details.CacheCreationTokens >= 0 && details.CachedCreationTokens >= 0
+		}
+	}
+	if writeValid && short+long > write {
+		write, writeKnown = short+long, true
+	}
+	input, inputKnown := usagePromptTokensWithPresence(usage)
+	total := int64(input)
+	switch mode {
+	case dto.BillingUsageSemanticAnthropic:
+		// 结算 DTO 的 PromptTokens 是未缓存输入，InputTokens 已经含读写。
+		// 分时写入和写入总量取较大值，避免重复累计同一批写入。
+		total = int64(usage.PromptTokens)
+		inputKnown = usage.HasPromptTokens || usage.PromptTokens != 0
+		if usage.BillingUsage != nil && usage.BillingUsage.ClaudeUsage != nil {
+			raw := usage.BillingUsage.ClaudeUsage
+			total = int64(raw.InputTokens)
+			inputKnown = raw.HasInputTokens || raw.InputTokens != 0
+			writeValid = writeValid && raw.CacheCreationInputTokens >= 0
+		}
+		if writeValid && writeKnown {
+			result.CacheUsageWriteKnown = true
+			result.CacheUsageWrite = write
+		}
+		if !writeValid || readConflict || total < 0 || read < 0 || read > math.MaxInt64-total || write > math.MaxInt64-total-read {
+			return
+		}
+		total += read + write
+	case dto.BillingUsageSemanticGemini:
+		// Gemini 的 promptTokenCount 已含缓存，工具提示另计，不能给缓存读取扩充上限。
+		if usage.BillingUsage != nil && usage.BillingUsage.GeminiUsageMetadata != nil {
+			metadata := usage.BillingUsage.GeminiUsageMetadata
+			promptTokens, toolTokens := int64(metadata.PromptTokenCount), int64(metadata.ToolUsePromptTokenCount)
+			if promptTokens < 0 || toolTokens < 0 || promptTokens > math.MaxInt64-toolTokens {
+				return
+			}
+			total = promptTokens + toolTokens
+			inputKnown = total > 0
+			readKnown = readKnown && read <= promptTokens
+		}
+	case dto.BillingUsageSemanticOpenAI:
+		if usage.HasPromptTokens && usage.HasInputTokens && usage.PromptTokens != usage.InputTokens {
+			return
+		}
+	default:
+		return
+	}
+	// 单独越界的写入舍弃。两项各自合法但合计矛盾时，不能据此给出读取占比。
+	if writeKnown && writeValid && (!inputKnown || write <= total) {
+		result.CacheUsageWriteKnown = true
+		result.CacheUsageWrite = write
+	}
+	if !inputKnown || total < 0 {
+		return
+	}
+	result.CacheUsageInputKnown = true
+	result.CacheUsageInput = total
+	if readKnown && !readConflict && read >= 0 && total > 0 && read <= total-result.CacheUsageWrite {
+		result.CacheUsagePairKnown = true
+		result.CacheUsagePairedInput = total
+		result.CacheUsagePairedRead = read
 	}
 }
 
@@ -81,18 +185,25 @@ type channelMetricCallState struct {
 	headerAt      time.Time
 	status        channelmetrics.StatusCode
 	transportFail bool
+	transportErr  error
+	routedModel   string
 }
 
 type channelMetricAttemptState struct {
-	seq            int
-	retryMetricSeq int
-	startedAt      time.Time
-	channelID      int
-	channelName    string
-	channelType    int
-	upstreamModel  string
-	calls          []channelMetricCallState
-	usage          *ChannelMetricUsage
+	seq                int
+	retryMetricSeq     int
+	startedAt          time.Time
+	channelID          int
+	channelName        string
+	channelType        int
+	upstreamModel      string
+	calls              []channelMetricCallState
+	usage              *ChannelMetricUsage
+	receivedCount      int
+	sentCount          int
+	sentResponse       bool
+	upstreamStreamErr  error
+	taskBusinessFailed bool
 }
 
 type channelMetricFailureDraft struct {
@@ -117,6 +228,10 @@ type channelMetricFailureDraft struct {
 	ttftPresent     bool
 	ttftMs          int64
 	maskedError     string
+	fingerprint     string
+	issueType       string
+	errorCode       string
+	stream          bool
 	causalCall      *channelMetricCallState
 	normalized      channelmetrics.StatusCode
 }
@@ -125,6 +240,7 @@ type channelMetricRequestState struct {
 	mu sync.Mutex
 
 	requestID      string
+	eventTraceID   string
 	startedAt      time.Time
 	requestedModel string
 	group          string
@@ -246,6 +362,17 @@ func beginChannelMetricAttempt(c *gin.Context, info *relaycommon.RelayInfo, chan
 		return
 	}
 	now := time.Now()
+	info.ChannelMetricTextEnabled = true
+	info.ChannelMetricFirstText = time.Time{}
+	info.ChannelMetricStreamCompletedAt = time.Time{}
+	info.ChannelMetricStreamIncomplete = false
+	info.ChannelMetricStreamMedia = false
+	info.ChannelMetricTextStreams = 0
+	info.ChannelMetricPreviousStatus = info.StreamStatus
+	info.ChannelMetricGemini = relaycommon.GeminiStreamMetrics{}
+	info.ChannelEventCaptureModels = currentChannelEventWriter() != nil
+	info.ChannelEventOverrideModel = nil
+	info.ChannelEventRouteModel = ""
 	state.mu.Lock()
 	state.attemptSeq++
 	state.gatewaySkillRounds = state.gatewaySkillRounds || gatewaySkillRound
@@ -269,6 +396,9 @@ func beginChannelMetricAttempt(c *gin.Context, info *relaycommon.RelayInfo, chan
 		channelName:    channelName,
 		channelType:    channelType,
 		upstreamModel:  info.OriginModelName,
+		receivedCount:  info.ReceivedResponseCount,
+		sentCount:      info.SendResponseCount,
+		sentResponse:   info.HasSendResponse(),
 	}
 	state.finalChannelPresent = true
 	state.finalChannelID = channelID
@@ -279,6 +409,10 @@ func beginChannelMetricAttempt(c *gin.Context, info *relaycommon.RelayInfo, chan
 
 // BeginChannelMetricUpstreamCall 返回当前尝试内从 1 开始的调用序号；0 表示未启用采集。
 func BeginChannelMetricUpstreamCall(c *gin.Context) int {
+	return beginChannelMetricUpstreamCall(c, "")
+}
+
+func beginChannelMetricUpstreamCall(c *gin.Context, routedModel string) int {
 	state := getChannelMetricRequestState(c)
 	if state == nil {
 		return 0
@@ -289,8 +423,64 @@ func BeginChannelMetricUpstreamCall(c *gin.Context) int {
 		return 0
 	}
 	index := len(state.current.calls) + 1
-	state.current.calls = append(state.current.calls, channelMetricCallState{index: index, startedAt: time.Now()})
+	state.current.calls = append(state.current.calls, channelMetricCallState{
+		index: index, startedAt: time.Now(), routedModel: routedModel,
+	})
 	return index
+}
+
+func BeginChannelMetricTransport(c *gin.Context, info *relaycommon.RelayInfo) int {
+	modelName := ""
+	if info != nil && info.ChannelEventCaptureModels {
+		switch {
+		case info.ChannelEventRouteModel != "":
+			modelName = info.ChannelEventRouteModel
+		case info.ChannelEventOverrideModel != nil:
+			modelName = *info.ChannelEventOverrideModel
+		case info.TaskRelayInfo == nil && info.ChannelMeta != nil && !info.ChannelSetting.PassThroughBodyEnabled &&
+			!model_setting.GetGlobalSettings().PassThroughRequestEnabled:
+			modelName = info.GetUpstreamModelName()
+		}
+	}
+	return beginChannelMetricUpstreamCall(c, modelName)
+}
+
+func DoChannelMetricHTTP(c *gin.Context, info *relaycommon.RelayInfo, client *http.Client, req *http.Request) (*http.Response, error) {
+	callIndex := BeginChannelMetricTransport(c, info)
+	response, err := client.Do(req)
+	status := 0
+	if response != nil {
+		status = response.StatusCode
+	}
+	CompleteChannelMetricUpstreamHeader(c, callIndex, status, err)
+	return response, err
+}
+
+func RecordChannelMetricUpstreamStreamError(c *gin.Context, err error) {
+	if err == nil {
+		return
+	}
+	state := getChannelMetricRequestState(c)
+	if state == nil {
+		return
+	}
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	if state.current != nil {
+		state.current.upstreamStreamErr = err
+	}
+}
+
+func RecordChannelMetricTaskBusinessFailure(c *gin.Context) {
+	state := getChannelMetricRequestState(c)
+	if state == nil {
+		return
+	}
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	if state.current != nil {
+		state.current.taskBusinessFailed = true
+	}
 }
 
 // CompleteChannelMetricUpstreamHeader 只记录 transport/header 证据，业务结果在尝试结束后判定。
@@ -309,6 +499,7 @@ func CompleteChannelMetricUpstreamHeader(c *gin.Context, callIndex int, statusCo
 	}
 	call := &state.current.calls[callIndex-1]
 	call.transportFail = transportErr != nil
+	call.transportErr = transportErr
 	if statusCode >= 100 {
 		call.headerAt = time.Now()
 		call.status = channelmetrics.PresentStatus(statusCode)
@@ -343,6 +534,14 @@ func AttachChannelMetricUsageAfterSettlement(c *gin.Context, usage ChannelMetric
 }
 
 func FinishChannelMetricAttempt(c *gin.Context, info *relaycommon.RelayInfo, relayErr *types.NewAPIError, retryPlanned bool, retryReason string) {
+	finishChannelMetricAttempt(c, info, relayErr, retryPlanned, retryReason, false)
+}
+
+func FinishChannelMetricTaskAttempt(c *gin.Context, info *relaycommon.RelayInfo, relayErr *types.NewAPIError, retryPlanned bool, retryReason string, localFailure bool) {
+	finishChannelMetricAttempt(c, info, relayErr, retryPlanned, retryReason, localFailure)
+}
+
+func finishChannelMetricAttempt(c *gin.Context, info *relaycommon.RelayInfo, relayErr *types.NewAPIError, retryPlanned bool, retryReason string, localTaskFailure bool) {
 	state := getChannelMetricRequestState(c)
 	if state == nil || info == nil {
 		return
@@ -364,11 +563,19 @@ func FinishChannelMetricAttempt(c *gin.Context, info *relaycommon.RelayInfo, rel
 	}
 	state.finalUpstreamModel = attempt.upstreamModel
 	outcome, owner, stage, eligible := classifyChannelMetricAttempt(c, info, relayErr, len(attempt.calls) > 0)
-	partial := info.HasSendResponse() || info.SendResponseCount > 0 || info.ReceivedResponseCount > 0
+	if localTaskFailure && len(attempt.calls) > 0 && !attempt.taskBusinessFailed {
+		stage, eligible = channelmetrics.ErrorStageSettlement, false
+		if requestWasCancelled(c) {
+			outcome, owner = channelmetrics.OutcomeClientCancelled, channelmetrics.FailureOwnerClient
+		} else {
+			outcome, owner = channelmetrics.OutcomeLocalError, channelmetrics.FailureOwnerGateway
+		}
+	}
+	partial := (!attempt.sentResponse && info.HasSendResponse()) || info.SendResponseCount > attempt.sentCount || info.ReceivedResponseCount > attempt.receivedCount
 	latency := nonNegativeMilliseconds(finishedAt.Sub(attempt.startedAt))
 	ttft, ttftPresent := channelMetricAttemptTTFT(attempt, info)
 	streamEndReason := ""
-	if info.StreamStatus != nil {
+	if info.StreamStatus != nil && info.StreamStatus != info.ChannelMetricPreviousStatus {
 		streamEndReason = string(info.StreamStatus.EndReason)
 	}
 	requestedModel := state.requestedModel
@@ -378,6 +585,7 @@ func FinishChannelMetricAttempt(c *gin.Context, info *relaycommon.RelayInfo, rel
 	}
 	state.group = group
 	trafficSource := state.trafficSource
+	var publicFailure channelMetricFailureDraft
 
 	if outcome != channelmetrics.OutcomeSuccess {
 		draft := channelMetricFailureDraft{
@@ -387,10 +595,10 @@ func FinishChannelMetricAttempt(c *gin.Context, info *relaycommon.RelayInfo, rel
 			trafficSource: trafficSource, outcome: outcome, failureOwner: owner,
 			qualityEligible: eligible, partialResponse: partial, errorStage: stage,
 			streamEndReason: streamEndReason, retryPlanned: retryPlanned, retryReason: retryReason,
+			stream:    info.IsStream,
 			latencyMs: latency, ttftPresent: ttftPresent, ttftMs: ttft,
 		}
 		if relayErr != nil {
-			draft.maskedError = channelMetricSafeError(relayErr)
 			if relayErr.StatusCode >= 100 && relayErr.StatusCode <= 999 {
 				draft.normalized = channelmetrics.PresentStatus(relayErr.StatusCode)
 			}
@@ -399,8 +607,19 @@ func FinishChannelMetricAttempt(c *gin.Context, info *relaycommon.RelayInfo, rel
 			causal := *causalCall
 			draft.causalCall = &causal
 		}
+		var streamErr error
+		if info.StreamStatus != nil && info.StreamStatus != info.ChannelMetricPreviousStatus {
+			streamErr = info.StreamStatus.EndError
+		}
+		identifyChannelMetricFailure(&draft, relayErr, streamErr)
 		state.failures = append(state.failures, draft)
+		publicFailure = draft
 	}
+	eventWriter := currentChannelEventWriter()
+	if eventWriter != nil && state.eventTraceID == "" {
+		state.eventTraceID = newChannelEventID()
+	}
+	eventTraceID := state.eventTraceID
 	state.mu.Unlock()
 
 	attemptSample := channelmetrics.NewLiveSample(channelmetrics.ScopeChannelAttempt, outcome)
@@ -419,10 +638,25 @@ func FinishChannelMetricAttempt(c *gin.Context, info *relaycommon.RelayInfo, rel
 	attemptSample.LatencyMs = latency
 	attemptSample.TTFTPresent = ttftPresent
 	attemptSample.TTFTMs = ttft
+	attemptSample.ObservabilityV2 = true
 	if outcome == channelmetrics.OutcomeSuccess && attempt.usage != nil {
 		applyChannelMetricUsage(&attemptSample, *attempt.usage)
+		if info.IsStream && len(attempt.calls) <= 1 {
+			applyGeminiStreamMetrics(&attemptSample, info.ChannelMetricGemini)
+		}
+	}
+	if outcome == channelmetrics.OutcomeSuccess && info.IsStream && len(attempt.calls) <= 1 && info.ChannelMetricTextStreams <= 1 &&
+		!info.ChannelMetricFirstText.IsZero() && !info.ChannelMetricFirstText.Before(attempt.startedAt) {
+		attemptSample.RealTTFTPresent = true
+		attemptSample.RealTTFTMs = info.ChannelMetricFirstText.Sub(attempt.startedAt).Milliseconds()
+		if attempt.usage != nil && attemptSample.OutputTokens > 0 && !attempt.usage.NonTextOutput && !info.ChannelMetricStreamMedia {
+			attemptSample.GenerationDurationMs = nonNegativeMilliseconds(info.ChannelMetricStreamCompletedAt.Sub(info.ChannelMetricFirstText))
+		}
 	}
 	recordChannelMetric(attemptSample)
+	if eventWriter != nil {
+		eventWriter.record(c, attemptSample, eventTraceID, publicFailure, attempt, localTaskFailure)
+	}
 	recordChannelMetricCalls(state.requestID, attempt, requestedModel, group, trafficSource, info.IsStream, finishedAt, outcome, owner, stage, partial, relayErr)
 }
 
@@ -527,7 +761,11 @@ func channelMetricTrafficSource(info *relaycommon.RelayInfo) channelmetrics.Traf
 }
 
 func classifyChannelMetricAttempt(c *gin.Context, info *relaycommon.RelayInfo, relayErr *types.NewAPIError, upstreamStarted bool) (channelmetrics.Outcome, channelmetrics.FailureOwner, channelmetrics.ErrorStage, bool) {
-	if info != nil && info.StreamStatus != nil && info.StreamStatus.EndReason == relaycommon.StreamEndReasonClientGone {
+	var streamStatus *relaycommon.StreamStatus
+	if info != nil && info.StreamStatus != info.ChannelMetricPreviousStatus {
+		streamStatus = info.StreamStatus
+	}
+	if streamStatus != nil && streamStatus.EndReason == relaycommon.StreamEndReasonClientGone {
 		return channelmetrics.OutcomeClientCancelled, channelmetrics.FailureOwnerClient, channelmetrics.ErrorStageStream, false
 	}
 	if channelMetricContentPolicyRejected(c) {
@@ -542,13 +780,22 @@ func classifyChannelMetricAttempt(c *gin.Context, info *relaycommon.RelayInfo, r
 	if IsGatewaySkillResourceError(relayErr) {
 		return channelmetrics.OutcomeLocalError, channelmetrics.FailureOwnerGateway, channelmetrics.ErrorStagePreUpstream, false
 	}
-	if info != nil && info.IsStream && info.StreamStatus != nil && (!info.StreamStatus.IsNormalEnd() || info.StreamStatus.HasErrors()) {
+	if channelMetricRelayErrorCode(relayErr) == "invalid_request_error" {
+		if upstreamStarted {
+			return channelmetrics.OutcomeHTTPError, channelmetrics.FailureOwnerClient, channelmetrics.ErrorStageUpstream, false
+		}
+		return channelmetrics.OutcomeLocalError, channelmetrics.FailureOwnerClient, channelmetrics.ErrorStagePreUpstream, false
+	}
+	if info != nil && info.IsStream && streamStatus != nil && (!streamStatus.IsNormalEnd() || streamStatus.HasErrors()) {
+		return channelmetrics.OutcomeStreamError, channelmetrics.FailureOwnerChannel, channelmetrics.ErrorStageStream, upstreamStarted
+	}
+	if info != nil && info.IsStream && info.ChannelMetricStreamIncomplete {
 		return channelmetrics.OutcomeStreamError, channelmetrics.FailureOwnerChannel, channelmetrics.ErrorStageStream, upstreamStarted
 	}
 	// 流可能已经收到 DONE/EOF，随后仅在处理器收尾时观察到客户端上下文取消。
 	// 这种请求已经正常完成，不能被后续上下文状态改记为客户端取消。
-	if info != nil && info.IsStream && info.StreamStatus != nil &&
-		info.StreamStatus.IsNormalEnd() && !info.StreamStatus.HasErrors() && relayErr == nil {
+	if info != nil && info.IsStream && streamStatus != nil &&
+		streamStatus.IsNormalEnd() && !streamStatus.HasErrors() && relayErr == nil {
 		return channelmetrics.OutcomeSuccess, channelmetrics.FailureOwnerNone, channelmetrics.ErrorStageNone, upstreamStarted
 	}
 	if relayErr != nil && requestErrorMatchesCancellation(c, relayErr) {
@@ -570,7 +817,7 @@ func classifyChannelMetricAttempt(c *gin.Context, info *relaycommon.RelayInfo, r
 		return channelmetrics.OutcomeProtocolError, channelmetrics.FailureOwnerChannel, channelmetrics.ErrorStageParse, upstreamStarted
 	case types.ErrorCodeReadRequestBodyFailed, types.ErrorCodeConvertRequestFailed, types.ErrorCodeJsonMarshalFailed, types.ErrorCodeBadRequestBody:
 		return channelmetrics.OutcomeLocalError, channelmetrics.FailureOwnerGateway, channelmetrics.ErrorStagePreUpstream, false
-	case types.ErrorCodeInvalidRequest:
+	case types.ErrorCodeInvalidRequest, types.ErrorCodeInsufficientUserQuota, types.ErrorCodePreConsumeTokenQuotaFailed, types.ErrorCodeAccessDenied:
 		return channelmetrics.OutcomeLocalError, channelmetrics.FailureOwnerClient, channelmetrics.ErrorStagePreUpstream, false
 	case types.ErrorCodeGetChannelFailed:
 		return channelmetrics.OutcomeDispatchError, channelmetrics.FailureOwnerGateway, channelmetrics.ErrorStageChannelSelect, false
@@ -607,7 +854,8 @@ func recordChannelMetricCalls(requestID string, attempt *channelMetricAttemptSta
 			callStage = channelmetrics.ErrorStageUpstream
 		}
 		isLast := index == len(attempt.calls)-1
-		if isLast && outcome == channelmetrics.OutcomeSuccess && channelMetricCallInheritsAttemptOutcome(attemptOutcome) {
+		if isLast && outcome == channelmetrics.OutcomeSuccess && stage != channelmetrics.ErrorStageSettlement &&
+			channelMetricCallInheritsAttemptOutcome(attemptOutcome) {
 			outcome, callOwner, callStage = attemptOutcome, owner, stage
 		}
 		end := call.headerAt
@@ -683,8 +931,15 @@ func selectCausalChannelMetricCall(calls []channelMetricCallState, outcome chann
 			if !call.status.Present {
 				continue
 			}
-			if relayErr != nil && relayErr.StatusCode >= 400 && relayErr.StatusCode <= 599 {
-				if call.status.Code == relayErr.StatusCode {
+			status := 0
+			if relayErr != nil {
+				status = relayErr.OriginalStatusCode
+				if status == 0 {
+					status = relayErr.StatusCode
+				}
+			}
+			if status >= 400 && status <= 599 {
+				if call.status.Code == status {
 					matching = append(matching, index)
 				}
 			} else if call.status.Code >= 400 && call.status.Code <= 599 {
@@ -719,9 +974,42 @@ func applyChannelMetricUsage(sample *channelmetrics.Sample, usage ChannelMetricU
 	sample.OutputTokens = usage.OutputTokens
 	sample.CacheReadTokens = usage.CacheReadTokens
 	sample.CacheWriteTokens = usage.CacheWriteTokens
+	sample.CacheUsageInput = usage.CacheUsageInput
+	sample.CacheUsageOutput = usage.CacheUsageOutput
+	sample.CacheUsageWrite = usage.CacheUsageWrite
+	sample.CacheUsagePairedInput = usage.CacheUsagePairedInput
+	sample.CacheUsagePairedRead = usage.CacheUsagePairedRead
+	sample.CacheUsageInputKnown = usage.CacheUsageInputKnown
+	sample.CacheUsageOutputKnown = usage.CacheUsageOutputKnown
+	sample.CacheUsageWriteKnown = usage.CacheUsageWriteKnown
+	sample.CacheUsagePairKnown = usage.CacheUsagePairKnown
 	sample.ChargedQuota = usage.ChargedQuota
 	if common.QuotaPerUnit > 0 {
 		sample.ChargedMicroUSD = int64(float64(usage.ChargedQuota)/common.QuotaPerUnit*1_000_000 + 0.5)
+	}
+}
+
+// 仅在渠道尝试完成后修正监控样本，结算、日志与下游响应均使用原用量。
+func applyGeminiStreamMetrics(sample *channelmetrics.Sample, observed relaycommon.GeminiStreamMetrics) {
+	candidates, thoughts := int64(observed.CandidateTokens), int64(observed.ThoughtTokens)
+	if candidates <= math.MaxInt64-thoughts && candidates+thoughts > 0 {
+		sample.CacheUsageOutput = candidates + thoughts
+		sample.CacheUsageOutputKnown = true
+	}
+	prompt, tool := int64(observed.PromptTokens), int64(observed.ToolTokens)
+	if prompt <= 0 || tool > math.MaxInt64-prompt {
+		return
+	}
+	sample.CacheUsageInput = prompt + tool
+	sample.CacheUsageInputKnown = true
+	if !observed.CacheReadKnown {
+		return
+	}
+	sample.CacheUsagePairKnown = observed.CacheRead >= 0 && observed.CacheRead <= observed.PromptTokens
+	sample.CacheUsagePairedInput, sample.CacheUsagePairedRead = 0, 0
+	if sample.CacheUsagePairKnown {
+		sample.CacheUsagePairedInput = prompt + tool
+		sample.CacheUsagePairedRead = int64(observed.CacheRead)
 	}
 }
 
@@ -757,6 +1045,14 @@ func buildChannelFailureEvents(drafts []channelMetricFailureDraft, requestID str
 			TtftPresent: draft.ttftPresent, TtftMs: draft.ttftMs,
 			RetryReason: channelmetrics.TruncateUTF8(draft.retryReason, 128), MaskedErrorSummary: channelmetrics.TruncateUTF8(draft.maskedError, 512),
 			NormalizedStatusPresent: draft.normalized.Present, NormalizedStatusCode: draft.normalized.Code,
+		}
+		if draft.fingerprint != "" {
+			event.Fingerprint = draft.fingerprint
+			event.IssueType = draft.issueType
+			event.ErrorCode = draft.errorCode
+			event.Stream = &draft.stream
+			event.SafeErrorTemplate = draft.maskedError
+			event.GroupHash = channelmetrics.SHA256String(draft.group)
 		}
 		if draft.causalCall != nil {
 			event.CausalCallPresent = true

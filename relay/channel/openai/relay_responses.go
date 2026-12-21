@@ -256,7 +256,8 @@ func OaiResponsesHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http
 	}
 	// Count actual tool invocations from Output (not tool declarations).
 	for i := range responsesResponse.Output {
-		if itemType, functionName, _, ok := responsesBillableToolCall(&responsesResponse.Output[i]); ok {
+		output := &responsesResponse.Output[i]
+		if itemType, functionName, _, ok := responsesBillableToolCall(output); ok {
 			info.CountBillableToolCall(itemType, functionName)
 		}
 	}

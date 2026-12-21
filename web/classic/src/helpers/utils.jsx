@@ -76,13 +76,13 @@ export function getFooterHTML() {
 }
 
 export async function copy(text) {
-  let okay = true;
   try {
     await navigator.clipboard.writeText(text);
-  } catch (e) {
+    return true;
+  } catch {
+    const textarea = window.document.createElement('textarea');
     try {
-      // 构建 textarea 执行复制命令，保留多行文本格式
-      const textarea = window.document.createElement('textarea');
+      // 备用复制也可能被浏览器拒绝，失败时同样清除可能包含密钥的文本。
       textarea.value = text;
       textarea.setAttribute('readonly', '');
       textarea.style.position = 'fixed';
@@ -90,14 +90,13 @@ export async function copy(text) {
       textarea.style.top = '-9999px';
       window.document.body.appendChild(textarea);
       textarea.select();
-      window.document.execCommand('copy');
-      window.document.body.removeChild(textarea);
-    } catch (e) {
-      okay = false;
-      console.error(e);
+      return window.document.execCommand('copy');
+    } catch {
+      return false;
+    } finally {
+      textarea.remove();
     }
   }
-  return okay;
 }
 
 // isMobile 函数已移除，请改用 useIsMobile Hook

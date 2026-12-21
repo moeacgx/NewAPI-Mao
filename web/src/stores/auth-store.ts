@@ -84,6 +84,10 @@ interface AuthState {
     session: LoginSession | null
     pending2FAFlowToken: string | null
     bootstrapState: AuthBootstrapState
+    // 登录态快照代次：写入登录包（setBundle）或用户（setUser）时递增。
+    // 登出（reset）不递增代次，但会清空 user/session，旧快照因此同样失效。
+    // 异步复核用它判断结果是否仍属于发起时的快照，避免迟到结果覆盖新状态。
+    snapshotVersion: number
     setBundle: (bundle: AuthBundle) => void
     setUser: (user: AuthUser | null) => void
     setPending2FAFlowToken: (flowToken: string | null) => void
@@ -100,6 +104,7 @@ export const useAuthStore = create<AuthState>()((set) => ({
     session: null,
     pending2FAFlowToken: null,
     bootstrapState: 'idle',
+    snapshotVersion: 0,
     setBundle: (bundle) =>
       set((state) => ({
         ...state,
@@ -111,12 +116,17 @@ export const useAuthStore = create<AuthState>()((set) => ({
           session: bundle.session,
           pending2FAFlowToken: null,
           bootstrapState: 'complete',
+          snapshotVersion: state.auth.snapshotVersion + 1,
         },
       })),
     setUser: (user) =>
       set((state) => ({
         ...state,
-        auth: { ...state.auth, user },
+        auth: {
+          ...state.auth,
+          user,
+          snapshotVersion: state.auth.snapshotVersion + 1,
+        },
       })),
     setPending2FAFlowToken: (pending2FAFlowToken) =>
       set((state) => ({

@@ -16,23 +16,37 @@ const (
 
 // ChannelMetricsSetting 控制渠道可观测性采集，不影响现有 perf_metrics。
 type ChannelMetricsSetting struct {
-	Enabled                      bool   `json:"enabled"`
-	BucketLevel                  string `json:"bucket_level"`
-	BucketSeconds                int    `json:"bucket_seconds"`
-	FlushIntervalSeconds         int    `json:"flush_interval_seconds"`
-	FinalFlushTimeoutSeconds     int    `json:"final_flush_timeout_seconds"`
-	RetentionDays                int    `json:"retention_days"`
-	FailureRetentionDays         int    `json:"failure_retention_days"`
-	BackfillEnabled              bool   `json:"backfill_enabled"`
-	BackfillBatchSize            int    `json:"backfill_batch_size"`
-	BackfillPauseMilliseconds    int    `json:"backfill_pause_milliseconds"`
-	MaxActiveDimensionsPerBucket int    `json:"max_active_dimensions_per_bucket"`
-	MaxHotBuckets                int    `json:"max_hot_buckets"`
-	CollectorShards              int    `json:"collector_shards"`
-	ModelSnapshotMaxBytes        int    `json:"model_snapshot_max_bytes"`
-	ChannelSnapshotMaxBytes      int    `json:"channel_snapshot_max_bytes"`
-	GroupSnapshotMaxBytes        int    `json:"group_snapshot_max_bytes"`
-	ErrorStageMaxBytes           int    `json:"error_stage_max_bytes"`
+	Enabled                      bool    `json:"enabled"`
+	BucketLevel                  string  `json:"bucket_level"`
+	BucketSeconds                int     `json:"bucket_seconds"`
+	FlushIntervalSeconds         int     `json:"flush_interval_seconds"`
+	FinalFlushTimeoutSeconds     int     `json:"final_flush_timeout_seconds"`
+	RetentionDays                int     `json:"retention_days"`
+	FailureRetentionDays         int     `json:"failure_retention_days"`
+	BackfillEnabled              bool    `json:"backfill_enabled"`
+	BackfillBatchSize            int     `json:"backfill_batch_size"`
+	BackfillPauseMilliseconds    int     `json:"backfill_pause_milliseconds"`
+	MaxActiveDimensionsPerBucket int     `json:"max_active_dimensions_per_bucket"`
+	MaxHotBuckets                int     `json:"max_hot_buckets"`
+	CollectorShards              int     `json:"collector_shards"`
+	ModelSnapshotMaxBytes        int     `json:"model_snapshot_max_bytes"`
+	ChannelSnapshotMaxBytes      int     `json:"channel_snapshot_max_bytes"`
+	GroupSnapshotMaxBytes        int     `json:"group_snapshot_max_bytes"`
+	ErrorStageMaxBytes           int     `json:"error_stage_max_bytes"`
+	MaxErrorFingerprintsPerHour  int     `json:"max_error_fingerprints_per_hour"`
+	HealthWindowMinutes          int     `json:"health_window_minutes"`
+	HealthBaselineHours          int     `json:"health_baseline_hours"`
+	HealthMinimumSamples         int     `json:"health_minimum_samples"`
+	HealthBaselineMinimumSamples int     `json:"health_baseline_minimum_samples"`
+	HealthMinimumCoverage        float64 `json:"health_minimum_coverage"`
+	HealthSuccessAttention       float64 `json:"health_success_attention"`
+	HealthSuccessAbnormal        float64 `json:"health_success_abnormal"`
+	HealthSpeedDropAttention     float64 `json:"health_speed_drop_attention"`
+	HealthSpeedDropAbnormal      float64 `json:"health_speed_drop_abnormal"`
+	HealthTtftRatioAttention     float64 `json:"health_ttft_ratio_attention"`
+	HealthTtftRatioAbnormal      float64 `json:"health_ttft_ratio_abnormal"`
+	HealthTtftMsAttention        int     `json:"health_ttft_ms_attention"`
+	HealthTtftMsAbnormal         int     `json:"health_ttft_ms_abnormal"`
 }
 
 var channelMetricsSetting = DefaultSetting()
@@ -56,6 +70,20 @@ func DefaultSetting() ChannelMetricsSetting {
 		ChannelSnapshotMaxBytes:      128,
 		GroupSnapshotMaxBytes:        64,
 		ErrorStageMaxBytes:           32,
+		MaxErrorFingerprintsPerHour:  4096,
+		HealthWindowMinutes:          30,
+		HealthBaselineHours:          24,
+		HealthMinimumSamples:         30,
+		HealthBaselineMinimumSamples: 100,
+		HealthMinimumCoverage:        0.8,
+		HealthSuccessAttention:       0.99,
+		HealthSuccessAbnormal:        0.95,
+		HealthSpeedDropAttention:     0.30,
+		HealthSpeedDropAbnormal:      0.50,
+		HealthTtftRatioAttention:     2,
+		HealthTtftRatioAbnormal:      3,
+		HealthTtftMsAttention:        2000,
+		HealthTtftMsAbnormal:         5000,
 	}
 }
 
@@ -117,6 +145,25 @@ func (s ChannelMetricsSetting) Normalized() ChannelMetricsSetting {
 	s.ChannelSnapshotMaxBytes = normalizeSnapshotLimit(s.ChannelSnapshotMaxBytes, defaults.ChannelSnapshotMaxBytes, maxChannelSnapshotBytes)
 	s.GroupSnapshotMaxBytes = normalizeSnapshotLimit(s.GroupSnapshotMaxBytes, defaults.GroupSnapshotMaxBytes, maxGroupSnapshotBytes)
 	s.ErrorStageMaxBytes = normalizeSnapshotLimit(s.ErrorStageMaxBytes, defaults.ErrorStageMaxBytes, maxErrorStageBytes)
+	s.MaxErrorFingerprintsPerHour = normalizeSnapshotLimit(s.MaxErrorFingerprintsPerHour, defaults.MaxErrorFingerprintsPerHour, 65536)
+	s.HealthWindowMinutes = normalizeSnapshotLimit(s.HealthWindowMinutes, defaults.HealthWindowMinutes, 1440)
+	s.HealthBaselineHours = normalizeSnapshotLimit(s.HealthBaselineHours, defaults.HealthBaselineHours, 72)
+	s.HealthMinimumSamples = normalizeSnapshotLimit(s.HealthMinimumSamples, defaults.HealthMinimumSamples, 10000)
+	s.HealthBaselineMinimumSamples = normalizeSnapshotLimit(s.HealthBaselineMinimumSamples, defaults.HealthBaselineMinimumSamples, 10000)
+	if !(s.HealthMinimumCoverage > 0 && s.HealthMinimumCoverage <= 1) {
+		s.HealthMinimumCoverage = defaults.HealthMinimumCoverage
+	}
+	if !(s.HealthSuccessAttention <= 1 && s.HealthSuccessAttention > s.HealthSuccessAbnormal && s.HealthSuccessAbnormal > 0) {
+		s.HealthSuccessAttention, s.HealthSuccessAbnormal = defaults.HealthSuccessAttention, defaults.HealthSuccessAbnormal
+	}
+	if !(s.HealthSpeedDropAbnormal < 1 && s.HealthSpeedDropAbnormal > s.HealthSpeedDropAttention && s.HealthSpeedDropAttention > 0) {
+		s.HealthSpeedDropAttention, s.HealthSpeedDropAbnormal = defaults.HealthSpeedDropAttention, defaults.HealthSpeedDropAbnormal
+	}
+	if !(s.HealthTtftRatioAbnormal <= 100 && s.HealthTtftRatioAbnormal >= s.HealthTtftRatioAttention && s.HealthTtftRatioAttention > 1) ||
+		s.HealthTtftMsAttention <= 0 || s.HealthTtftMsAbnormal < s.HealthTtftMsAttention {
+		s.HealthTtftRatioAttention, s.HealthTtftRatioAbnormal = defaults.HealthTtftRatioAttention, defaults.HealthTtftRatioAbnormal
+		s.HealthTtftMsAttention, s.HealthTtftMsAbnormal = defaults.HealthTtftMsAttention, defaults.HealthTtftMsAbnormal
+	}
 	return s
 }
 

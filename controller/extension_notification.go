@@ -90,6 +90,48 @@ func notificationEventDefinitions(includeDisabled bool) []notificationEventTypeD
 				"channel_id":   123,
 			},
 		},
+		{
+			Value:           model.NotificationEventTypeChannelSpeedLow,
+			Label:           "Sustained output speed below threshold",
+			Description:     "Triggered when the output speed stays below the configured threshold for the configured duration.",
+			DefaultTemplate: model.NotificationChannelSpeedLowTemplate,
+			Variables:       []string{"mention", "group", "group_name", "model_dimension", "model", "model_name", "channel_name", "channel_id", "stream", "metric_value", "metric_unit", "threshold", "effective_samples", "window_seconds", "duration_seconds", "create_time"},
+			Owner:           "core",
+			Available:       true,
+			SamplePayload: map[string]any{
+				"group": "Standard group", "group_name": "Standard group", "model_dimension": "requested", "model": "gpt-4.1", "model_name": "gpt-4.1",
+				"channel_name": "Primary channel", "channel_id": 123, "stream": true, "metric_value": 7.0, "metric_unit": "token/s",
+				"threshold": 10.0, "effective_samples": 8, "window_seconds": 300, "duration_seconds": 600, "create_time": 1797283200,
+			},
+		},
+		{
+			Value:           model.NotificationEventTypeChannelTTFTSlow,
+			Label:           "Sustained first-token wait above threshold",
+			Description:     "Triggered when the mean real streaming first-token wait stays above the configured threshold for the configured duration.",
+			DefaultTemplate: model.NotificationChannelTTFTSlowTemplate,
+			Variables:       []string{"mention", "group", "group_name", "model_dimension", "model", "model_name", "channel_name", "channel_id", "stream", "metric_value", "metric_unit", "threshold", "effective_samples", "window_seconds", "duration_seconds", "create_time"},
+			Owner:           "core",
+			Available:       true,
+			SamplePayload: map[string]any{
+				"group": "Standard group", "group_name": "Standard group", "model_dimension": "requested", "model": "gpt-4.1", "model_name": "gpt-4.1",
+				"channel_name": "Primary channel", "channel_id": 123, "stream": true, "metric_value": 6.2, "metric_unit": "s",
+				"threshold": 2.0, "effective_samples": 8, "window_seconds": 300, "duration_seconds": 600, "create_time": 1797283200,
+			},
+		},
+		{
+			Value:           model.NotificationEventTypeChannelSpeedRecovered,
+			Label:           "Channel speed recovered",
+			Description:     "Triggered once when a previously active speed or first-token alert receives a valid healthy window.",
+			DefaultTemplate: model.NotificationChannelSpeedRecoveredTemplate,
+			Variables:       []string{"mention", "group", "group_name", "model_dimension", "model", "model_name", "channel_name", "channel_id", "stream", "metric_label", "metric_value", "metric_unit", "threshold", "effective_samples", "window_seconds", "create_time"},
+			Owner:           "core",
+			Available:       true,
+			SamplePayload: map[string]any{
+				"group": "Standard group", "group_name": "Standard group", "model_dimension": "requested", "model": "gpt-4.1", "model_name": "gpt-4.1",
+				"channel_name": "Primary channel", "channel_id": 123, "stream": true, "metric_label": "Output speed",
+				"metric_value": 42.0, "metric_unit": "token/s", "threshold": 10.0, "effective_samples": 8, "window_seconds": 300, "create_time": 1797283200,
+			},
+		},
 	}
 	definitions = append(definitions, ticketNotificationEventDefinitions()...)
 	for _, registered := range extension.DefaultManager.NotificationEvents(includeDisabled) {

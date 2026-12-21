@@ -99,7 +99,7 @@ func uploadDifyFile(c *gin.Context, info *relaycommon.RelayInfo, user string, me
 
 		// Send request
 		client := service.GetHttpClient()
-		resp, err := client.Do(req)
+		resp, err := service.DoChannelMetricHTTP(c, nil, client, req)
 		if err != nil {
 			common.SysLog("failed to send request: " + err.Error())
 			return nil

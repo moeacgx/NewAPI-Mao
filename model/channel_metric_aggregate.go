@@ -235,6 +235,36 @@ func AggregateChannelMetricTotals(db *gorm.DB, filter ChannelMetricBucketFilter)
 	return rows[0], nil
 }
 
+type ChannelMetricCachePairTotals struct {
+	PairedInput int64 `gorm:"column:paired_input"`
+	PairedRead  int64 `gorm:"column:paired_read"`
+	PairCount   int64 `gorm:"column:pair_count"`
+	WriteTokens int64 `gorm:"column:write_tokens"`
+	WriteCount  int64 `gorm:"column:write_count"`
+	Available   bool  `gorm:"-"`
+}
+
+func AggregateChannelMetricCachePairs(db *gorm.DB, filter ChannelMetricBucketFilter) (ChannelMetricCachePairTotals, error) {
+	ready, err := channelMetricCacheColumnsReady(db)
+	if err != nil || !ready {
+		return ChannelMetricCachePairTotals{}, err
+	}
+	query, err := applyChannelMetricBucketFilter(db.Model(&ChannelMetricBucket{}), filter)
+	if err != nil {
+		return ChannelMetricCachePairTotals{}, err
+	}
+	var totals ChannelMetricCachePairTotals
+	err = query.Select(
+		"COALESCE(SUM(cache_usage_paired_input), 0) AS paired_input, " +
+			"COALESCE(SUM(cache_usage_paired_read), 0) AS paired_read, " +
+			"COALESCE(SUM(cache_usage_pair_count), 0) AS pair_count, " +
+			"COALESCE(SUM(cache_usage_write), 0) AS write_tokens, " +
+			"COALESCE(SUM(cache_usage_write_count), 0) AS write_count",
+	).Scan(&totals).Error
+	totals.Available = err == nil
+	return totals, err
+}
+
 func AggregateChannelMetricTrend(db *gorm.DB, filter ChannelMetricBucketFilter) ([]ChannelMetricAggregateRow, error) {
 	rows, err := queryChannelMetricAggregate(db, filter, []string{"bucket_ts"})
 	if err != nil {

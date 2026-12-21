@@ -102,6 +102,7 @@ export const STAGE_LABELS = {
   authentication: '鉴权',
   dispatch: '选渠与派发',
   channel_selection: '选渠',
+  channel_select: '选渠',
   pre_upstream: '上游请求前',
   connect: '连接上游',
   upstream_response: '上游响应',
@@ -197,14 +198,18 @@ export const formatDateTime = (value, includeDate = true) => {
   }).format(new Date(timestamp * 1000));
 };
 
-export const formatRelativeTime = (value) => {
+export const formatRelativeTime = (value, language) => {
   const timestamp = normalizeTimestamp(value);
   if (!timestamp) return '-';
   const seconds = Math.max(0, Math.floor(Date.now() / 1000) - timestamp);
-  if (seconds < 60) return '刚刚';
-  if (seconds < 3600) return `${Math.floor(seconds / 60)} 分钟前`;
-  if (seconds < 86400) return `${Math.floor(seconds / 3600)} 小时前`;
-  if (seconds < 86400 * 7) return `${Math.floor(seconds / 86400)} 天前`;
+  const relative = new Intl.RelativeTimeFormat(language, { numeric: 'auto' });
+  if (seconds < 60) return relative.format(0, 'second');
+  if (seconds < 3600)
+    return relative.format(-Math.floor(seconds / 60), 'minute');
+  if (seconds < 86400)
+    return relative.format(-Math.floor(seconds / 3600), 'hour');
+  if (seconds < 86400 * 7)
+    return relative.format(-Math.floor(seconds / 86400), 'day');
   return formatDateTime(timestamp);
 };
 
@@ -215,6 +220,8 @@ export const resolveRange = (range, customRange) => {
     new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() / 1000,
   );
   if (range === '1h') return [end - 3600, end];
+  if (range === '6h') return [end - 21600, end];
+  if (range === '24h') return [end - 86400, end];
   if (range === 'yesterday') return [today - 86400, today];
   if (range === '7d') return [end - 7 * 86400, end];
   if (range === 'custom' && customRange?.length === 2) {
@@ -303,8 +310,10 @@ export const appendCommonParams = (
   options = {},
 ) => {
   const [start, end] = resolveRange(range, customRange);
-  params.set('start_timestamp', String(start));
-  params.set('end_timestamp', String(end));
+  if (!options.omitWindow) {
+    params.set('start_timestamp', String(start));
+    params.set('end_timestamp', String(end));
+  }
   params.set('granularity', granularity || 'auto');
   params.set('traffic_source', filters.trafficSource || 'relay');
   params.set('data_origin', filters.dataOrigin || 'live,legacy');

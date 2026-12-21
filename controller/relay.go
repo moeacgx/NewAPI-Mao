@@ -459,11 +459,13 @@ func RelayTask(c *gin.Context) {
 
 	var result *relay.TaskSubmitResult
 	var taskErr *taskdto.TaskError
+	taskPostProcessingFailed := false
 	nativeTaskAccepted := false
 	pinnedValue, _ := c.Get(pluginruntime.ContextKeyPinnedRoute)
 	pinned, pinnedRoute := pinnedValue.(pluginruntime.PinnedRoute)
 	synchronousPlugin := pinnedRoute && pinned.Route.RetainResult != nil && !*pinned.Route.RetainResult
 	defer func() {
+		service.FinishChannelMetricTaskAttempt(c, relayInfo, metricError, false, "", taskPostProcessingFailed)
 		if taskErr != nil && !nativeTaskAccepted && relayInfo.Billing != nil {
 			relayInfo.Billing.Refund(c)
 		}
@@ -568,7 +570,7 @@ func RelayTask(c *gin.Context) {
 
 		metricError = taskErrorToMetricError(taskErr)
 		retryPlanned := shouldRetryTaskRelay(c, channel.Id, taskErr, maxRetries-attemptIndex)
-		service.FinishChannelMetricAttempt(c, relayInfo, metricError, retryPlanned, taskErr.Code)
+		service.FinishChannelMetricTaskAttempt(c, relayInfo, metricError, retryPlanned, taskErr.Code, taskErr.LocalError)
 		if !retryPlanned {
 			break
 		}
@@ -594,6 +596,7 @@ func RelayTask(c *gin.Context) {
 				var renderErr error
 				nativeBody, renderErr = renderNativeTaskSubmission(c, relayInfo, result)
 				if renderErr != nil {
+					taskPostProcessingFailed = true
 					taskErr = service.TaskErrorWrapperLocal(errors.New("插件无法返回原生结果"), "plugin_native_render_failed", http.StatusBadGateway)
 					taskErr.NoRetry = true
 					respondTaskError(c, taskErr)
@@ -606,18 +609,21 @@ func RelayTask(c *gin.Context) {
 				// 上游任务提交后若费用上涨，先补足预留再越过持久化边界。
 				if relayInfo.Billing != nil {
 					if err := relayInfo.Billing.Reserve(result.Quota); err != nil {
+						taskPostProcessingFailed = true
 						taskErr = service.TaskErrorWrapperLocal(errors.New("任务实际费用超出可用额度"), string(types.ErrorCodeInsufficientUserQuota), http.StatusForbidden)
 						respondTaskError(c, taskErr)
 						return
 					}
 				}
 				if err := c.Request.Context().Err(); err != nil {
+					taskPostProcessingFailed = true
 					taskErr = service.TaskErrorWrapperLocal(errors.New("任务请求已取消"), "request_cancelled", http.StatusRequestTimeout)
 					respondTaskError(c, taskErr)
 					return
 				}
 			}
 			if err := persistOfficialPluginTask(c, relayInfo, result); err != nil {
+				taskPostProcessingFailed = true
 				taskErr = service.TaskErrorWrapperLocal(err, "plugin_task_persist_failed", http.StatusInternalServerError)
 				taskErr.NoRetry = true
 				respondTaskError(c, taskErr)
@@ -633,8 +639,8 @@ func RelayTask(c *gin.Context) {
 			metricUsage.OutputTokens = int64(taskUsage.CompletionTokens)
 		}
 		service.AttachChannelMetricUsageAfterSettlement(c, metricUsage, result.Quota, settleErr)
-		service.FinishChannelMetricAttempt(c, relayInfo, nil, false, "")
 		if settleErr != nil {
+			taskPostProcessingFailed = true
 			common.SysError("settle task billing error: " + settleErr.Error())
 			if nativeRoute {
 				preConsumed := relayInfo.FinalPreConsumedQuota
@@ -695,6 +701,7 @@ func RelayTask(c *gin.Context) {
 		task.Data = result.TaskData
 		task.Action = relayInfo.Action
 		if insertErr := task.Insert(); insertErr != nil {
+			taskPostProcessingFailed = true
 			common.SysError("insert task error: " + insertErr.Error())
 		}
 	}

@@ -16,27 +16,21 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { Database } from 'lucide-react'
 
-import React from 'react';
-import { MessageSquare } from 'lucide-react';
-import { useTranslation } from 'react-i18next';
+import { Badge } from '@/components/ui/badge'
+import { formatPercent } from '@/lib/format'
 
-// 只展示当前用户的未读数。没有未读时不渲染，自己的消息和内部备注不计数。
-const SupplierMessageCount = ({ count = 0 }) => {
-  const { t } = useTranslation();
-  const total = Number(count) || 0;
-  if (total <= 0) return null;
+export function CachePercentageBadge(props: { percentage: number | null }) {
   return (
-    <span
-      role='img'
-      aria-label={t('{{count}} unread', { count: total })}
-      className='inline-flex items-center gap-1'
-      style={{ color: 'var(--semi-color-text-2)', fontSize: 12 }}
+    <Badge
+      variant='default'
+      className='h-5 gap-[3px] rounded-full border border-info/30 bg-info/10 px-1.5 py-0 text-[10px] leading-none font-semibold text-info'
     >
-      <MessageSquare aria-hidden='true' size={14} />
-      <span>{total}</span>
-    </span>
-  );
-};
-
-export default SupplierMessageCount;
+      <Database aria-hidden='true' className='size-3 shrink-0' />
+      <span>
+        {props.percentage == null ? '—' : formatPercent(props.percentage)}
+      </span>
+    </Badge>
+  )
+}

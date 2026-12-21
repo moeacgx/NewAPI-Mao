@@ -239,7 +239,13 @@ func Register(c *gin.Context) {
 			common.ApiErrorI18n(c, i18n.MsgUserEmailVerificationRequired)
 			return
 		}
-		if !common.VerifyCodeWithKey(user.Email, user.VerificationCode, common.EmailVerificationPurpose) {
+		validCode, err := common.VerifyEmailVerificationCode(user.Email, user.VerificationCode)
+		if err != nil {
+			logger.LogError(c.Request.Context(), "email verification code storage failure")
+			common.ApiErrorI18n(c, i18n.MsgDatabaseError)
+			return
+		}
+		if !validCode {
 			common.ApiErrorI18n(c, i18n.MsgUserVerificationCodeError)
 			return
 		}
@@ -1363,7 +1369,13 @@ func EmailBind(c *gin.Context) {
 	email := req.Email
 	email = model.NormalizeEmail(email)
 	code := req.Code
-	if !common.ConsumeVerificationCode(email, code, common.EmailVerificationPurpose) {
+	consumed, err := common.ConsumeEmailVerificationCode(email, code)
+	if err != nil {
+		logger.LogError(c.Request.Context(), "email verification code storage failure")
+		common.ApiErrorI18n(c, i18n.MsgDatabaseError)
+		return
+	}
+	if !consumed {
 		common.ApiErrorI18n(c, i18n.MsgUserVerificationCodeError)
 		return
 	}

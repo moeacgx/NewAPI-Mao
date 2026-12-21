@@ -31,6 +31,13 @@ export default defineConfig({
   },
   test: {
     environment: 'jsdom',
+    environmentOptions: {
+      jsdom: { url: 'http://localhost/' },
+    },
+    // 品牌图标内部使用无扩展名的 ESM 相对路径，交给 Vite 解析。
+    server: {
+      deps: { inline: [/@lobehub\/icons\/es\/(Claude|DeepSeek|OpenAI)\//] },
+    },
     setupFiles: ['./src/test-setup.ts'],
     clearMocks: true,
     restoreMocks: true,

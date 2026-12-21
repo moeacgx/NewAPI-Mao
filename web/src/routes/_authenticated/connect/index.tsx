@@ -16,10 +16,14 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { createFileRoute } from '@tanstack/react-router'
+import { createFileRoute, redirect } from '@tanstack/react-router'
 
-import { SupplierApplications } from '@/features/supplier-applications'
-
-export const Route = createFileRoute('/_authenticated/supplier-applications/')({
-  component: SupplierApplications,
+export const Route = createFileRoute('/_authenticated/connect/')({
+  beforeLoad: () => {
+    throw redirect({
+      to: '/connect/$guide',
+      params: { guide: 'cc-switch' },
+      replace: true,
+    })
+  },
 })

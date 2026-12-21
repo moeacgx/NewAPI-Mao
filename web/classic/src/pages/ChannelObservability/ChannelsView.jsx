@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 
+import { TokenCount } from '../../../../shared/channel-impact';
 import React, {
   useCallback,
   useEffect,
@@ -332,14 +333,22 @@ const ChannelsView = ({
       {
         title: t('输入 / 输出'),
         width: 130,
-        render: (_, record) =>
-          `${formatCompact(record.input)} / ${formatCompact(record.output)}`,
+        render: (_, record) => (
+          <>
+            <TokenCount value={record.input} /> /{' '}
+            <TokenCount value={record.output} />
+          </>
+        ),
       },
       {
         title: t('缓存读 / 写'),
         width: 130,
-        render: (_, record) =>
-          `${formatCompact(record.cacheRead)} / ${formatCompact(record.cacheWrite)}`,
+        render: (_, record) => (
+          <>
+            <TokenCount value={record.cacheRead} /> /{' '}
+            <TokenCount value={record.cacheWrite} />
+          </>
+        ),
       },
       {
         title: t('缓存命中'),

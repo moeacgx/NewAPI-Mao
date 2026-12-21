@@ -33,6 +33,7 @@ import { Route as OauthProviderRouteImport } from './routes/oauth/$provider'
 import { Route as PricingIndexRouteImport } from './routes/pricing/index'
 import { Route as RankingsIndexRouteImport } from './routes/rankings/index'
 import { Route as SetupIndexRouteImport } from './routes/setup/index'
+import { Route as SupplierApplicationsIndexRouteImport } from './routes/supplier-applications/index'
 import { Route as authUserResetRouteImport } from './routes/(auth)/user/reset'
 import { Route as AuthenticatedAffiliateManagementIndexRouteImport } from './routes/_authenticated/affiliate-management/index'
 import { Route as AuthenticatedAffiliateIndexRouteImport } from './routes/_authenticated/affiliate/index'
@@ -40,6 +41,8 @@ import { Route as AuthenticatedBenefitsIndexRouteImport } from './routes/_authen
 import { Route as AuthenticatedCanvasIndexRouteImport } from './routes/_authenticated/canvas/index'
 import { Route as AuthenticatedChannelsIndexRouteImport } from './routes/_authenticated/channels/index'
 import { Route as AuthenticatedChatChatIdRouteImport } from './routes/_authenticated/chat/$chatId'
+import { Route as AuthenticatedConnectIndexRouteImport } from './routes/_authenticated/connect/index'
+import { Route as AuthenticatedConnectGuideRouteImport } from './routes/_authenticated/connect/$guide'
 import { Route as AuthenticatedDashboardIndexRouteImport } from './routes/_authenticated/dashboard/index'
 import { Route as AuthenticatedDashboardSectionRouteImport } from './routes/_authenticated/dashboard/$section'
 import { Route as AuthenticatedErrorsErrorRouteImport } from './routes/_authenticated/errors/$error'
@@ -60,7 +63,6 @@ import { Route as AuthenticatedRedemptionCodesIndexRouteImport } from './routes/
 import { Route as AuthenticatedSecurityAuditIndexRouteImport } from './routes/_authenticated/security-audit/index'
 import { Route as AuthenticatedSubscriptionsIndexRouteImport } from './routes/_authenticated/subscriptions/index'
 import { Route as AuthenticatedSupplierApplicationManagementIndexRouteImport } from './routes/_authenticated/supplier-application-management/index'
-import { Route as AuthenticatedSupplierApplicationsIndexRouteImport } from './routes/_authenticated/supplier-applications/index'
 import { Route as AuthenticatedSystemInfoIndexRouteImport } from './routes/_authenticated/system-info/index'
 import { Route as AuthenticatedSystemSettingsIndexRouteImport } from './routes/_authenticated/system-settings/index'
 import { Route as AuthenticatedTaskPluginsIndexRouteImport } from './routes/_authenticated/task-plugins/index'
@@ -208,6 +210,12 @@ const SetupIndexRoute = SetupIndexRouteImport.update({
   path: '/setup/',
   getParentRoute: () => rootRouteImport,
 } as any)
+const SupplierApplicationsIndexRoute =
+  SupplierApplicationsIndexRouteImport.update({
+    id: '/supplier-applications/',
+    path: '/supplier-applications/',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const authUserResetRoute = authUserResetRouteImport.update({
   id: '/user/reset',
   path: '/user/reset',
@@ -248,6 +256,18 @@ const AuthenticatedChatChatIdRoute = AuthenticatedChatChatIdRouteImport.update({
   path: '/chat/$chatId',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
+const AuthenticatedConnectIndexRoute =
+  AuthenticatedConnectIndexRouteImport.update({
+    id: '/connect/',
+    path: '/connect/',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
+const AuthenticatedConnectGuideRoute =
+  AuthenticatedConnectGuideRouteImport.update({
+    id: '/connect/$guide',
+    path: '/connect/$guide',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
 const AuthenticatedDashboardIndexRoute =
   AuthenticatedDashboardIndexRouteImport.update({
     id: '/dashboard/',
@@ -365,12 +385,6 @@ const AuthenticatedSupplierApplicationManagementIndexRoute =
   AuthenticatedSupplierApplicationManagementIndexRouteImport.update({
     id: '/supplier-application-management/',
     path: '/supplier-application-management/',
-    getParentRoute: () => AuthenticatedRouteRoute,
-  } as any)
-const AuthenticatedSupplierApplicationsIndexRoute =
-  AuthenticatedSupplierApplicationsIndexRouteImport.update({
-    id: '/supplier-applications/',
-    path: '/supplier-applications/',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
 const AuthenticatedSystemInfoIndexRoute =
@@ -557,8 +571,10 @@ export interface FileRoutesByFullPath {
   '/pricing/': typeof PricingIndexRoute
   '/rankings/': typeof RankingsIndexRoute
   '/setup/': typeof SetupIndexRoute
+  '/supplier-applications/': typeof SupplierApplicationsIndexRoute
   '/user/reset': typeof authUserResetRoute
   '/chat/$chatId': typeof AuthenticatedChatChatIdRoute
+  '/connect/$guide': typeof AuthenticatedConnectGuideRoute
   '/dashboard/$section': typeof AuthenticatedDashboardSectionRoute
   '/errors/$error': typeof AuthenticatedErrorsErrorRoute
   '/models/$section': typeof AuthenticatedModelsSectionRoute
@@ -568,6 +584,7 @@ export interface FileRoutesByFullPath {
   '/benefits/': typeof AuthenticatedBenefitsIndexRoute
   '/canvas/': typeof AuthenticatedCanvasIndexRoute
   '/channels/': typeof AuthenticatedChannelsIndexRoute
+  '/connect/': typeof AuthenticatedConnectIndexRoute
   '/dashboard/': typeof AuthenticatedDashboardIndexRoute
   '/extensions/': typeof AuthenticatedExtensionsIndexRoute
   '/game-center/': typeof AuthenticatedGameCenterIndexRoute
@@ -585,7 +602,6 @@ export interface FileRoutesByFullPath {
   '/security-audit/': typeof AuthenticatedSecurityAuditIndexRoute
   '/subscriptions/': typeof AuthenticatedSubscriptionsIndexRoute
   '/supplier-application-management/': typeof AuthenticatedSupplierApplicationManagementIndexRoute
-  '/supplier-applications/': typeof AuthenticatedSupplierApplicationsIndexRoute
   '/system-info/': typeof AuthenticatedSystemInfoIndexRoute
   '/system-settings/': typeof AuthenticatedSystemSettingsIndexRoute
   '/task-plugins/': typeof AuthenticatedTaskPluginsIndexRoute
@@ -635,8 +651,10 @@ export interface FileRoutesByTo {
   '/pricing': typeof PricingIndexRoute
   '/rankings': typeof RankingsIndexRoute
   '/setup': typeof SetupIndexRoute
+  '/supplier-applications': typeof SupplierApplicationsIndexRoute
   '/user/reset': typeof authUserResetRoute
   '/chat/$chatId': typeof AuthenticatedChatChatIdRoute
+  '/connect/$guide': typeof AuthenticatedConnectGuideRoute
   '/dashboard/$section': typeof AuthenticatedDashboardSectionRoute
   '/errors/$error': typeof AuthenticatedErrorsErrorRoute
   '/models/$section': typeof AuthenticatedModelsSectionRoute
@@ -646,6 +664,7 @@ export interface FileRoutesByTo {
   '/benefits': typeof AuthenticatedBenefitsIndexRoute
   '/canvas': typeof AuthenticatedCanvasIndexRoute
   '/channels': typeof AuthenticatedChannelsIndexRoute
+  '/connect': typeof AuthenticatedConnectIndexRoute
   '/dashboard': typeof AuthenticatedDashboardIndexRoute
   '/extensions': typeof AuthenticatedExtensionsIndexRoute
   '/game-center': typeof AuthenticatedGameCenterIndexRoute
@@ -663,7 +682,6 @@ export interface FileRoutesByTo {
   '/security-audit': typeof AuthenticatedSecurityAuditIndexRoute
   '/subscriptions': typeof AuthenticatedSubscriptionsIndexRoute
   '/supplier-application-management': typeof AuthenticatedSupplierApplicationManagementIndexRoute
-  '/supplier-applications': typeof AuthenticatedSupplierApplicationsIndexRoute
   '/system-info': typeof AuthenticatedSystemInfoIndexRoute
   '/system-settings': typeof AuthenticatedSystemSettingsIndexRoute
   '/task-plugins': typeof AuthenticatedTaskPluginsIndexRoute
@@ -717,8 +735,10 @@ export interface FileRoutesById {
   '/pricing/': typeof PricingIndexRoute
   '/rankings/': typeof RankingsIndexRoute
   '/setup/': typeof SetupIndexRoute
+  '/supplier-applications/': typeof SupplierApplicationsIndexRoute
   '/(auth)/user/reset': typeof authUserResetRoute
   '/_authenticated/chat/$chatId': typeof AuthenticatedChatChatIdRoute
+  '/_authenticated/connect/$guide': typeof AuthenticatedConnectGuideRoute
   '/_authenticated/dashboard/$section': typeof AuthenticatedDashboardSectionRoute
   '/_authenticated/errors/$error': typeof AuthenticatedErrorsErrorRoute
   '/_authenticated/models/$section': typeof AuthenticatedModelsSectionRoute
@@ -728,6 +748,7 @@ export interface FileRoutesById {
   '/_authenticated/benefits/': typeof AuthenticatedBenefitsIndexRoute
   '/_authenticated/canvas/': typeof AuthenticatedCanvasIndexRoute
   '/_authenticated/channels/': typeof AuthenticatedChannelsIndexRoute
+  '/_authenticated/connect/': typeof AuthenticatedConnectIndexRoute
   '/_authenticated/dashboard/': typeof AuthenticatedDashboardIndexRoute
   '/_authenticated/extensions/': typeof AuthenticatedExtensionsIndexRoute
   '/_authenticated/game-center/': typeof AuthenticatedGameCenterIndexRoute
@@ -745,7 +766,6 @@ export interface FileRoutesById {
   '/_authenticated/security-audit/': typeof AuthenticatedSecurityAuditIndexRoute
   '/_authenticated/subscriptions/': typeof AuthenticatedSubscriptionsIndexRoute
   '/_authenticated/supplier-application-management/': typeof AuthenticatedSupplierApplicationManagementIndexRoute
-  '/_authenticated/supplier-applications/': typeof AuthenticatedSupplierApplicationsIndexRoute
   '/_authenticated/system-info/': typeof AuthenticatedSystemInfoIndexRoute
   '/_authenticated/system-settings/': typeof AuthenticatedSystemSettingsIndexRoute
   '/_authenticated/task-plugins/': typeof AuthenticatedTaskPluginsIndexRoute
@@ -798,8 +818,10 @@ export interface FileRouteTypes {
     | '/pricing/'
     | '/rankings/'
     | '/setup/'
+    | '/supplier-applications/'
     | '/user/reset'
     | '/chat/$chatId'
+    | '/connect/$guide'
     | '/dashboard/$section'
     | '/errors/$error'
     | '/models/$section'
@@ -809,6 +831,7 @@ export interface FileRouteTypes {
     | '/benefits/'
     | '/canvas/'
     | '/channels/'
+    | '/connect/'
     | '/dashboard/'
     | '/extensions/'
     | '/game-center/'
@@ -826,7 +849,6 @@ export interface FileRouteTypes {
     | '/security-audit/'
     | '/subscriptions/'
     | '/supplier-application-management/'
-    | '/supplier-applications/'
     | '/system-info/'
     | '/system-settings/'
     | '/task-plugins/'
@@ -876,8 +898,10 @@ export interface FileRouteTypes {
     | '/pricing'
     | '/rankings'
     | '/setup'
+    | '/supplier-applications'
     | '/user/reset'
     | '/chat/$chatId'
+    | '/connect/$guide'
     | '/dashboard/$section'
     | '/errors/$error'
     | '/models/$section'
@@ -887,6 +911,7 @@ export interface FileRouteTypes {
     | '/benefits'
     | '/canvas'
     | '/channels'
+    | '/connect'
     | '/dashboard'
     | '/extensions'
     | '/game-center'
@@ -904,7 +929,6 @@ export interface FileRouteTypes {
     | '/security-audit'
     | '/subscriptions'
     | '/supplier-application-management'
-    | '/supplier-applications'
     | '/system-info'
     | '/system-settings'
     | '/task-plugins'
@@ -957,8 +981,10 @@ export interface FileRouteTypes {
     | '/pricing/'
     | '/rankings/'
     | '/setup/'
+    | '/supplier-applications/'
     | '/(auth)/user/reset'
     | '/_authenticated/chat/$chatId'
+    | '/_authenticated/connect/$guide'
     | '/_authenticated/dashboard/$section'
     | '/_authenticated/errors/$error'
     | '/_authenticated/models/$section'
@@ -968,6 +994,7 @@ export interface FileRouteTypes {
     | '/_authenticated/benefits/'
     | '/_authenticated/canvas/'
     | '/_authenticated/channels/'
+    | '/_authenticated/connect/'
     | '/_authenticated/dashboard/'
     | '/_authenticated/extensions/'
     | '/_authenticated/game-center/'
@@ -985,7 +1012,6 @@ export interface FileRouteTypes {
     | '/_authenticated/security-audit/'
     | '/_authenticated/subscriptions/'
     | '/_authenticated/supplier-application-management/'
-    | '/_authenticated/supplier-applications/'
     | '/_authenticated/system-info/'
     | '/_authenticated/system-settings/'
     | '/_authenticated/task-plugins/'
@@ -1030,6 +1056,7 @@ export interface RootRouteChildren {
   PricingIndexRoute: typeof PricingIndexRoute
   RankingsIndexRoute: typeof RankingsIndexRoute
   SetupIndexRoute: typeof SetupIndexRoute
+  SupplierApplicationsIndexRoute: typeof SupplierApplicationsIndexRoute
   PricingModelIdIndexRoute: typeof PricingModelIdIndexRoute
 }
 
@@ -1045,7 +1072,7 @@ declare module '@tanstack/react-router' {
     '/(auth)': {
       id: '/(auth)'
       path: ''
-      fullPath: ''
+      fullPath: '/'
       preLoaderRoute: typeof authRouteRouteImport
       parentRoute: typeof rootRouteImport
     }
@@ -1203,6 +1230,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SetupIndexRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/supplier-applications/': {
+      id: '/supplier-applications/'
+      path: '/supplier-applications'
+      fullPath: '/supplier-applications/'
+      preLoaderRoute: typeof SupplierApplicationsIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/(auth)/user/reset': {
       id: '/(auth)/user/reset'
       path: '/user/reset'
@@ -1250,6 +1284,20 @@ declare module '@tanstack/react-router' {
       path: '/chat/$chatId'
       fullPath: '/chat/$chatId'
       preLoaderRoute: typeof AuthenticatedChatChatIdRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/connect/': {
+      id: '/_authenticated/connect/'
+      path: '/connect'
+      fullPath: '/connect/'
+      preLoaderRoute: typeof AuthenticatedConnectIndexRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/connect/$guide': {
+      id: '/_authenticated/connect/$guide'
+      path: '/connect/$guide'
+      fullPath: '/connect/$guide'
+      preLoaderRoute: typeof AuthenticatedConnectGuideRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
     '/_authenticated/dashboard/': {
@@ -1390,13 +1438,6 @@ declare module '@tanstack/react-router' {
       path: '/supplier-application-management'
       fullPath: '/supplier-application-management/'
       preLoaderRoute: typeof AuthenticatedSupplierApplicationManagementIndexRouteImport
-      parentRoute: typeof AuthenticatedRouteRoute
-    }
-    '/_authenticated/supplier-applications/': {
-      id: '/_authenticated/supplier-applications/'
-      path: '/supplier-applications'
-      fullPath: '/supplier-applications/'
-      preLoaderRoute: typeof AuthenticatedSupplierApplicationsIndexRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
     '/_authenticated/system-info/': {
@@ -1681,6 +1722,7 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedSystemSettingsRouteRoute: typeof AuthenticatedSystemSettingsRouteRouteWithChildren
   AuthenticatedChat2linkRoute: typeof AuthenticatedChat2linkRoute
   AuthenticatedChatChatIdRoute: typeof AuthenticatedChatChatIdRoute
+  AuthenticatedConnectGuideRoute: typeof AuthenticatedConnectGuideRoute
   AuthenticatedDashboardSectionRoute: typeof AuthenticatedDashboardSectionRoute
   AuthenticatedErrorsErrorRoute: typeof AuthenticatedErrorsErrorRoute
   AuthenticatedModelsSectionRoute: typeof AuthenticatedModelsSectionRoute
@@ -1690,6 +1732,7 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedBenefitsIndexRoute: typeof AuthenticatedBenefitsIndexRoute
   AuthenticatedCanvasIndexRoute: typeof AuthenticatedCanvasIndexRoute
   AuthenticatedChannelsIndexRoute: typeof AuthenticatedChannelsIndexRoute
+  AuthenticatedConnectIndexRoute: typeof AuthenticatedConnectIndexRoute
   AuthenticatedDashboardIndexRoute: typeof AuthenticatedDashboardIndexRoute
   AuthenticatedExtensionsIndexRoute: typeof AuthenticatedExtensionsIndexRoute
   AuthenticatedGameCenterIndexRoute: typeof AuthenticatedGameCenterIndexRoute
@@ -1707,7 +1750,6 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedSecurityAuditIndexRoute: typeof AuthenticatedSecurityAuditIndexRoute
   AuthenticatedSubscriptionsIndexRoute: typeof AuthenticatedSubscriptionsIndexRoute
   AuthenticatedSupplierApplicationManagementIndexRoute: typeof AuthenticatedSupplierApplicationManagementIndexRoute
-  AuthenticatedSupplierApplicationsIndexRoute: typeof AuthenticatedSupplierApplicationsIndexRoute
   AuthenticatedSystemInfoIndexRoute: typeof AuthenticatedSystemInfoIndexRoute
   AuthenticatedTaskPluginsIndexRoute: typeof AuthenticatedTaskPluginsIndexRoute
   AuthenticatedTicketManagementIndexRoute: typeof AuthenticatedTicketManagementIndexRoute
@@ -1724,6 +1766,7 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
     AuthenticatedSystemSettingsRouteRouteWithChildren,
   AuthenticatedChat2linkRoute: AuthenticatedChat2linkRoute,
   AuthenticatedChatChatIdRoute: AuthenticatedChatChatIdRoute,
+  AuthenticatedConnectGuideRoute: AuthenticatedConnectGuideRoute,
   AuthenticatedDashboardSectionRoute: AuthenticatedDashboardSectionRoute,
   AuthenticatedErrorsErrorRoute: AuthenticatedErrorsErrorRoute,
   AuthenticatedModelsSectionRoute: AuthenticatedModelsSectionRoute,
@@ -1734,6 +1777,7 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedBenefitsIndexRoute: AuthenticatedBenefitsIndexRoute,
   AuthenticatedCanvasIndexRoute: AuthenticatedCanvasIndexRoute,
   AuthenticatedChannelsIndexRoute: AuthenticatedChannelsIndexRoute,
+  AuthenticatedConnectIndexRoute: AuthenticatedConnectIndexRoute,
   AuthenticatedDashboardIndexRoute: AuthenticatedDashboardIndexRoute,
   AuthenticatedExtensionsIndexRoute: AuthenticatedExtensionsIndexRoute,
   AuthenticatedGameCenterIndexRoute: AuthenticatedGameCenterIndexRoute,
@@ -1755,8 +1799,6 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedSubscriptionsIndexRoute: AuthenticatedSubscriptionsIndexRoute,
   AuthenticatedSupplierApplicationManagementIndexRoute:
     AuthenticatedSupplierApplicationManagementIndexRoute,
-  AuthenticatedSupplierApplicationsIndexRoute:
-    AuthenticatedSupplierApplicationsIndexRoute,
   AuthenticatedSystemInfoIndexRoute: AuthenticatedSystemInfoIndexRoute,
   AuthenticatedTaskPluginsIndexRoute: AuthenticatedTaskPluginsIndexRoute,
   AuthenticatedTicketManagementIndexRoute:
@@ -1790,6 +1832,7 @@ const rootRouteChildren: RootRouteChildren = {
   PricingIndexRoute: PricingIndexRoute,
   RankingsIndexRoute: RankingsIndexRoute,
   SetupIndexRoute: SetupIndexRoute,
+  SupplierApplicationsIndexRoute: SupplierApplicationsIndexRoute,
   PricingModelIdIndexRoute: PricingModelIdIndexRoute,
 }
 export const routeTree = rootRouteImport

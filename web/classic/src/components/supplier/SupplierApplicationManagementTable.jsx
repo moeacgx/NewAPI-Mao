@@ -34,17 +34,18 @@ import {
   Spin,
   Banner,
 } from '@douyinfe/semi-ui';
-import { IconSearch, IconEyeOpened } from '@douyinfe/semi-icons';
+import { IconSearch, IconEyeOpened, IconExternalOpen } from '@douyinfe/semi-icons';
 import { useTranslation } from 'react-i18next';
 import { API, showError, showSuccess, timestamp2string } from '../../helpers';
 import {
   SupplierConversationDialog,
+  appendSupplierMessage,
+  applySupplierUnread,
   supplierDetailColumnStyle,
   supplierDetailFactsStyle,
   supplierSheetBodyStyle,
   useSupplierSheetWidth,
 } from './SupplierConversation';
-import SupplierMessageCount from './SupplierMessageCount';
 
 const { Text, Paragraph } = Typography;
 
@@ -79,6 +80,30 @@ const platformLabels = {
   deepseek: 'DeepSeek',
   other: 'Other',
 };
+
+// Display-boundary guard for stored site URLs: only an explicit, well-formed
+// absolute http(s) address becomes a link. Returns the trimmed href, or null.
+function getSafeSiteHref(value) {
+  if (typeof value !== 'string') return null;
+  // Reject raw C0, DEL and C1 control characters before trimming; trim() would
+  // otherwise hide leading tabs, trailing newlines or surrounding CRLF.
+  if (/[\u0000-\u001f\u007f-\u009f]/.test(value)) return null;
+  const text = value.trim();
+  if (/[\s\u0000-\u001f\u007f\\]/.test(text)) return null;
+  const match = /^https?:\/\/([^/?#]*)/i.exec(text);
+  if (!match || match[1] === '' || match[1].includes('@')) return null;
+  try {
+    const url = new URL(text);
+    if (url.hostname === '') return null;
+    // The href must resolve to the same target the parser validated, whatever
+    // the current page base is.
+    if (new URL(text, 'https://base.invalid/a/b').href !== url.href)
+      return null;
+    return text;
+  } catch {
+    return null;
+  }
+}
 
 const SupplierApplicationManagementTable = () => {
   const { t } = useTranslation();
@@ -159,6 +184,36 @@ const SupplierApplicationManagementTable = () => {
     loadApplications(page);
   };
 
+  const conversationFor = (record, lockSheet) => (
+    <SupplierConversationDialog
+      applicationId={record.id}
+      siteName={record.site_name}
+      messages={record.messages}
+      canSend={hasWritePermission}
+      mode='admin'
+      unreadCount={record.unread_count}
+      onOpenChange={lockSheet ? setConversationOpen : undefined}
+      onRead={(unread) => {
+        setSelectedApp((current) =>
+          applySupplierUnread(current, record.id, unread),
+        );
+        setApplications((current) =>
+          current.map((item) => applySupplierUnread(item, record.id, unread)),
+        );
+      }}
+      onSent={(message) => {
+        setSelectedApp((current) =>
+          appendSupplierMessage(current, record.id, message),
+        );
+        setApplications((current) =>
+          current.map((item) =>
+            appendSupplierMessage(item, record.id, message),
+          ),
+        );
+      }}
+    />
+  );
+
   const viewDetail = async (record) => {
     try {
       const res = await API.get(`/api/supplier-application-admin/${record.id}`);
@@ -233,9 +288,50 @@ const SupplierApplicationManagementTable = () => {
       render: (text, record) => (
         <span className='inline-flex items-center gap-2'>
           <Text strong>{text}</Text>
-          <SupplierMessageCount count={record.unread_count} />
+          {conversationFor(record, false)}
         </span>
       ),
+    },
+    {
+      title: t('Website URL'),
+      dataIndex: 'site_url',
+      width: 220,
+      render: (text) => {
+        const url = getSafeSiteHref(text);
+        if (!url) {
+          return <Text type='tertiary'>-</Text>;
+        }
+        return (
+          <a
+            href={url}
+            target='_blank'
+            rel='noopener noreferrer'
+            title={url}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 4,
+              maxWidth: 200,
+              color: 'var(--semi-color-link)',
+            }}
+          >
+            <span
+              style={{
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              {url}
+            </span>
+            <IconExternalOpen
+              size='small'
+              aria-hidden='true'
+              style={{ flexShrink: 0 }}
+            />
+          </a>
+        );
+      },
     },
     {
       title: t('Contact'),
@@ -350,9 +446,16 @@ const SupplierApplicationManagementTable = () => {
 
       <SideSheet
         title={
-          selectedApp
-            ? `#${selectedApp.id} ${selectedApp.site_name}`
-            : t('View details')
+          selectedApp ? (
+            <span className='inline-flex max-w-full items-center gap-2'>
+              <span style={{ overflowWrap: 'anywhere' }}>
+                {`#${selectedApp.id} ${selectedApp.site_name}`}
+              </span>
+              {conversationFor(selectedApp, true)}
+            </span>
+          ) : (
+            t('View details')
+          )
         }
         visible={detailVisible}
         onCancel={() => setDetailVisible(false)}
@@ -569,45 +672,6 @@ const SupplierApplicationManagementTable = () => {
                   )}
                 />
               )}
-            </div>
-
-            <div style={{ flexShrink: 0 }}>
-            <SupplierConversationDialog
-              applicationId={selectedApp.id}
-              siteName={selectedApp.site_name}
-              messages={selectedApp.messages}
-              canSend={hasWritePermission}
-              mode='admin'
-              unreadCount={selectedApp.unread_count}
-              onOpenChange={setConversationOpen}
-              onRead={(unread) => {
-                const apply = (application) =>
-                  !application || application.id !== selectedApp.id
-                    ? application
-                    : { ...application, unread_count: unread };
-                setSelectedApp((current) => apply(current));
-                setApplications((current) => current.map((item) => apply(item)));
-              }}
-              onSent={(message) => {
-                const append = (application) => {
-                  if (!application || application.id !== selectedApp.id)
-                    return application;
-                  const next = [...(application.messages || [])];
-                  if (next.some((item) => item.id === message.id))
-                    return application;
-                  next.push(message);
-                  return {
-                    ...application,
-                    messages: next,
-                    message_count: (application.message_count || 0) + 1,
-                  };
-                };
-                setSelectedApp((current) => append(current));
-                setApplications((current) =>
-                  current.map((item) => append(item)),
-                );
-              }}
-            />
             </div>
           </div>
         )}

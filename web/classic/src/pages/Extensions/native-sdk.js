@@ -31,6 +31,7 @@ import {
   Button,
   ButtonGroup,
   Card,
+  Checkbox,
   Collapsible,
   DatePicker,
   Empty,
@@ -74,6 +75,7 @@ import { createClassicNativeHelpers } from './native-sdk-helpers';
 
 const ReactModule = Object.freeze({
   default: React,
+  createElement: React.createElement,
   Fragment,
   useCallback,
   useEffect,
@@ -89,6 +91,7 @@ const SemiUI = Object.freeze({
   Button,
   ButtonGroup,
   Card,
+  Checkbox,
   Collapsible,
   DatePicker,
   Empty,

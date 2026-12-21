@@ -133,12 +133,15 @@ func UsageFromChatUsage(src *dto.Usage) *dto.Usage {
 	} else {
 		usage.TotalTokens = usage.InputTokens + usage.OutputTokens
 	}
-	_, cacheCreationPresent := src.GetCacheCreationTokensWithPresence()
+	cacheCreationTokens, cacheCreationPresent := src.GetCacheCreationTokensWithPresence()
+	// Claude 的零写入标记随用量快照传递，单独出现时沿用原有的空输入详情。
+	includeCacheDetails := cacheCreationPresent && (src.UsageSource != dto.BillingUsageSemanticAnthropic || cacheCreationTokens > 0)
+	usage.PromptTokensDetails.HasCachedTokens = src.PromptTokensDetails.HasCachedTokens
 	if src.PromptTokensDetails.CachedTokens != 0 ||
 		src.PromptTokensDetails.ImageTokens != 0 ||
 		src.PromptTokensDetails.AudioTokens != 0 ||
 		src.PromptTokensDetails.TextTokens != 0 ||
-		cacheCreationPresent {
+		includeCacheDetails {
 		details := src.PromptTokensDetails
 		usage.InputTokensDetails = &details
 	}

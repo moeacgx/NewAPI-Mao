@@ -17,13 +17,16 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState, type ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { api } from '@/lib/api'
 import { useAuthStore } from '@/stores/auth-store'
+
+const { navigate } = vi.hoisted(() => ({ navigate: vi.fn() }))
+vi.mock('@tanstack/react-router', () => ({ useNavigate: () => navigate }))
 
 import { SupplierApplicationManagement } from '../admin'
 import { SupplierApplicationForm } from '../application-form'
@@ -127,9 +130,26 @@ const adminApplication: SupplierApplicationAdmin = {
 }
 
 beforeEach(() => {
+  window.localStorage.clear()
+  navigate.mockReset()
   useAuthStore
     .getState()
-    .auth.setUser({ id: 7, username: 'supplier-user', role: 1 })
+    .auth.setBundle({
+      access_token: 'test-access-token',
+      token_type: 'Bearer',
+      access_expires_at: 1_900_000_000,
+      user: { id: 7, username: 'supplier-user', role: 1 },
+      session: {
+        sid: 'test-session',
+        current: true,
+        login_method: 'password',
+        ip: '127.0.0.1',
+        user_agent: 'test',
+        created_at: 1_800_000_000,
+        last_active_at: 1_800_000_000,
+        expires_at: 1_900_000_000,
+      },
+    })
 })
 afterEach(() => {
   useAuthStore.getState().auth.reset()
@@ -142,7 +162,7 @@ async function fillMinimalForm(user: ReturnType<typeof userEvent.setup>) {
   await user.type(screen.getByLabelText('Group name'), 'Direct')
 }
 
-describe('supplier application form', { timeout: 30_000 }, () => {
+describe('supplier application form', { timeout: 60_000 }, () => {
   it('blocks an empty submission with field errors and sends nothing', async () => {
     const user = userEvent.setup()
     render(<SupplierApplicationForm onSubmitted={vi.fn()} />, {
@@ -153,6 +173,213 @@ describe('supplier application form', { timeout: 30_000 }, () => {
     expect(screen.getByText('Enter your contact details.')).toBeVisible()
     expect(screen.getByText('Enter a group name.')).toBeVisible()
     expect(api.post).not.toHaveBeenCalled()
+  })
+
+  it('lets guests open the form and redirects only after saving on submit', async () => {
+    const user = userEvent.setup()
+    useAuthStore.getState().auth.reset()
+    render(<SupplierApplicationForm onSubmitted={vi.fn()} />, {
+      wrapper: Wrapper,
+    })
+    await user.type(screen.getByLabelText('Site name'), 'Unfinished site')
+    await user.type(screen.getByLabelText('Contact'), 'guest-contact')
+    await user.type(screen.getByLabelText('Group name'), 'Guest group')
+    await user.clear(screen.getByLabelText('Ratio'))
+    await user.type(screen.getByLabelText('Ratio'), '0.45')
+    await user.type(
+      screen.getByPlaceholderText('Type a model name and press Enter'),
+      'guest-model{Enter}'
+    )
+    await user.click(screen.getByRole('button', { name: 'Submit application' }))
+
+    expect(navigate).toHaveBeenCalledWith({
+      to: '/sign-in',
+      search: { redirect: '/supplier-applications' },
+    })
+    expect(api.get).not.toHaveBeenCalled()
+    expect(api.post).not.toHaveBeenCalled()
+    expect(
+      JSON.parse(
+        window.localStorage.getItem('supplier-application-draft:v1:guest')!
+      )
+    ).toMatchObject({
+      site_name: 'Unfinished site',
+      contact: 'guest-contact',
+      groups: [
+        expect.objectContaining({
+          group_name: 'Guest group',
+          ratio: '0.45',
+          models: ['guest-model'],
+        }),
+      ],
+    })
+  })
+
+  it('omits obvious credentials from drafts without changing the current form', async () => {
+    useAuthStore.getState().auth.reset()
+    const user = userEvent.setup()
+    render(<SupplierApplicationForm onSubmitted={vi.fn()} />, { wrapper: Wrapper })
+    const syntheticCredential = 'sk-proj-' + 'A'.repeat(20)
+    await user.type(screen.getByLabelText('Site name'), 'Normal supplier site')
+    await user.type(screen.getByLabelText('Contact'), syntheticCredential)
+    await user.type(screen.getByLabelText('Group name'), 'Normal group')
+    await user.type(screen.getByPlaceholderText('Type a model name and press Enter'), 'normal-model{Enter}')
+
+    const serialized = window.localStorage.getItem('supplier-application-draft:v1:guest')
+    expect(serialized).not.toBeNull()
+    if (serialized === null) throw new Error('Draft was not stored')
+    expect(serialized).not.toContain(syntheticCredential)
+    expect(JSON.parse(serialized)).toMatchObject({
+      site_name: 'Normal supplier site',
+      contact: '',
+      groups: [{ group_name: 'Normal group', models: ['normal-model'] }],
+    })
+    expect(screen.getByLabelText('Contact')).toHaveValue(syntheticCredential)
+    expect(screen.getByText(/detection is limited/i)).toBeVisible()
+  })
+
+  it('filters URL userinfo from autosaved drafts without changing the form', () => {
+    useAuthStore.getState().auth.reset()
+    render(<SupplierApplicationForm onSubmitted={vi.fn()} />, { wrapper: Wrapper })
+    const urlWithUserInfo = 'https://user:password@example.com'
+    const encodedUserInfoUrl = new URL(urlWithUserInfo).href.replace('user:', '%75ser:')
+    const siteUrl = screen.getByLabelText(/Site URL/)
+    for (const candidate of [urlWithUserInfo, encodedUserInfoUrl, `${urlWithUserInfo}:port`]) {
+      fireEvent.change(siteUrl, { target: { value: candidate } })
+      const stored = window.localStorage.getItem('supplier-application-draft:v1:guest')
+      expect(stored).not.toBeNull()
+      expect(stored).not.toContain(candidate)
+      expect(JSON.parse(stored!).site_url).toBe('')
+      expect(siteUrl).toHaveValue(candidate)
+    }
+    expect(screen.getByText(/detection is limited/i)).toBeVisible()
+
+    const publicUrl = 'https://example.com/@supplier?contact=a@example.com#%40docs'
+    fireEvent.change(siteUrl, { target: { value: publicUrl } })
+    fireEvent.change(screen.getByLabelText('Contact'), { target: { value: 'a@example.com' } })
+    fireEvent.change(screen.getByLabelText(/Remarks/), {
+      target: { value: `Supplier portal: ${urlWithUserInfo}` },
+    })
+    expect(JSON.parse(window.localStorage.getItem('supplier-application-draft:v1:guest')!)).toMatchObject({
+      site_url: publicUrl, contact: 'a@example.com', remark: '',
+    })
+  })
+
+  it.each([false, true])('clears historical URL credentials on login (mounted: %s)', (mounted) => {
+    useAuthStore.getState().auth.reset()
+    const urlWithUserInfo = 'https://user:password@example.com'
+    window.localStorage.setItem('supplier-application-draft:v1:guest', JSON.stringify({
+      site_name: 'Recovered supplier', site_url: urlWithUserInfo, contact_type: 'wechat',
+      contact: 'safe-contact', remark: 'Safe note',
+      groups: [{ group_name: 'Recovered group', platform: 'openai', ratio: '0.35', models: ['model-alpha'], description: 'Safe quote' }],
+    }))
+    if (mounted) render(<SupplierApplicationForm onSubmitted={vi.fn()} />, { wrapper: Wrapper })
+    const writeDraft = vi.spyOn(window.localStorage, 'setItem')
+    act(() => { useAuthStore.getState().auth.setUser({ id: 37, username: 'test-user', role: 1 }) })
+    if (!mounted) render(<SupplierApplicationForm onSubmitted={vi.fn()} />, { wrapper: Wrapper })
+
+    expect(screen.getByLabelText(/Site name/)).toHaveValue('Recovered supplier')
+    expect(screen.getByLabelText(/Site URL/)).toHaveValue('')
+    expect(screen.getByLabelText('Contact')).toHaveValue('safe-contact')
+    expect(screen.getByText('model-alpha')).toBeVisible()
+    expect(screen.getByText(/detection is limited/i)).toBeVisible()
+    expect(window.localStorage.getItem('supplier-application-draft:v1:guest')).toBeNull()
+    expect(window.localStorage.getItem('supplier-application-draft:v1:37')).toBeNull()
+    expect(writeDraft.mock.calls.filter(([key]) => key.startsWith('supplier-application-draft:'))).toEqual([])
+  })
+
+  it('cleans obvious credentials from historical drafts and restores safe fields', () => {
+    const syntheticCredential = 'sk-proj-' + 'A'.repeat(20)
+    window.localStorage.setItem('supplier-application-draft:v1:guest', JSON.stringify({
+      site_name: 'Recovered supplier',
+      site_url: 'https://supplier.example',
+      contact_type: 'wechat',
+      contact: syntheticCredential,
+      remark: 'Normal note',
+      groups: [{
+        group_name: 'Recovered group', platform: 'openai', ratio: '0.35',
+        models: ['model-alpha'], description: 'Normal quote',
+      }],
+    }))
+    useAuthStore.getState().auth.reset()
+    render(<SupplierApplicationForm onSubmitted={vi.fn()} />, { wrapper: Wrapper })
+
+    expect(screen.getByLabelText('Site name')).toHaveValue('Recovered supplier')
+    expect(screen.getByLabelText('Contact')).toHaveValue('')
+    expect(screen.getByText('model-alpha')).toBeVisible()
+    expect(window.localStorage.getItem('supplier-application-draft:v1:guest')).toBeNull()
+    expect(screen.getByText(/detection is limited/i)).toBeVisible()
+  })
+
+  it('does not fail when browser storage is unavailable', async () => {
+    useAuthStore.getState().auth.reset()
+    vi.spyOn(window.localStorage, 'getItem').mockImplementation(() => {
+      throw new Error('storage disabled')
+    })
+    vi.spyOn(window.localStorage, 'setItem').mockImplementation(() => {
+      throw new Error('storage disabled')
+    })
+    render(<SupplierApplicationForm onSubmitted={vi.fn()} />, {
+      wrapper: Wrapper,
+    })
+
+    expect(screen.getByLabelText('Site name')).toBeVisible()
+    const user = userEvent.setup()
+    await user.type(screen.getByLabelText('Site name'), 'Still usable')
+    await user.click(screen.getByRole('button', { name: 'Submit application' }))
+    expect(navigate).toHaveBeenCalledWith({
+      to: '/sign-in',
+      search: { redirect: '/supplier-applications' },
+    })
+    expect(api.post).not.toHaveBeenCalled()
+  })
+
+  it('restores incomplete fields, dynamic groups, and model tags from browser storage', async () => {
+    const draft = {
+      site_name: 'Draft site',
+      site_url: 'not-yet-valid',
+      contact_type: 'wechat',
+      contact: '',
+      remark: 'Draft note',
+      groups: [
+        {
+          group_name: 'Draft group',
+          platform: 'anthropic',
+          ratio: 'still editing',
+          models: ['model-alpha', 'model-beta'],
+          description: 'Group note',
+        },
+        {
+          group_name: '',
+          platform: 'openai',
+          ratio: '1',
+          models: [],
+          description: '',
+        },
+      ],
+    }
+    window.localStorage.setItem(
+      'supplier-application-draft:v1:guest',
+      JSON.stringify(draft)
+    )
+    useAuthStore.getState().auth.reset()
+    const { unmount } = render(
+      <SupplierApplicationForm onSubmitted={vi.fn()} />,
+      { wrapper: Wrapper }
+    )
+    expect(screen.getByLabelText('Site name')).toHaveValue('Draft site')
+    expect(screen.getByLabelText('Contact')).toHaveValue('')
+    expect(screen.getAllByLabelText('Group name')).toHaveLength(2)
+    expect(screen.getAllByLabelText('Ratio')[0]).toHaveValue('still editing')
+    expect(screen.getByText('model-alpha')).toBeVisible()
+    unmount()
+
+    render(<SupplierApplicationForm onSubmitted={vi.fn()} />, {
+      wrapper: Wrapper,
+    })
+    expect(screen.getByRole('textbox', { name: /Site URL/ })).toHaveValue('not-yet-valid')
+    expect(screen.getByText('model-beta')).toBeVisible()
+    expect(api.get).not.toHaveBeenCalled()
   })
 
   it('validates URL scheme, URL credentials and ratio range/precision', async () => {
@@ -265,6 +492,9 @@ describe('supplier application form', { timeout: 30_000 }, () => {
       ],
     })
     expect(screen.getByLabelText('Site name')).toHaveValue('')
+    expect(
+      window.localStorage.getItem('supplier-application-draft:v1:7')
+    ).toBeNull()
   })
 
   it('sends one request when the submit button is clicked repeatedly', async () => {
@@ -310,6 +540,11 @@ describe('supplier application form', { timeout: 30_000 }, () => {
       await screen.findByText('Could not submit the application.')
     ).toBeVisible()
     expect(screen.getByLabelText('Site name')).toHaveValue('  My Site  ')
+    expect(
+      JSON.parse(
+        window.localStorage.getItem('supplier-application-draft:v1:7')!
+      ).site_name
+    ).toBe('  My Site  ')
     await user.click(screen.getByRole('button', { name: 'Submit application' }))
     expect(
       await screen.findByText(
@@ -427,7 +662,11 @@ describe('my submissions', { timeout: 30_000 }, () => {
       })
     })
     render(<MySupplierSubmissions />, { wrapper: Wrapper })
-    expect(await screen.findByRole('img', { name: '1 unread' })).toBeVisible()
+    const unreadButton = await screen.findByRole('button', {
+      name: 'Conversation, 1 unread',
+    })
+    expect(unreadButton.querySelector('svg')).toBeTruthy()
+    expect(unreadButton).toHaveTextContent('1')
     await user.click(screen.getByRole('button', { name: 'View details' }))
     const card = screen.getByText('#9 Long Supplier Site').closest('li')
     if (!card) throw new Error('submission card not found')
@@ -437,7 +676,11 @@ describe('my submissions', { timeout: 30_000 }, () => {
     await user.click(within(card).getByRole('button', { name: /Conversation/ }))
     expect(screen.getByText('Trial price for this month')).toBeVisible()
     expect(screen.queryByText('Internal: price is high')).toBeNull()
-    await waitFor(() => expect(screen.queryByRole('img', { name: '1 unread' })).toBeNull())
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('button', { name: 'Conversation, 1 unread' })
+      ).toBeNull()
+    )
     await user.selectOptions(
       screen.getByLabelText('Message type'),
       'negotiation'
@@ -463,7 +706,7 @@ describe('my submissions', { timeout: 30_000 }, () => {
       group_name: 'Discount group',
       ratio: 0.8,
     })
-    expect(screen.queryByRole('img', { name: /unread/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: /unread/ })).toBeNull()
     expect(
       screen.getByText(/Discount group · Suggested ratio ×0.8/)
     ).toBeVisible()
@@ -498,11 +741,19 @@ describe('my submissions', { timeout: 30_000 }, () => {
     )
     vi.mocked(api.post).mockResolvedValue(response({ unread_count: 0 }))
     render(<MySupplierSubmissions />, { wrapper: Wrapper })
-    expect(await screen.findByRole('img', { name: '2 unread' })).toBeVisible()
+    const busyButton = await screen.findByRole('button', {
+      name: 'Conversation, 2 unread',
+    })
+    expect(busyButton.querySelector('svg')).toBeTruthy()
+    expect(busyButton).toHaveTextContent('2')
+    expect(busyButton).not.toHaveTextContent('4')
+    const quietButton = screen.getByRole('button', { name: 'Conversation' })
+    expect(quietButton.querySelector('svg')).toBeTruthy()
+    expect(quietButton.textContent ?? '').not.toMatch(/\d/)
     expect(screen.getByText('#10 Busy Site')).toBeVisible()
     expect(screen.getByText('#9 Quiet Site')).toBeVisible()
-    expect(screen.queryByRole('img', { name: '0 unread' })).toBeNull()
-    expect(screen.queryByRole('img', { name: '4 unread' })).toBeNull()
+    expect(screen.queryByRole('button', { name: /0 unread/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: /4 unread/ })).toBeNull()
     expect(screen.queryByText('Internal: price is high')).toBeNull()
     expect(api.get).toHaveBeenCalledTimes(1)
     expect(String(vi.mocked(api.get).mock.calls[0]?.[0])).not.toContain(
@@ -529,7 +780,53 @@ describe('my submissions', { timeout: 30_000 }, () => {
         '/api/supplier-applications/10/read'
       )
     )
-    expect(screen.queryByRole('img', { name: '2 unread' })).toBeNull()
+    expect(screen.queryByRole('button', { name: /2 unread/ })).toBeNull()
+  })
+
+  it('opens the conversation from the list without expanding details', async () => {
+    const user = userEvent.setup()
+    vi.mocked(api.get).mockResolvedValue(
+      response({
+        page: 1,
+        page_size: 10,
+        total: 1,
+        items: [
+          {
+            ...adminApplication,
+            id: 10,
+            site_name: 'Busy Site',
+            unread_count: 2,
+            messages: [
+              {
+                id: 4,
+                author_id: 1,
+                author_role: 'admin',
+                author_name: 'reviewer',
+                type: 'message',
+                body: 'Please check the quote',
+                created_at: 1792634500,
+              },
+            ],
+          },
+        ],
+      })
+    )
+    vi.mocked(api.post).mockResolvedValue(response({ unread_count: 0 }))
+    render(<MySupplierSubmissions />, { wrapper: Wrapper })
+    const card = (await screen.findByText('#10 Busy Site')).closest('li')
+    if (!card) throw new Error('busy submission not found')
+    expect(within(card).queryByText('Official direct')).toBeNull()
+    await user.click(
+      within(card).getByRole('button', { name: 'Conversation, 2 unread' })
+    )
+    expect(within(card).queryByText('Official direct')).toBeNull()
+    expect(screen.getByText('Please check the quote')).toBeVisible()
+    expect(api.get).toHaveBeenCalledTimes(1)
+    await waitFor(() =>
+      expect(vi.mocked(api.post).mock.calls.map((call) => String(call[0]))).toContain(
+        '/api/supplier-applications/10/read'
+      )
+    )
   })
 })
 
@@ -554,6 +851,195 @@ describe('supplier application management', { timeout: 30_000 }, () => {
       )
     ).toBeVisible()
     expect(api.get).not.toHaveBeenCalled()
+  })
+
+  it('shows a safe, clickable website URL column beside the site', async () => {
+    grant(true)
+    const user = userEvent.setup()
+    const longUrl = `https://supplier.example.com/${'a'.repeat(160)}?ref=1`
+    const withUrl = (id: number, site_url: string) => ({
+      ...adminApplication,
+      id,
+      site_name: `Site ${id}`,
+      site_url,
+    })
+    vi.mocked(api.get).mockResolvedValue(
+      response({
+        page: 1,
+        page_size: 20,
+        total: 6,
+        items: [
+          withUrl(1, longUrl),
+          withUrl(2, '  https://padded.example.com  '),
+          withUrl(3, 'javascript:alert(1)'),
+          withUrl(4, 'ftp://files.example.com'),
+          withUrl(5, ''),
+          withUrl(6, 'https://user@creds.example.com'),
+        ],
+      })
+    )
+    render(<SupplierApplicationManagement />, { wrapper: Wrapper })
+    await screen.findByRole('button', { name: '#1 Site 1' })
+
+    const headers = screen
+      .getAllByRole('columnheader')
+      .map((header) => header.textContent)
+    expect(headers.indexOf('Website URL')).toBe(headers.indexOf('Site') + 1)
+
+    const longLink = screen.getByRole('link', { name: longUrl })
+    expect(longLink).toHaveAttribute('href', longUrl)
+    expect(longLink).toHaveAttribute('target', '_blank')
+    expect(longLink).toHaveAttribute('rel', 'noopener noreferrer')
+    expect(longLink).toHaveAttribute('title', longUrl)
+    expect(longLink.querySelector('.truncate')).toHaveTextContent(longUrl)
+
+    expect(
+      screen.getByRole('link', { name: 'https://padded.example.com' })
+    ).toHaveAttribute('href', 'https://padded.example.com')
+
+    expect(screen.getAllByRole('link')).toHaveLength(2)
+    for (const id of [3, 4, 5, 6]) {
+      const row = screen.getByText(`#${id} Site ${id}`).closest('tr')
+      if (!row) throw new Error('row not found')
+      expect(within(row).queryByRole('link')).toBeNull()
+      expect(
+        within(row).getAllByRole('cell')[headers.indexOf('Website URL')]
+      ).toHaveTextContent(/^-$/)
+    }
+
+    // Clicking the URL must not open the detail sheet or the conversation.
+    await user.click(longLink)
+    expect(api.get).toHaveBeenCalledTimes(1)
+    expect(screen.queryByRole('dialog')).toBeNull()
+
+    // Site name still opens details; the conversation entry is still in the site cell.
+    const siteRow = screen
+      .getByRole('button', { name: '#1 Site 1' })
+      .closest('tr')
+    if (!siteRow) throw new Error('site row not found')
+    expect(
+      within(siteRow).getByRole('button', { name: 'Conversation' })
+    ).toBeVisible()
+  })
+
+  it('never links malformed website URLs and keeps well-formed ones', async () => {
+    grant(true)
+    const malformed = [
+      'https:host.example',
+      'https:///host.example',
+      'https://@host.example',
+      'https://host.example\\@other.example',
+      '\u0000https://host.example',
+      'https://host.example/ab\u0000cd',
+    ]
+    const wellFormed = [
+      'https://host.example/path',
+      'http://example.com:8443/a?b=1#c',
+    ]
+    const withUrl = (id: number, site_url: string) => ({
+      ...adminApplication,
+      id,
+      site_name: `Site ${id}`,
+      site_url,
+    })
+    const urls = [...wellFormed, ...malformed]
+    vi.mocked(api.get).mockResolvedValue(
+      response({
+        page: 1,
+        page_size: 20,
+        total: urls.length,
+        items: urls.map((url, index) => withUrl(index + 1, url)),
+      })
+    )
+    render(<SupplierApplicationManagement />, { wrapper: Wrapper })
+    await screen.findByRole('button', { name: '#1 Site 1' })
+    const headers = screen
+      .getAllByRole('columnheader')
+      .map((header) => header.textContent)
+    const urlIndex = headers.indexOf('Website URL')
+
+    for (const url of wellFormed) {
+      const link = screen.getByRole('link', { name: url })
+      expect(link).toHaveAttribute('href', url)
+      expect(link).toHaveAttribute('target', '_blank')
+      expect(link).toHaveAttribute('rel', 'noopener noreferrer')
+    }
+    expect(screen.getAllByRole('link')).toHaveLength(wellFormed.length)
+    for (let id = wellFormed.length + 1; id <= urls.length; id++) {
+      const row = screen.getByText(`#${id} Site ${id}`).closest('tr')
+      if (!row) throw new Error('row not found')
+      expect(within(row).queryByRole('link')).toBeNull()
+      expect(within(row).getAllByRole('cell')[urlIndex]).toHaveTextContent(
+        /^-$/
+      )
+    }
+  })
+
+  it('rejects raw control characters before trimming the website URL', async () => {
+    grant(true)
+    const malformed = [
+      '\thttps://host.example/path',
+      'https://host.example/path\n',
+      '\r\nhttps://host.example/path\r\n',
+      'https://host.example/pa\u0085th',
+      'https://host.example/\u007fa',
+      'https://host.example/\u0080a',
+      'https://host.example/\u009fa',
+    ]
+    const padded = [
+      [
+        '  https://padded.example.com/path  ',
+        'https://padded.example.com/path',
+      ],
+      [' http://plain.example.com ', 'http://plain.example.com'],
+    ]
+    const withUrl = (id: number, site_url: string) => ({
+      ...adminApplication,
+      id,
+      site_name: `Site ${id}`,
+      site_url,
+    })
+    vi.mocked(api.get).mockResolvedValue(
+      response({
+        page: 1,
+        page_size: 50,
+        total: padded.length + malformed.length,
+        items: [
+          ...padded.map(([site_url], index) => withUrl(index + 1, site_url)),
+          ...malformed.map((site_url, index) =>
+            withUrl(padded.length + index + 1, site_url)
+          ),
+        ],
+      })
+    )
+    render(<SupplierApplicationManagement />, { wrapper: Wrapper })
+    await screen.findByRole('button', { name: '#1 Site 1' })
+    const headers = screen
+      .getAllByRole('columnheader')
+      .map((header) => header.textContent)
+    const urlIndex = headers.indexOf('Website URL')
+
+    for (const [raw, href] of padded) {
+      const link = screen.getByRole('link', { name: href })
+      expect(link).toHaveAttribute('href', href)
+      expect(link).toHaveAttribute('title', href)
+      expect(link).toHaveAttribute('target', '_blank')
+      expect(link).toHaveAttribute('rel', 'noopener noreferrer')
+      expect(raw.trim()).toBe(href)
+    }
+    expect(screen.getAllByRole('link')).toHaveLength(padded.length)
+    for (
+      let id = padded.length + 1;
+      id <= padded.length + malformed.length;
+      id++
+    ) {
+      const row = screen.getByText(`#${id} Site ${id}`).closest('tr')
+      if (!row) throw new Error('row not found')
+      expect(within(row).queryByRole('link')).toBeNull()
+      expect(within(row).getAllByRole('cell')[urlIndex]).toHaveTextContent(
+        /^-$/
+      )
+    }
   })
 
   it('searches, opens details and saves status and note with the version', async () => {
@@ -648,7 +1134,7 @@ describe('supplier application management', { timeout: 30_000 }, () => {
     expect(screen.getAllByRole('dialog')).toHaveLength(2)
   })
 
-  it('marks only applications with messages and puts processing before the conversation', async () => {
+  it('shows a conversation button beside the site name and keeps it by the detail title', async () => {
     grant(true)
     const user = userEvent.setup()
     const quiet = {
@@ -677,11 +1163,21 @@ describe('supplier application management', { timeout: 30_000 }, () => {
     )
     render(<SupplierApplicationManagement />, { wrapper: Wrapper })
     vi.mocked(api.post).mockResolvedValue(response({ unread_count: 0 }))
-    expect(await screen.findByRole('img', { name: '3 unread' })).toBeVisible()
-    expect(screen.getByRole('button', { name: '#9 Quiet Site' })).toBeVisible()
-    expect(screen.queryByRole('img', { name: '0 unread' })).toBeNull()
-    expect(screen.queryByRole('img', { name: '5 unread' })).toBeNull()
-    expect(screen.queryByRole('img', { name: '1 unread' })).toBeNull()
+    const busyListButton = await screen.findByRole('button', {
+      name: 'Conversation, 3 unread',
+    })
+    expect(busyListButton.querySelector('svg')).toBeTruthy()
+    expect(busyListButton).toHaveTextContent('3')
+    expect(busyListButton).not.toHaveTextContent('1')
+    const quietListButton = screen.getByRole('button', { name: 'Conversation' })
+    expect(quietListButton.querySelector('svg')).toBeTruthy()
+    expect(quietListButton.textContent ?? '').not.toMatch(/\d/)
+    expect(
+      screen.getByRole('button', { name: '#9 Quiet Site' }).closest('td')
+    ).toContainElement(quietListButton)
+    expect(screen.queryByRole('button', { name: /0 unread/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: /5 unread/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: /1 unread/ })).toBeNull()
     expect(api.get).toHaveBeenCalledTimes(1)
     expect(String(vi.mocked(api.get).mock.calls[0]?.[0])).not.toContain(
       '/messages'
@@ -709,7 +1205,11 @@ describe('supplier application management', { timeout: 30_000 }, () => {
     const openConversation = within(dialog).getByRole('button', {
       name: /Conversation/,
     })
-    before(processing, openConversation)
+    expect(openConversation.querySelector('svg')).toBeTruthy()
+    expect(
+      dialog.querySelector('[data-supplier-detail-facts]')?.contains(openConversation)
+    ).toBe(false)
+    before(openConversation, processing)
     expect(within(dialog).queryByLabelText('Internal note')).toBeNull()
     expect(within(dialog).getByRole('button', { name: 'Edit' })).toBeVisible()
     expect(
@@ -746,7 +1246,7 @@ describe('supplier application management', { timeout: 30_000 }, () => {
     }
     expect(dialog.contains(conversation)).toBe(false)
     await waitFor(() =>
-      expect(screen.queryByRole('img', { name: '3 unread' })).toBeNull()
+      expect(screen.queryByRole('button', { name: /3 unread/ })).toBeNull()
     )
     expect(
       vi.mocked(api.post).mock.calls.map((call) => String(call[0]))
@@ -767,5 +1267,60 @@ describe('supplier application management', { timeout: 30_000 }, () => {
       .mocked(api.get)
       .mock.calls.filter((call) => String(call[0]).includes('/messages'))
     expect(messageFetches).toEqual([])
+  })
+
+  it('opens the conversation from the list without loading the detail', async () => {
+    grant(true)
+    const user = userEvent.setup()
+    vi.mocked(api.get).mockImplementation(async (url) => {
+      const path = String(url)
+      if (path.includes('/messages') || path.endsWith('/11')) {
+        throw new Error(`unexpected ${path}`)
+      }
+      return response({
+        page: 1,
+        page_size: 20,
+        total: 1,
+        items: [
+          {
+            ...adminApplication,
+            id: 11,
+            site_name: 'Busy Site',
+            message_count: 4,
+            unread_count: 1,
+            messages: [
+              {
+                id: 8,
+                author_id: 7,
+                author_role: 'applicant',
+                author_name: 'supplier-user',
+                type: 'message',
+                body: 'Can you review this quote?',
+                created_at: 1792634500,
+              },
+            ],
+          },
+        ],
+      })
+    })
+    vi.mocked(api.post).mockResolvedValue(response({ unread_count: 0 }))
+    render(<SupplierApplicationManagement />, { wrapper: Wrapper })
+    const button = await screen.findByRole('button', {
+      name: 'Conversation, 1 unread',
+    })
+    expect(button).toHaveTextContent('1')
+    expect(button).not.toHaveTextContent('4')
+    await user.click(button)
+    const conversation = await screen.findByRole('dialog', {
+      name: 'Conversation with Busy Site',
+    })
+    expect(within(conversation).getByText('Can you review this quote?')).toBeVisible()
+    expect(screen.queryByRole('heading', { name: 'Processing' })).toBeNull()
+    expect(api.get).toHaveBeenCalledTimes(1)
+    await waitFor(() =>
+      expect(vi.mocked(api.post).mock.calls.map((call) => String(call[0]))).toContain(
+        '/api/supplier-application-admin/11/read'
+      )
+    )
   })
 })

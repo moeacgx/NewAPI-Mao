@@ -25,10 +25,14 @@ type ChannelAnalyticsQuery struct {
 	DataOrigins         []string
 	Stream              *bool
 
-	Page      int
-	PageSize  int
-	SortBy    string
-	SortOrder string
+	Page           int
+	PageSize       int
+	SortBy         string
+	SortOrder      string
+	Fingerprint    string
+	IssueType      string
+	Classification string
+	Search         string
 }
 
 // ChannelAnalyticsStabilityQuery 描述运维稳定性矩阵的维度和重叠时间窗。
@@ -104,6 +108,10 @@ type ChannelAnalyticsSummary struct {
 	TotalTokens               int64    `json:"total_tokens"`
 	CacheReadTokens           int64    `json:"cache_read_tokens"`
 	CacheWriteTokens          int64    `json:"cache_write_tokens"`
+	CachePairedInputTokens    *int64   `json:"cache_paired_input_tokens"`
+	CachePairedReadTokens     *int64   `json:"cache_paired_read_tokens"`
+	CacheReadRatio            *float64 `json:"cache_read_ratio"`
+	CacheReportedWriteTokens  *int64   `json:"cache_reported_write_tokens"`
 	CacheRequestHitRate       *float64 `json:"cache_request_hit_rate"`
 	CacheTokenHitRate         *float64 `json:"cache_token_hit_rate"`
 	ChargedQuota              int64    `json:"charged_quota"`
@@ -292,6 +300,11 @@ type ChannelAnalyticsStatusResponse struct {
 }
 
 type ChannelAnalyticsFailureItem struct {
+	Fingerprint             string `json:"fingerprint"`
+	IssueType               string `json:"issue_type"`
+	ErrorCode               string `json:"error_code"`
+	Stream                  *bool  `json:"stream"`
+	GroupName               string `json:"group_name"`
 	EventId                 string `json:"event_id"`
 	CreatedAt               int64  `json:"created_at"`
 	RequestId               string `json:"request_id"`

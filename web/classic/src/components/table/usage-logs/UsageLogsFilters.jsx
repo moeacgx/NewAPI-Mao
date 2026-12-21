@@ -38,6 +38,7 @@ const LogsFilters = ({
   setLogType,
   loading,
   isAdminUser,
+  setShowExportModal,
   t,
 }) => {
   const [groupOptions, setGroupOptions] = useState([]);
@@ -260,6 +261,13 @@ const LogsFilters = ({
               size='small'
             >
               {t('列设置')}
+            </Button>
+            <Button
+              type='tertiary'
+              onClick={() => setShowExportModal(true)}
+              size='small'
+            >
+              {t('导出')}
             </Button>
           </div>
         </div>

@@ -41,6 +41,7 @@ const DEFAULT_SIDEBAR_MODULES: SidebarModulesAdminConfig = {
     enabled: true,
     playground: true,
     canvas: true,
+    connect: true,
     chat: true,
   },
   console: {
@@ -87,6 +88,7 @@ const DEFAULT_SIDEBAR_MODULES: SidebarModulesAdminConfig = {
 const URL_TO_CONFIG_MAP: Record<string, { section: string; module: string }> = {
   '/playground': { section: 'chat', module: 'playground' },
   '/canvas': { section: 'chat', module: 'canvas' },
+  '/connect': { section: 'chat', module: 'connect' },
   '/dashboard': { section: 'console', module: 'detail' },
   '/dashboard/overview': { section: 'console', module: 'detail' },
   '/dashboard/models': { section: 'console', module: 'detail' },

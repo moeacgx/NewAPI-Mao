@@ -96,12 +96,11 @@ export function useTopNavLinks(): TopNavLink[] {
     links.push({ title: t('Rankings'), href: '/rankings', requiresAuth })
   }
 
-  // Supplier application (login is required to submit; the route enforces it)
+  // The form is public; authentication is requested only when submitting.
   if (modules?.supplier_application !== false) {
     links.push({
       title: t('Supplier Application'),
       href: '/supplier-applications',
-      requiresAuth: !isAuthed,
     })
   }
 

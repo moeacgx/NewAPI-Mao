@@ -4,6 +4,7 @@ import (
 	"os"
 	"testing"
 
+	"github.com/QuantumNous/new-api/setting/channel_metrics_setting"
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -47,7 +48,65 @@ func TestChannelMetricPortableDialectsBuildBoundQueries(t *testing.T) {
 			statement := query.Find(&rows).Statement
 			assert.NotEmpty(t, statement.SQL.String())
 			assert.Len(t, statement.Vars, 7)
+			if test.name == "postgres" {
+				var count int64
+				statement := channelMetricPostgresCacheColumnsQuery(db).Count(&count).Statement
+				assert.Contains(t, statement.SQL.String(), `"pg_catalog"."pg_attribute"`)
+				assert.Contains(t, statement.SQL.String(), "pg_catalog.to_regclass")
+				assert.Contains(t, statement.SQL.String(), "count(*)")
+				assert.NotContains(t, statement.SQL.String(), "SELECT *")
+				assert.Len(t, statement.Vars, len(channelMetricCacheColumns)+1)
+			}
+			metrics := ChannelMetricBucketFilter{BucketLevel: "5m", StartTs: 300, EndTs: 600, Groups: []string{"route-a"}}
+			failures := ChannelFailureEventFilter{StartTs: 300, EndTs: 600, Groups: []string{"route-a"}}
+			performance, err := channelPerformanceAggregate(db, metrics, true, true)
+			require.NoError(t, err)
+			prepared := db.Table("(?) AS perf", performance).Find(&rows).Statement
+			assert.Contains(t, prepared.SQL.String(), "generation_output_tokens")
+			assert.Len(t, prepared.Vars, 4)
+			batchOptions := ChannelPerformanceQuery{
+				Display: metrics, Current: metrics, Baseline: metrics, Requested: true,
+				Rules: channel_metrics_setting.DefaultSetting(), HealthLevel: -1, CurrentReliable: true, BaselineReliable: true,
+				Models: []ChannelPerformanceIdentity{
+					{GroupHash: "group-a", ModelHash: "model-a"},
+					{GroupHash: "group-b", ModelHash: "model-b"},
+				},
+			}
+			batch, err := channelPerformanceFiltered(db, batchOptions, false)
+			require.NoError(t, err)
+			batchStatement := orderChannelPerformanceRows(db.Table("(?) AS selected", batch), batchOptions, false).Find(&[]ChannelPerformanceRow{}).Statement
+			require.NoError(t, batchStatement.Error)
+			assert.NotContains(t, batchStatement.SQL.String(), "group-a")
+			assert.Contains(t, batchStatement.Vars, "group-a")
+			assert.Contains(t, batchStatement.Vars, "model-b")
+			assert.NotContains(t, batchStatement.SQL.String(), "ROW_NUMBER")
+			assert.NotContains(t, batchStatement.SQL.String(), "WITH ")
+			_, err = ReconcileChannelFailureDimensions(db, ChannelErrorAggregateQuery{Attempts: metrics, Base: failures}, 300)
+			require.NoError(t, err)
+			_, _, err = QueryChannelErrors(db, ChannelErrorAggregateQuery{Attempts: metrics, Base: failures, Selected: failures,
+				UseAttemptCounts: true, Complete: true, View: "matrix", SortBy: "channel_incidence_rate", Limit: 20})
+			require.ErrorIs(t, err, gorm.ErrDryRunModeUnsupported)
 		})
+	}
+}
+
+func TestChannelMetricCacheColumnsReadyDuringSQLiteAddColumn(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	sqlDB.SetMaxOpenConns(1)
+	t.Cleanup(func() { require.NoError(t, sqlDB.Close()) })
+	require.NoError(t, db.Exec("CREATE TABLE channel_metric_buckets (id INTEGER PRIMARY KEY, bucket_level TEXT, bucket_ts INTEGER, dimension_hash TEXT)").Error)
+
+	ready, err := channelMetricCacheColumnsReady(db)
+	require.NoError(t, err)
+	assert.False(t, ready)
+	for index, column := range channelMetricCacheColumns {
+		require.NoError(t, db.Exec("ALTER TABLE channel_metric_buckets ADD COLUMN "+column+" INTEGER NOT NULL DEFAULT 0").Error)
+		ready, err = channelMetricCacheColumnsReady(db)
+		require.NoError(t, err)
+		assert.Equal(t, index == len(channelMetricCacheColumns)-1, ready)
 	}
 }
 

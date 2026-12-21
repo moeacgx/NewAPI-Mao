@@ -92,6 +92,8 @@ func GeminiResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, r
 		return nil, types.NewOpenAIError(err, types.ErrorCodeBadResponse, http.StatusInternalServerError)
 	}
 	finishReason := constant.FinishReasonStop
+	finishEmitted := false
+	sawToolCall := false
 	toolCallIndexByChoice := make(map[int]map[string]int)
 	nextToolCallIndexByChoice := make(map[int]int)
 	var streamErr *types.NewAPIError
@@ -124,13 +126,35 @@ func GeminiResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, r
 		return true
 	}
 
+	var details geminiStreamDetails
 	usage, streamAPIError := geminiStreamHandler(c, info, resp, func(data string, geminiResponse *dto.GeminiChatResponse) bool {
+		details.observe(geminiResponse.GetUsageMetadata())
 		response, isStop := streamResponseGeminiChat2OpenAI(geminiResponse)
 		response.Id = responseID
 		response.Created = created
 		response.Model = info.UpstreamModelName
+		hasUpstreamFinish := isStop
+		upstreamNonStopReason := ""
+		hasDelta := false
+		for choiceIdx := range response.Choices {
+			choice := &response.Choices[choiceIdx]
+			if choice.FinishReason != nil && *choice.FinishReason != "" {
+				hasUpstreamFinish = true
+				if upstreamNonStopReason == "" {
+					upstreamNonStopReason = *choice.FinishReason
+				}
+				choice.FinishReason = nil
+			}
+			if len(choice.Delta.ToolCalls) > 0 {
+				sawToolCall = true
+			}
+			if choice.Delta.GetContentString() != "" || choice.Delta.GetReasoningContent() != "" || len(choice.Delta.ToolCalls) > 0 {
+				hasDelta = true
+			}
+		}
 
 		if response.IsToolCall() {
+			sawToolCall = true
 			finishReason = constant.FinishReasonToolCalls
 		}
 		for choiceIdx := range response.Choices {
@@ -156,10 +180,18 @@ func GeminiResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, r
 			}
 		}
 
-		if !sendChunk(response) {
-			return false
+		if hasDelta && !finishEmitted {
+			if !sendChunk(response) {
+				return false
+			}
 		}
-		if isStop {
+		if upstreamNonStopReason != "" {
+			finishReason = upstreamNonStopReason
+		} else if sawToolCall {
+			finishReason = constant.FinishReasonToolCalls
+		}
+		if hasUpstreamFinish && !finishEmitted {
+			finishEmitted = true
 			return sendChunk(helper.GenerateStopResponse(responseID, created, info.UpstreamModelName, finishReason))
 		}
 		return true
@@ -172,7 +204,7 @@ func GeminiResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, r
 	}
 
 	if usage != nil {
-		state.SetUsage(usage)
+		state.SetUsage(details.clientUsage(usage))
 	}
 	finalResults, err := relayconvert.FinalizeStreamResponse(c, info, state)
 	if err != nil {

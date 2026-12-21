@@ -80,6 +80,14 @@ type TokenCountMeta struct {
 	estimatePromptTokens int
 }
 
+// GeminiStreamMetrics 仅保存本次上游调用的观测值，与协议和结算快照独立。
+type GeminiStreamMetrics struct {
+	PromptTokens, ToolTokens       int
+	CandidateTokens, ThoughtTokens int
+	CacheRead                      int
+	CacheReadKnown                 bool
+}
+
 type RelayInfo struct {
 	TokenId        int
 	TokenKey       string
@@ -91,10 +99,18 @@ type RelayInfo struct {
 	// TokenQuotaPeriod is the token's period mode (none/daily/weekly); the period ledger is enforced even for unlimited tokens.
 	TokenQuotaPeriod string
 	// TokenPeriodStamp is the ledger window of this request's period reservation (model.TokenPeriodStamp.String); settlement refunds and async tasks only credit back to that window.
-	TokenPeriodStamp  string
-	StartTime         time.Time
-	FirstResponseTime time.Time
-	isFirstResponse   bool
+	TokenPeriodStamp               string
+	StartTime                      time.Time
+	FirstResponseTime              time.Time
+	ChannelMetricTextEnabled       bool
+	ChannelMetricFirstText         time.Time
+	ChannelMetricStreamCompletedAt time.Time
+	ChannelMetricStreamIncomplete  bool
+	ChannelMetricStreamMedia       bool
+	ChannelMetricTextStreams       int
+	ChannelMetricPreviousStatus    *StreamStatus
+	ChannelMetricGemini            GeminiStreamMetrics `json:"-"`
+	isFirstResponse                bool
 	// OnResponseData 用于请求状态观察，独立于首次响应计费指标，重试也会通知。
 	OnResponseData func(time.Time) `json:"-"`
 	//SendLastReasoningResponse bool
@@ -114,6 +130,9 @@ type RelayInfo struct {
 	// UpstreamResponseModelName 是上游响应声明的模型标识。
 	// 它与请求中发送的映射模型 UpstreamModelName 分开保存。
 	UpstreamResponseModelName string
+	ChannelEventCaptureModels bool
+	ChannelEventOverrideModel *string
+	ChannelEventRouteModel    string
 	// OnUpstreamModelEvidence 同步通知宿主正文模型声明，来源字段保持历史兼容。
 	OnUpstreamModelEvidence func(*RelayInfo, UpstreamModelEvidence) `json:"-"`
 	// OriginalRequestURLPath preserves the exact incoming path and query for
@@ -226,6 +245,21 @@ func (info *RelayInfo) ShouldForceResponses() bool {
 	}
 	switch info.RelayMode {
 	case relayconstant.RelayModeChatCompletions, relayconstant.RelayModeGemini, relayconstant.RelayModeResponses:
+		return true
+	default:
+		return false
+	}
+}
+
+func (info *RelayInfo) ObserveChannelMetricTextStream() bool {
+	if !info.ChannelMetricTextEnabled {
+		return false
+	}
+	if info.RelayFormat == types.RelayFormatClaude {
+		return true
+	}
+	switch info.RelayMode {
+	case relayconstant.RelayModeChatCompletions, relayconstant.RelayModeCompletions, relayconstant.RelayModeGemini, relayconstant.RelayModeResponses:
 		return true
 	default:
 		return false

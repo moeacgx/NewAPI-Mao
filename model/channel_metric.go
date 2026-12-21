@@ -3,6 +3,7 @@ package model
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -90,12 +91,28 @@ type ChannelMetricBucket struct {
 	OutputTokens             int64 `json:"output_tokens" gorm:"not null;default:0"`
 	CacheReadTokens          int64 `json:"cache_read_tokens" gorm:"not null;default:0"`
 	CacheWriteTokens         int64 `json:"cache_write_tokens" gorm:"not null;default:0"`
+	CacheUsageInput          int64 `gorm:"not null;default:0"`
+	CacheUsageOutput         int64 `gorm:"not null;default:0"`
+	CacheUsageWrite          int64 `gorm:"not null;default:0"`
+	CacheUsagePairedInput    int64 `gorm:"not null;default:0"`
+	CacheUsagePairedRead     int64 `gorm:"not null;default:0"`
+	CacheUsageInputCount     int64 `gorm:"not null;default:0"`
+	CacheUsageOutputCount    int64 `gorm:"not null;default:0"`
+	CacheUsageWriteCount     int64 `gorm:"not null;default:0"`
+	CacheUsagePairCount      int64 `gorm:"not null;default:0"`
 	ChargedQuota             int64 `json:"charged_quota" gorm:"not null;default:0"`
 	ChargedMicroUsd          int64 `json:"charged_micro_usd" gorm:"not null;default:0"`
 	LatencySumMs             int64 `json:"latency_sum_ms" gorm:"not null;default:0"`
 	LatencyCount             int64 `json:"latency_count" gorm:"not null;default:0"`
 	TtftSumMs                int64 `json:"ttft_sum_ms" gorm:"not null;default:0"`
 	TtftCount                int64 `json:"ttft_count" gorm:"not null;default:0"`
+	ObservabilityV2Count     int64 `gorm:"not null;default:0"`
+	RealTtftCount            int64 `gorm:"not null;default:0"`
+	RealTtftSumMs            int64 `gorm:"not null;default:0"`
+	GenerationCandidateCount int64 `gorm:"not null;default:0"`
+	GenerationSampleCount    int64 `gorm:"not null;default:0"`
+	GenerationOutputTokens   int64 `gorm:"not null;default:0"`
+	GenerationDurationMs     int64 `gorm:"not null;default:0"`
 	DimensionOverflowCount   int64 `json:"dimension_overflow_count" gorm:"not null;default:0"`
 	DroppedMetricEventCount  int64 `json:"dropped_metric_event_count" gorm:"not null;default:0"`
 	DroppedFailureEventCount int64 `json:"dropped_failure_event_count" gorm:"not null;default:0"`
@@ -191,7 +208,14 @@ func (bucket *ChannelMetricBucket) SetTtftHistogram(values [ChannelMetricHistogr
 // ChannelFailureEvent 是与完整业务日志解耦的最小化失败明细。
 type ChannelFailureEvent struct {
 	EventId                 string `json:"event_id" gorm:"column:event_id;size:64;primaryKey"`
-	CreatedAt               int64  `json:"created_at" gorm:"not null;index:idx_cfe_created;index:idx_cfe_channel_time,priority:2;index:idx_cfe_outcome_time,priority:2;index:idx_cfe_upstatus_time,priority:3;index:idx_cfe_reqmodel_time,priority:2;index:idx_cfe_upmodel_time,priority:2;index:idx_cfe_origin_time,priority:2"`
+	CreatedAt               int64  `json:"created_at" gorm:"not null;index:idx_cfe_created;index:idx_cfe_channel_time,priority:2;index:idx_cfe_outcome_time,priority:2;index:idx_cfe_upstatus_time,priority:3;index:idx_cfe_reqmodel_time,priority:2;index:idx_cfe_upmodel_time,priority:2;index:idx_cfe_origin_time,priority:2;index:idx_cfe_fingerprint_time,priority:2;index:idx_cfe_issue_time,priority:2"`
+	Fingerprint             string `gorm:"size:64;not null;default:'';index:idx_cfe_fingerprint_time,priority:1"`
+	ClassificationLimited   bool
+	IssueType               string `gorm:"size:32;not null;default:'';index:idx_cfe_issue_time,priority:1"`
+	ErrorCode               string `gorm:"size:64;not null;default:''"`
+	Stream                  *bool
+	SafeErrorTemplate       string `gorm:"size:191;not null;default:''"`
+	GroupHash               string `gorm:"size:64;not null;default:''"`
 	RequestId               string `json:"request_id" gorm:"size:128;not null;default:''"`
 	AttemptSeq              int    `json:"attempt_seq" gorm:"not null;default:0"`
 	RetryPlanned            bool   `json:"retry_planned" gorm:"not null;default:false"`
@@ -300,9 +324,7 @@ func ChannelAnalyticsLogDBSupported(db *gorm.DB) bool {
 	}
 }
 
-// ChannelAnalyticsLogDBReady is intentionally read-only. Non-master processes
-// can call it before the migration owner has created the facts without racing
-// AutoMigrate in multiple processes.
+// ChannelAnalyticsLogDBReady 只检查基础表。混部时缓存列可降级，非主节点不执行迁移。
 func ChannelAnalyticsLogDBReady(db *gorm.DB) bool {
 	if !ChannelAnalyticsLogDBSupported(db) {
 		return false
@@ -311,6 +333,44 @@ func ChannelAnalyticsLogDBReady(db *gorm.DB) bool {
 		db.Migrator().HasTable(&ChannelFailureEvent{}) &&
 		db.Migrator().HasTable(&ChannelMetricFlush{}) &&
 		db.Migrator().HasTable(&ChannelMetricBackfillJob{})
+}
+
+var channelMetricCacheColumns = []string{
+	"cache_usage_input", "cache_usage_output", "cache_usage_write",
+	"cache_usage_paired_input", "cache_usage_paired_read", "cache_usage_input_count",
+	"cache_usage_output_count", "cache_usage_write_count", "cache_usage_pair_count",
+}
+
+// 每个批次或报表只读一次列名。迁移中只要有一列缺失就整组降级，下一次重新判断。
+func channelMetricCacheColumnsReady(db *gorm.DB) (bool, error) {
+	db = db.Session(&gorm.Session{NewDB: true})
+	if db.Dialector.Name() == string(common.DatabaseTypePostgreSQL) {
+		// PostgreSQL 加列会改变 SELECT * 的预编译结果类型。按当前搜索路径定位表，始终只返回一个计数。
+		var count int64
+		err := channelMetricPostgresCacheColumnsQuery(db).Count(&count).Error
+		return count == int64(len(channelMetricCacheColumns)), err
+	}
+	rows, err := db.Model(&ChannelMetricBucket{}).Select("*").Limit(0).Rows()
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	columns, err := rows.Columns()
+	if err != nil {
+		return false, err
+	}
+	for _, name := range channelMetricCacheColumns {
+		if !slices.Contains(columns, name) {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+func channelMetricPostgresCacheColumnsQuery(db *gorm.DB) *gorm.DB {
+	return db.Table("pg_catalog.pg_attribute").
+		Where("attrelid = pg_catalog.to_regclass(?) AND attnum > 0 AND NOT attisdropped", ChannelMetricBucket{}.TableName()).
+		Where("attname IN ?", channelMetricCacheColumns)
 }
 
 // MigrateChannelAnalyticsLogDB only creates facts on the final selected log
@@ -377,14 +437,8 @@ func FlushChannelMetrics(db *gorm.DB, flush *ChannelMetricFlush, buckets []Chann
 			return nil
 		}
 
-		for i := range buckets {
-			bucket := buckets[i]
-			if err := normalizeAndVerifyChannelMetricBucket(tx, &bucket); err != nil {
-				return fmt.Errorf("channel metric bucket %d: %w", i, err)
-			}
-			if err := upsertChannelMetricBucketIncrement(tx, &bucket); err != nil {
-				return err
-			}
+		if err := incrementChannelMetricBuckets(tx, buckets); err != nil {
+			return err
 		}
 		if err := InsertChannelFailureEvents(tx, failures); err != nil {
 			return err
@@ -400,19 +454,39 @@ func UpsertChannelMetricBucketIncrement(db *gorm.DB, bucket *ChannelMetricBucket
 	if db == nil || bucket == nil {
 		return ErrChannelMetricInvalidBatch
 	}
-	copyBucket := *bucket
-	if err := normalizeAndVerifyChannelMetricBucket(db, &copyBucket); err != nil {
-		return err
-	}
-	return upsertChannelMetricBucketIncrement(db, &copyBucket)
+	return incrementChannelMetricBuckets(db, []ChannelMetricBucket{*bucket})
 }
 
-func upsertChannelMetricBucketIncrement(db *gorm.DB, bucket *ChannelMetricBucket) error {
-	bucket.Id = 0
-	return db.Clauses(clause.OnConflict{
-		Columns:   []clause.Column{{Name: "bucket_level"}, {Name: "bucket_ts"}, {Name: "dimension_hash"}},
-		DoUpdates: clause.Assignments(channelMetricIncrementAssignments(bucket)),
-	}).Create(bucket).Error
+func incrementChannelMetricBuckets(db *gorm.DB, buckets []ChannelMetricBucket) error {
+	if len(buckets) == 0 {
+		return nil
+	}
+	cacheReady, err := channelMetricCacheColumnsReady(db)
+	if err != nil {
+		return err
+	}
+	for i := range buckets {
+		bucket := buckets[i]
+		if err := normalizeAndVerifyChannelMetricBucket(db, &bucket); err != nil {
+			return fmt.Errorf("channel metric bucket %d: %w", i, err)
+		}
+		bucket.Id = 0
+		assignments := channelMetricIncrementAssignments(&bucket)
+		insert := db
+		if !cacheReady {
+			insert = db.Omit(channelMetricCacheColumns...)
+			for _, column := range channelMetricCacheColumns {
+				delete(assignments, column)
+			}
+		}
+		if err := insert.Clauses(clause.OnConflict{
+			Columns:   []clause.Column{{Name: "bucket_level"}, {Name: "bucket_ts"}, {Name: "dimension_hash"}},
+			DoUpdates: clause.Assignments(assignments),
+		}).Create(&bucket).Error; err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // UpsertChannelMetricBucketOverwrite 仅用于降采样或指定时间窗重算，不会与实时增量语义混用。
@@ -425,9 +499,19 @@ func UpsertChannelMetricBucketOverwrite(db *gorm.DB, bucket *ChannelMetricBucket
 		return err
 	}
 	copyBucket.Id = 0
+	cacheReady, err := channelMetricCacheColumnsReady(db)
+	if err != nil {
+		return err
+	}
+	columns := channelMetricOverwriteColumns
+	if cacheReady {
+		columns = slices.Concat(columns, channelMetricCacheColumns)
+	} else {
+		db = db.Omit(channelMetricCacheColumns...)
+	}
 	return db.Clauses(clause.OnConflict{
 		Columns:   []clause.Column{{Name: "bucket_level"}, {Name: "bucket_ts"}, {Name: "dimension_hash"}},
-		DoUpdates: clause.AssignmentColumns(channelMetricOverwriteColumns),
+		DoUpdates: clause.AssignmentColumns(columns),
 	}).Create(&copyBucket).Error
 }
 
@@ -556,9 +640,15 @@ func channelMetricIncrementAssignments(bucket *ChannelMetricBucket) map[string]i
 		"cache_hit_request_count": bucket.CacheHitRequestCount, "input_tokens_total": bucket.InputTokensTotal,
 		"uncached_input_tokens": bucket.UncachedInputTokens, "output_tokens": bucket.OutputTokens,
 		"cache_read_tokens": bucket.CacheReadTokens, "cache_write_tokens": bucket.CacheWriteTokens,
+		"cache_usage_input": bucket.CacheUsageInput, "cache_usage_output": bucket.CacheUsageOutput, "cache_usage_write": bucket.CacheUsageWrite,
+		"cache_usage_paired_input": bucket.CacheUsagePairedInput, "cache_usage_paired_read": bucket.CacheUsagePairedRead,
+		"cache_usage_input_count": bucket.CacheUsageInputCount, "cache_usage_output_count": bucket.CacheUsageOutputCount, "cache_usage_write_count": bucket.CacheUsageWriteCount, "cache_usage_pair_count": bucket.CacheUsagePairCount,
 		"charged_quota": bucket.ChargedQuota, "charged_micro_usd": bucket.ChargedMicroUsd,
 		"latency_sum_ms": bucket.LatencySumMs, "latency_count": bucket.LatencyCount,
 		"ttft_sum_ms": bucket.TtftSumMs, "ttft_count": bucket.TtftCount,
+		"observability_v2_count": bucket.ObservabilityV2Count, "real_ttft_count": bucket.RealTtftCount, "real_ttft_sum_ms": bucket.RealTtftSumMs,
+		"generation_candidate_count": bucket.GenerationCandidateCount, "generation_sample_count": bucket.GenerationSampleCount,
+		"generation_output_tokens": bucket.GenerationOutputTokens, "generation_duration_ms": bucket.GenerationDurationMs,
 		"dimension_overflow_count":    bucket.DimensionOverflowCount,
 		"dropped_metric_event_count":  bucket.DroppedMetricEventCount,
 		"dropped_failure_event_count": bucket.DroppedFailureEventCount,
@@ -592,6 +682,7 @@ var channelMetricOverwriteColumns = []string{
 	"event_count", "success_count", "non_first_attempt_count", "retry_planned_count", "quality_eligible_count", "quality_success_count",
 	"partial_response_count", "usage_sample_count", "cache_hit_request_count", "input_tokens_total", "uncached_input_tokens", "output_tokens",
 	"cache_read_tokens", "cache_write_tokens", "charged_quota", "charged_micro_usd", "latency_sum_ms", "latency_count", "ttft_sum_ms", "ttft_count",
+	"observability_v2_count", "real_ttft_count", "real_ttft_sum_ms", "generation_candidate_count", "generation_sample_count", "generation_output_tokens", "generation_duration_ms",
 	"dimension_overflow_count", "dropped_metric_event_count", "dropped_failure_event_count",
 	"latency_bucket_100_ms", "latency_bucket_250_ms", "latency_bucket_500_ms", "latency_bucket_1s", "latency_bucket_2s", "latency_bucket_4s",
 	"latency_bucket_8s", "latency_bucket_15s", "latency_bucket_30s", "latency_bucket_60s", "latency_bucket_120s", "latency_bucket_300s", "latency_bucket_inf",

@@ -26,6 +26,7 @@ import {
   ProgressValue,
 } from '@/components/ui/progress'
 
+import { CacheBadge, TokenCount } from '../../../shared/channel-impact'
 import {
   createAnalyticsParams,
   getStatusCodes,
@@ -35,12 +36,10 @@ import {
 import { QualityNotice, ViewEmpty, ViewError, ViewSkeleton } from './shared'
 import type { AnalyticsFilters } from './types'
 import {
-  formatCompact,
   formatDuration,
   formatInteger,
   formatMoney,
   formatPercent,
-  getStatusLabel,
   percentValue,
 } from './utils'
 
@@ -143,17 +142,25 @@ export function OverviewView({
     },
     {
       label: t('Recorded tokens'),
-      value: formatCompact(summary.total_tokens),
+      value: <TokenCount value={summary.total_tokens} />,
       detail: t('{{count}} usage samples', {
         count: formatInteger(summary.usage_sample_count),
       }),
     },
     {
       label: t('Cache reads'),
-      value: formatCompact(summary.cache_read_tokens),
-      detail: t('{{rate}} token hit rate', {
-        rate: formatPercent(summary.cache_token_hit_rate),
-      }),
+      value: (
+        <span className='flex flex-wrap items-center gap-2'>
+          <TokenCount value={summary.cache_paired_read_tokens} />
+          <CacheBadge row={{ cache_ratio: summary.cache_read_ratio }} t={t} />
+        </span>
+      ),
+      detail: (
+        <span>
+          {t('Cache writes')}{' '}
+          <TokenCount value={summary.cache_reported_write_tokens} />
+        </span>
+      ),
     },
     {
       label: t('Estimated cost'),
@@ -187,8 +194,8 @@ export function OverviewView({
   } satisfies ChartConfig
   const tokenParts = [
     [t('Uncached input'), summary.uncached_input_tokens],
-    [t('Cache reads'), summary.cache_read_tokens],
-    [t('Cache writes'), summary.cache_write_tokens],
+    [t('Cache reads'), summary.cache_paired_read_tokens],
+    [t('Cache writes'), summary.cache_reported_write_tokens],
     [t('Output tokens'), summary.output_tokens],
   ] as const
   const statuses = statusQuery.data?.items ?? []
@@ -236,7 +243,37 @@ export function OverviewView({
                   minTickGap={48}
                 />
                 <YAxis tickLine={false} axisLine={false} width={46} />
-                <ChartTooltip content={<ChartTooltipContent />} />
+                <YAxis
+                  yAxisId='tokens'
+                  orientation='right'
+                  tickFormatter={TokenCount.format}
+                  tickLine={false}
+                  axisLine={false}
+                  width={62}
+                />
+                <ChartTooltip
+                  content={
+                    <ChartTooltipContent
+                      formatter={(value, name, item) => {
+                        const key = item.dataKey as keyof typeof chartConfig
+                        return (
+                          <div className='flex w-full justify-between gap-3'>
+                            <span style={{ color: item.color }}>
+                              {chartConfig[key]?.label ?? String(name)}
+                            </span>
+                            <strong>
+                              {key === 'total_tokens' ? (
+                                <TokenCount value={Number(value)} />
+                              ) : (
+                                formatInteger(Number(value))
+                              )}
+                            </strong>
+                          </div>
+                        )
+                      }}
+                    />
+                  }
+                />
                 <ChartLegend content={<ChartLegendContent />} />
                 <Line
                   dataKey='final_request_count'
@@ -254,6 +291,7 @@ export function OverviewView({
                 />
                 <Line
                   dataKey='total_tokens'
+                  yAxisId='tokens'
                   type='monotone'
                   stroke='var(--color-total_tokens)'
                   strokeWidth={2}
@@ -268,15 +306,34 @@ export function OverviewView({
           <CardHeader className='pb-2'>
             <CardTitle>{t('Token composition')}</CardTitle>
           </CardHeader>
-          <CardContent className='flex flex-col gap-3 pt-0'>
+          <CardContent
+            className='flex flex-col gap-3 pt-0'
+            role='region'
+            aria-label={t('Token composition')}
+          >
+            <p className='text-muted-foreground text-xs'>
+              {t('Bars show a share of all recorded tokens.')}
+            </p>
             {tokenParts.map(([label, value]) => (
-              <Progress
-                key={label}
-                value={percentValue(value / Math.max(1, summary.total_tokens))}
-              >
-                <ProgressLabel>{label}</ProgressLabel>
-                <ProgressValue>{() => formatCompact(value)}</ProgressValue>
-              </Progress>
+              <div key={label} role='group' aria-label={label}>
+                {value != null &&
+                Number.isFinite(value) &&
+                summary.total_tokens > 0 ? (
+                  <Progress value={percentValue(value / summary.total_tokens)}>
+                    <ProgressLabel>{label}</ProgressLabel>
+                    <ProgressValue>
+                      {() => <TokenCount value={value} />}
+                    </ProgressValue>
+                  </Progress>
+                ) : (
+                  <div className='flex items-center justify-between gap-3 text-sm'>
+                    <span className='font-medium'>{label}</span>
+                    <span className='text-muted-foreground tabular-nums'>
+                      <TokenCount value={value} />
+                    </span>
+                  </div>
+                )}
+              </div>
             ))}
           </CardContent>
         </Card>
@@ -338,7 +395,11 @@ export function OverviewView({
                   key={`${item.status_present}-${item.status_code}`}
                   value={(item.count / statusMax) * 100}
                 >
-                  <ProgressLabel>{getStatusLabel(item)}</ProgressLabel>
+                  <ProgressLabel>
+                    {item.status_present
+                      ? item.status_code || t('No HTTP response')
+                      : t('Unknown status')}
+                  </ProgressLabel>
                   <ProgressValue>
                     {() => formatInteger(item.count)}
                   </ProgressValue>

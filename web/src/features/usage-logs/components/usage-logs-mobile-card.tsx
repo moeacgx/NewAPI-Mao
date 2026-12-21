@@ -42,6 +42,8 @@ import { LOG_TYPE_ENUM } from '../constants'
 import type { UsageLog } from '../data/schema'
 import {
   formatLogUseTime,
+  getUsageLogCacheReadPercentage,
+  getUsageLogCacheWriteTokens,
   getLogUseTimeSeconds,
   isWebSocketLog,
   parseLogOther,
@@ -53,6 +55,7 @@ import {
 } from '../lib/utils'
 import type { LogCategory } from '../types'
 import { StreamTpsCell, TimingMetricsCell } from './timing-metrics-cell'
+import { CachePercentageBadge } from './cache-percentage-badge'
 import { WebSocketBadge } from './websocket-badge'
 import { useUsageLogsContext } from './usage-logs-provider'
 
@@ -206,7 +209,16 @@ function MobileTokensField({ log }: { log: UsageLog }) {
 
   const promptTokens = log.prompt_tokens || 0
   const completionTokens = log.completion_tokens || 0
-  if (promptTokens === 0 && completionTokens === 0) {
+  const other = parseLogOther(log.other)
+  const cacheReadTokens = other?.cache_tokens
+  const cacheWriteTokens = getUsageLogCacheWriteTokens(other) ?? 0
+  const hasTokenUsage = promptTokens > 0 || completionTokens > 0
+  if (
+    promptTokens === 0 &&
+    completionTokens === 0 &&
+    !(typeof cacheReadTokens === 'number' && cacheReadTokens > 0) &&
+    cacheWriteTokens <= 0
+  ) {
     return (
       <div className='bg-muted/20 min-w-0 rounded-md px-2 py-1.5'>
         <span className='text-muted-foreground text-xs'>-</span>
@@ -214,15 +226,17 @@ function MobileTokensField({ log }: { log: UsageLog }) {
     )
   }
 
-  const other = parseLogOther(log.other)
-  const cacheReadTokens = other?.cache_tokens || 0
-  const cacheWrite5m = other?.cache_creation_tokens_5m || 0
-  const cacheWrite1h = other?.cache_creation_tokens_1h || 0
-  const hasSplitCache = cacheWrite5m > 0 || cacheWrite1h > 0
-  const cacheWriteTokens = hasSplitCache
-    ? cacheWrite5m + cacheWrite1h
-    : other?.cache_creation_tokens || 0
-  const showCache = cacheReadTokens > 0 || cacheWriteTokens > 0
+  const hasCacheReadField =
+    other != null && Object.prototype.hasOwnProperty.call(other, 'cache_tokens')
+  const cacheReadIsValid =
+    typeof cacheReadTokens === 'number' &&
+    Number.isFinite(cacheReadTokens) &&
+    cacheReadTokens >= 0
+  const cacheReadPercentage = getUsageLogCacheReadPercentage(
+    promptTokens,
+    other
+  )
+  const showCache = hasTokenUsage || hasCacheReadField || cacheWriteTokens > 0
 
   return (
     <div className='bg-muted/20 min-w-0 rounded-md px-2 py-1.5'>
@@ -232,10 +246,17 @@ function MobileTokensField({ log }: { log: UsageLog }) {
         </span>
         {showCache ? (
           <div className='text-muted-foreground flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] leading-none'>
-            {cacheReadTokens > 0 && (
+            {hasCacheReadField && (
               <span>
-                {t('Cache')}↓ {cacheReadTokens.toLocaleString()}
+                {t('Cache')}↓{' '}
+                {cacheReadIsValid && cacheReadTokens != null
+                  ? cacheReadTokens.toLocaleString()
+                  : '—'}{' '}
+                <CachePercentageBadge percentage={cacheReadPercentage} />
               </span>
+            )}
+            {!hasCacheReadField && (
+              <CachePercentageBadge percentage={null} />
             )}
             {cacheWriteTokens > 0 && (
               <span>↑ {cacheWriteTokens.toLocaleString()}</span>

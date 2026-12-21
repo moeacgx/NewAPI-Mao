@@ -164,6 +164,76 @@ func TestChannelAnalyticsSummaryKeepsScopesAndCancellationSeparate(t *testing.T)
 	assert.Equal(t, int64(1000), *response.Summary.P95TtftMs)
 }
 
+func TestChannelAnalyticsSummaryUsesOnlyPairedCacheReads(t *testing.T) {
+	db := setupChannelAnalyticsTestDB(t)
+	bucketTs := time.Now().Unix() / 300 * 300
+	paired := channelAnalyticsTestBucket(bucketTs, "paired", string(channelmetrics.ScopeChannelAttempt), string(channelmetrics.OutcomeSuccess), 1, 1)
+	paired.CacheUsagePairCount, paired.CacheUsagePairedInput, paired.CacheUsagePairedRead = 1, 100, 60
+	unpaired := channelAnalyticsTestBucket(bucketTs, "unpaired", string(channelmetrics.ScopeChannelAttempt), string(channelmetrics.OutcomeSuccess), 1, 1)
+	unpaired.CacheUsageInput, unpaired.CacheUsageInputCount = 900, 1
+	require.NoError(t, db.Create(&[]model.ChannelMetricBucket{paired, unpaired}).Error)
+
+	response, err := GetChannelAnalyticsSummary(channelAnalyticsTestQuery(bucketTs))
+	require.NoError(t, err)
+	require.NotNil(t, response.Summary.CachePairedReadTokens)
+	assert.EqualValues(t, 60, *response.Summary.CachePairedReadTokens)
+	require.NotNil(t, response.Summary.CacheReadRatio)
+	assert.InDelta(t, 0.6, *response.Summary.CacheReadRatio, 1e-8)
+}
+
+func TestChannelAnalyticsSummaryDistinguishesMissingAndZeroCacheUsage(t *testing.T) {
+	for _, sample := range []struct {
+		name          string
+		paired, write bool
+		read          int64
+	}{{"缺报", false, false, 0}, {"显式零", true, true, 0}, {"只报写入", false, true, 0}, {"配对读取写入缺报", true, false, 60}} {
+		t.Run(sample.name, func(t *testing.T) {
+			db := setupChannelAnalyticsTestDB(t)
+			bucketTs := time.Now().Unix() / 300 * 300
+			row := channelAnalyticsTestBucket(bucketTs, "cache", "channel_attempt", "success", 1, 1)
+			row.CacheUsageInput, row.CacheUsageInputCount = 100, 1
+			if sample.paired {
+				row.CacheUsagePairCount, row.CacheUsagePairedInput, row.CacheUsagePairedRead = 1, 100, sample.read
+			}
+			if sample.write {
+				row.CacheUsageWriteCount = 1
+			}
+			require.NoError(t, db.Create(&row).Error)
+			response, err := GetChannelAnalyticsSummary(channelAnalyticsTestQuery(bucketTs))
+			require.NoError(t, err)
+			if sample.paired {
+				require.NotNil(t, response.Summary.CacheReadRatio)
+				assert.InDelta(t, float64(sample.read)/100, *response.Summary.CacheReadRatio, 1e-8)
+			} else {
+				assert.Nil(t, response.Summary.CacheReadRatio)
+				assert.Nil(t, response.Summary.CachePairedReadTokens)
+			}
+			if sample.write {
+				require.NotNil(t, response.Summary.CacheReportedWriteTokens)
+				assert.Zero(t, *response.Summary.CacheReportedWriteTokens)
+			} else {
+				assert.Nil(t, response.Summary.CacheReportedWriteTokens)
+			}
+		})
+	}
+}
+
+func TestChannelAnalyticsSummaryCacheColumnsMissing(t *testing.T) {
+	db := setupChannelAnalyticsTestDB(t)
+	bucketTs := time.Now().Unix() / 300 * 300
+	row := channelAnalyticsTestBucket(bucketTs, "legacy", "channel_attempt", "success", 1, 1)
+	row.CacheReadTokens, row.CacheWriteTokens = 60, 20
+	require.NoError(t, db.Create(&row).Error)
+	require.NoError(t, db.Migrator().DropColumn(&model.ChannelMetricBucket{}, "CacheUsagePairedInput"))
+	response, err := GetChannelAnalyticsSummary(channelAnalyticsTestQuery(bucketTs))
+	require.NoError(t, err)
+	assert.EqualValues(t, 60, response.Summary.CacheReadTokens)
+	assert.EqualValues(t, 20, response.Summary.CacheWriteTokens)
+	assert.Nil(t, response.Summary.CachePairedReadTokens)
+	assert.Nil(t, response.Summary.CacheReadRatio)
+	assert.Nil(t, response.Summary.CacheReportedWriteTokens)
+}
+
 func TestChannelAnalyticsChannelStatusAndFailureDrilldown(t *testing.T) {
 	db := setupChannelAnalyticsTestDB(t)
 	bucketTs := time.Now().Unix() / 300 * 300
@@ -217,7 +287,7 @@ func TestChannelAnalyticsChannelStatusAndFailureDrilldown(t *testing.T) {
 	failures, err := GetChannelAnalyticsFailures(query)
 	require.NoError(t, err)
 	require.Len(t, failures.Items, 1)
-	assert.Equal(t, "已脱敏错误", failures.Items[0].ErrorSummary)
+	assert.Equal(t, "历史报错，原文已隐藏", failures.Items[0].ErrorSummary)
 	assert.Equal(t, int64(1), failures.Total)
 }
 

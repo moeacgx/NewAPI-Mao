@@ -22,6 +22,32 @@ func newChannelMetricTestDB(t *testing.T) *gorm.DB {
 	return db
 }
 
+func TestChannelObservabilityMigrationDoesNotFabricateHistoricalEvidence(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	sqlDB.SetMaxOpenConns(1)
+	t.Cleanup(func() { require.NoError(t, sqlDB.Close()) })
+	require.NoError(t, db.Exec("CREATE TABLE `channel_metric_buckets` (`id` integer PRIMARY KEY AUTOINCREMENT, `bucket_level` text NOT NULL, `bucket_ts` integer NOT NULL, `dimension_hash` text NOT NULL, `metric_scope` text NOT NULL, `traffic_source` text NOT NULL, `data_origin` text NOT NULL, `event_count` integer NOT NULL DEFAULT 0, `output_tokens` integer NOT NULL DEFAULT 0)").Error)
+	require.NoError(t, db.Exec("CREATE TABLE `channel_failure_events` (`event_id` text, `created_at` integer NOT NULL, `masked_error_summary` text NOT NULL DEFAULT '', PRIMARY KEY (`event_id`))").Error)
+	require.NoError(t, db.Exec("INSERT INTO channel_metric_buckets (id, bucket_level, bucket_ts, dimension_hash, metric_scope, traffic_source, data_origin, event_count, output_tokens) VALUES (1, '5m', 300, 'historical', 'channel_attempt', 'relay', 'live', 8, 400)").Error)
+	require.NoError(t, db.Exec("INSERT INTO channel_failure_events (event_id, created_at, masked_error_summary) VALUES ('historical', 350, 'historical')").Error)
+	require.NoError(t, MigrateChannelAnalyticsLogDB(db))
+	var bucket ChannelMetricBucket
+	require.NoError(t, db.First(&bucket).Error)
+	assert.EqualValues(t, 8, bucket.EventCount)
+	assert.EqualValues(t, 400, bucket.OutputTokens)
+	assert.Zero(t, bucket.ObservabilityV2Count)
+	assert.Zero(t, bucket.GenerationSampleCount)
+	assert.Zero(t, bucket.RealTtftCount)
+	var failure ChannelFailureEvent
+	require.NoError(t, db.First(&failure).Error)
+	assert.Empty(t, failure.Fingerprint)
+	assert.Nil(t, failure.Stream)
+	assert.Equal(t, "historical", failure.MaskedErrorSummary)
+}
+
 func validChannelMetricBucket(hashCharacter string, bucketTs int64) ChannelMetricBucket {
 	return ChannelMetricBucket{
 		BucketLevel:           "5m",

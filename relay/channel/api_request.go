@@ -553,7 +553,7 @@ func DoWssRequest(a Adaptor, c *gin.Context, info *common.RelayInfo, requestBody
 	applyDownstreamRequestIDHeader(c, targetReq, info)
 	targetHeader = targetReq.Header
 	targetHeader.Set("Content-Type", c.Request.Header.Get("Content-Type"))
-	callIndex := service.BeginChannelMetricUpstreamCall(c)
+	callIndex := service.BeginChannelMetricTransport(c, info)
 	targetConn, response, err := websocket.DefaultDialer.Dial(fullRequestURL, targetHeader)
 	statusCode := 0
 	metricTransportErr := err
@@ -707,13 +707,7 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 		}
 	}
 
-	callIndex := service.BeginChannelMetricUpstreamCall(c)
-	resp, err := relayClient.Do(req)
-	statusCode := 0
-	if resp != nil {
-		statusCode = resp.StatusCode
-	}
-	service.CompleteChannelMetricUpstreamHeader(c, callIndex, statusCode, err)
+	resp, err := service.DoChannelMetricHTTP(c, info, &relayClient, req)
 	if err != nil {
 		logger.LogError(c, "do request failed: "+err.Error())
 		return nil, types.NewError(err, types.ErrorCodeDoRequestFailed, types.ErrOptionWithHideErrMsg("upstream error: do request failed"))

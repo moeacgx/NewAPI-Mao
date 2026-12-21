@@ -43,7 +43,7 @@
 - `service`：真实预扣/结算路径中周期上限阻断（含无限总额度）、总额度失败回滚周期、结算与退款调整账本、无周期令牌保持旧行为。
 - Default：表单载荷/回填/校验、抽屉标签与回填及提交载荷、列表周期行。
 - Classic：`token-period-quota.compat.test.jsx` 覆盖每周 500 + 总额度 10000 回显与提交、总额度不限保留周期、未设周期提交 `none`/0、周期额度 0 拒绝提交、列表周期行。
-- CI：PR #432 的 Frontend typecheck and test 失败于 `overview-dashboard.test.tsx` 第 205 行找不到 `Quick actions` 导航。该测试在 key 查询仍异步时同步断言导航，查询未返回时导航尚未渲染。改为 `findByRole` 等待导航出现后再断言引导消失，断言内容不变。
+- CI：PR #432 的 Frontend typecheck and test 失败于 `overview-dashboard.test.tsx` 第 205 行找不到 `Quick actions` 导航。该测试在 key 查询仍异步时同步断言导航，查询未返回时导航尚未渲染。改为 `findByRole` 等待导航出现后再断言引导消失，断言内容不变。后续该独立快捷操作栏已按新要求整体移除，相应断言改为不渲染导航，见[概览页移除完成引导后的独立快捷操作栏](../2026-12/06_overview_quick_actions_removal.md)。
 - 本机 Go 工具链为 windows/386，测试需 `GOARCH=amd64`；Node 26 下前端测试需 `--localstorage-file`，均放在项目 `.tmp/`。
 
 ## 未覆盖

@@ -3,6 +3,7 @@ package controller
 import (
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
+
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -33,14 +35,32 @@ type notificationTargetRequest struct {
 	Enabled       *bool  `json:"enabled"`
 }
 
-type notificationTaskRequest struct {
-	Name         string                              `json:"name"`
+type notificationTaskEventRequest struct {
 	EventType    string                              `json:"event_type"`
-	BotId        int                                 `json:"bot_id"`
 	Template     string                              `json:"template"`
-	Enabled      *bool                               `json:"enabled"`
 	FilterConfig *model.NotificationTaskFilterConfig `json:"filter_config,omitempty"`
-	Targets      []notificationTargetRequest         `json:"targets"`
+	AlertConfig  *model.NotificationSpeedAlertConfig `json:"alert_config,omitempty"`
+}
+
+type notificationTaskRequest struct {
+	Revision        *int64                              `json:"revision"`
+	Name            string                              `json:"name"`
+	EventType       string                              `json:"event_type"`
+	Events          *[]notificationTaskEventRequest     `json:"events,omitempty"`
+	BotId           int                                 `json:"bot_id"`
+	Template        string                              `json:"template"`
+	Enabled         *bool                               `json:"enabled"`
+	FilterConfig    *model.NotificationTaskFilterConfig `json:"filter_config,omitempty"`
+	Targets         []notificationTargetRequest         `json:"targets"`
+	validatedEvents []notificationTaskEventRequest
+}
+
+type notificationTaskEventResponse struct {
+	EventType    string                              `json:"event_type"`
+	EventName    string                              `json:"event_name"`
+	Template     string                              `json:"template"`
+	FilterConfig *model.NotificationTaskFilterConfig `json:"filter_config,omitempty"`
+	AlertConfig  *model.NotificationSpeedAlertConfig `json:"alert_config,omitempty"`
 }
 
 type notificationTaskResponse struct {
@@ -48,6 +68,7 @@ type notificationTaskResponse struct {
 	BotName         string                              `json:"bot_name"`
 	EventName       string                              `json:"event_name"`
 	FilterConfig    *model.NotificationTaskFilterConfig `json:"filter_config,omitempty"`
+	Events          []notificationTaskEventResponse     `json:"events"`
 	Targets         []model.NotificationTarget          `json:"targets"`
 	LastTriggeredAt *int64                              `json:"last_triggered_at,omitempty"`
 }
@@ -134,6 +155,48 @@ func marshalNotificationTaskFilterConfig(config *model.NotificationTaskFilterCon
 		return "", fmt.Errorf("通知筛选配置无效: %w", err)
 	}
 	return string(data), nil
+}
+
+func notificationTaskEventRows(events []notificationTaskEventRequest) ([]model.NotificationTaskEvent, error) {
+	rows := make([]model.NotificationTaskEvent, 0, len(events))
+	for index, event := range events {
+		filterConfig, err := marshalNotificationTaskFilterConfig(event.FilterConfig)
+		if err != nil {
+			return nil, err
+		}
+		alertConfig := ""
+		if event.AlertConfig != nil {
+			data, marshalErr := common.Marshal(event.AlertConfig)
+			if marshalErr != nil {
+				return nil, marshalErr
+			}
+			alertConfig = string(data)
+		}
+		rows = append(rows, model.NotificationTaskEvent{
+			EventType: event.EventType, Template: strings.TrimSpace(event.Template),
+			FilterConfig: filterConfig, AlertConfig: alertConfig, SortOrder: index,
+		})
+	}
+	return rows, nil
+}
+
+func legacyNotificationTaskEventRows(primary notificationTaskEventRequest, current []model.NotificationTaskEvent, currentPrimary string) ([]model.NotificationTaskEvent, error) {
+	primaryRows, err := notificationTaskEventRows([]notificationTaskEventRequest{primary})
+	if err != nil {
+		return nil, err
+	}
+	rows := primaryRows
+	for _, existing := range current {
+		if existing.EventType == primary.EventType && existing.AlertConfig != "" {
+			rows[0].AlertConfig = existing.AlertConfig
+		}
+		if existing.EventType == primary.EventType || existing.EventType == currentPrimary {
+			continue
+		}
+		existing.SortOrder = len(rows)
+		rows = append(rows, existing)
+	}
+	return rows, nil
 }
 
 func requireNotificationRoot(c *gin.Context) bool {
@@ -362,6 +425,15 @@ func ListNotificationTasks(c *gin.Context) {
 		notificationInternalError(c)
 		return
 	}
+	taskIDs := make([]int, 0, len(tasks))
+	for _, task := range tasks {
+		taskIDs = append(taskIDs, task.Id)
+	}
+	taskEvents, err := model.ListNotificationTaskEventsByTaskIDs(taskIDs)
+	if err != nil {
+		notificationInternalError(c)
+		return
+	}
 	lastTriggeredAt, err := model.NotificationTaskLastTriggeredAt()
 	if err != nil {
 		notificationInternalError(c)
@@ -369,8 +441,33 @@ func ListNotificationTasks(c *gin.Context) {
 	}
 	responses := make([]notificationTaskResponse, 0, len(tasks))
 	for _, task := range tasks {
-		// 读取时呈现兼容后的模板，避免历史任务继续把旧发票模板带回表单。
+		// 读取时呈现兼容后的主事件模板，同时返回每个订阅事件各自的模板。
 		task.Template = model.NormalizeNotificationTaskTemplate(task.EventType, task.Template)
+		eventRows := taskEvents[task.Id]
+		if len(eventRows) == 0 && task.EventType != "" {
+			eventRows = []model.NotificationTaskEvent{{TaskId: task.Id, EventType: task.EventType, Template: task.Template, FilterConfig: task.FilterConfig}}
+		}
+		eventResponses := make([]notificationTaskEventResponse, 0, len(eventRows))
+		for _, event := range eventRows {
+			definition, exists := findNotificationEventDefinition(event.EventType)
+			eventName := event.EventType
+			if exists {
+				eventName = definition.Label
+			}
+			var alertConfig *model.NotificationSpeedAlertConfig
+			if strings.TrimSpace(event.AlertConfig) != "" {
+				var decoded model.NotificationSpeedAlertConfig
+				if err := common.UnmarshalJsonStr(event.AlertConfig, &decoded); err == nil {
+					alertConfig = &decoded
+				}
+			}
+			eventResponses = append(eventResponses, notificationTaskEventResponse{
+				EventType: event.EventType, EventName: eventName,
+				Template:     model.NormalizeNotificationTaskTemplate(event.EventType, event.Template),
+				FilterConfig: notificationTaskFilterConfig(event.FilterConfig),
+				AlertConfig:  alertConfig,
+			})
+		}
 		var targets []model.NotificationTarget
 		if err := model.DB.Where("task_id = ? AND enabled = ?", task.Id, true).Order("id asc").Find(&targets).Error; err != nil {
 			notificationInternalError(c)
@@ -385,6 +482,13 @@ func ListNotificationTasks(c *gin.Context) {
 		if definition, exists := findNotificationEventDefinition(task.EventType); exists {
 			eventName = definition.Label
 		}
+		if len(eventResponses) > 0 {
+			names := make([]string, 0, len(eventResponses))
+			for _, event := range eventResponses {
+				names = append(names, event.EventName)
+			}
+			eventName = strings.Join(names, "、")
+		}
 		var triggeredAt *int64
 		if timestamp, exists := lastTriggeredAt[task.Id]; exists {
 			triggeredAt = &timestamp
@@ -394,6 +498,7 @@ func ListNotificationTasks(c *gin.Context) {
 			BotName:          botName,
 			EventName:        eventName,
 			FilterConfig:     notificationTaskFilterConfig(task.FilterConfig),
+			Events:           eventResponses,
 			Targets:          targets,
 			LastTriggeredAt:  triggeredAt,
 		})
@@ -416,6 +521,11 @@ func CreateNotificationTask(c *gin.Context) {
 	filterConfig, marshalErr := marshalNotificationTaskFilterConfig(req.FilterConfig)
 	if marshalErr != nil {
 		common.ApiErrorMsg(c, marshalErr.Error())
+		return
+	}
+	eventRows, eventRowsErr := notificationTaskEventRows(req.validatedEvents)
+	if eventRowsErr != nil {
+		common.ApiErrorMsg(c, eventRowsErr.Error())
 		return
 	}
 	task := model.NotificationTask{
@@ -444,6 +554,9 @@ func CreateNotificationTask(c *gin.Context) {
 		task.UpdatedAt = now
 		if createErr := tx.Create(&task).Error; createErr != nil {
 			return createErr
+		}
+		if _, eventErr := model.ReplaceNotificationTaskEventsTx(tx, task.Id, eventRows); eventErr != nil {
+			return eventErr
 		}
 		return replaceNotificationTargetsTx(tx, task.Id, req.Targets)
 	})
@@ -476,6 +589,11 @@ func UpdateNotificationTask(c *gin.Context) {
 		common.ApiErrorMsg(c, marshalErr.Error())
 		return
 	}
+	requestedEventRows, eventRowsErr := notificationTaskEventRows(req.validatedEvents)
+	if eventRowsErr != nil {
+		common.ApiErrorMsg(c, eventRowsErr.Error())
+		return
+	}
 	var task model.NotificationTask
 	if err := model.DB.First(&task, id).Error; err != nil {
 		common.ApiErrorMsg(c, "通知任务不存在")
@@ -496,13 +614,35 @@ func UpdateNotificationTask(c *gin.Context) {
 		if req.Enabled != nil {
 			enabled = *req.Enabled
 		}
-		eventTypeChanged := task.EventType != req.EventType
+		var currentEventRows []model.NotificationTaskEvent
+		if tx.Migrator().HasTable(&model.NotificationTaskEvent{}) {
+			if loadErr := tx.Where("task_id = ?", id).Order("sort_order ASC").Order("id ASC").Find(&currentEventRows).Error; loadErr != nil {
+				return loadErr
+			}
+		}
+		eventRows := requestedEventRows
+		if req.Events == nil {
+			eventRows, eventRowsErr = legacyNotificationTaskEventRows(req.validatedEvents[0], currentEventRows, task.EventType)
+			if eventRowsErr != nil {
+				return eventRowsErr
+			}
+		}
+		if req.Events != nil && (req.Revision == nil || *req.Revision != task.Revision) {
+			return errNotificationConflict
+		}
+		if err := model.InvalidateSpeedTaskTx(tx, id); err != nil {
+			return err
+		}
+		_, replaceErr := model.ReplaceNotificationTaskEventsTx(tx, id, eventRows)
+		if replaceErr != nil {
+			return replaceErr
+		}
 		updates := map[string]any{
 			"name": strings.TrimSpace(req.Name), "event_type": req.EventType,
 			"bot_id": req.BotId, "template": req.Template, "enabled": enabled,
 			"filter_config": filterConfig, "updated_at": time.Now().Unix(),
 		}
-		if (!task.Enabled && enabled) || eventTypeChanged {
+		if !task.Enabled && enabled {
 			var latest model.NotificationEvent
 			if loadErr := tx.Order("id desc").First(&latest).Error; loadErr != nil && !errors.Is(loadErr, gorm.ErrRecordNotFound) {
 				return loadErr
@@ -512,17 +652,20 @@ func UpdateNotificationTask(c *gin.Context) {
 		if updateErr := tx.Model(&model.NotificationTask{}).Where("id = ?", id).Updates(updates).Error; updateErr != nil {
 			return updateErr
 		}
-		if !enabled || eventTypeChanged {
-			reason := "notification task event type changed"
-			if !enabled {
-				reason = "notification task disabled"
+		if !enabled {
+			if updateErr := model.CancelNotificationTaskDeliveriesTx(tx, id, "notification task disabled"); updateErr != nil {
+				return updateErr
 			}
-			if updateErr := model.CancelNotificationTaskDeliveriesTx(tx, id, reason); updateErr != nil {
+			if updateErr := model.DeleteChannelSpeedMonitorAlertStatesForTaskTx(tx, id); updateErr != nil {
 				return updateErr
 			}
 		}
 		return replaceNotificationTargetsTx(tx, id, req.Targets)
 	})
+	if errors.Is(err, errNotificationConflict) {
+		common.ApiErrorMsg(c, err.Error())
+		return
+	}
 	if err != nil {
 		notificationInternalError(c)
 		return
@@ -533,6 +676,8 @@ func UpdateNotificationTask(c *gin.Context) {
 	}
 	common.ApiSuccess(c, nil)
 }
+
+var errNotificationConflict = errors.New("通知规则已变更，请重新加载后再保存")
 
 func DisableNotificationTask(c *gin.Context) {
 	if !requireNotificationRoot(c) {
@@ -552,12 +697,15 @@ func DisableNotificationTask(c *gin.Context) {
 			return loadErr
 		}
 		result := tx.Model(&model.NotificationTask{}).Where("id = ?", id).Updates(map[string]any{
-			"enabled": false, "updated_at": time.Now().Unix(),
+			"enabled": false, "updated_at": time.Now().Unix(), "revision": gorm.Expr("revision + 1"),
 		})
 		if result.Error != nil {
 			return result.Error
 		}
-		return model.CancelNotificationTaskDeliveriesTx(tx, id, "notification task disabled")
+		if err := model.CancelNotificationTaskDeliveriesTx(tx, id, "notification task disabled"); err != nil {
+			return err
+		}
+		return model.DeleteChannelSpeedMonitorAlertStatesForTaskTx(tx, id)
 	})
 	if err != nil {
 		notificationInternalError(c)
@@ -612,14 +760,6 @@ func validateNotificationTaskRequest(req *notificationTaskRequest) error {
 	if err := validateNotificationString(strings.TrimSpace(req.Name), "通知任务名称", 128); err != nil {
 		return err
 	}
-	req.EventType = strings.TrimSpace(req.EventType)
-	definition, exists := findNotificationEventDefinition(req.EventType)
-	if !exists {
-		return errors.New("暂不支持该通知事件")
-	}
-	if err := validateNotificationTaskFilterConfig(req.EventType, req.FilterConfig); err != nil {
-		return err
-	}
 	if req.BotId <= 0 {
 		return errors.New("请选择 Telegram 机器人")
 	}
@@ -630,26 +770,27 @@ func validateNotificationTaskRequest(req *notificationTaskRequest) error {
 	if botCount != 1 {
 		return errors.New("Telegram 机器人不存在")
 	}
-	req.Template = model.NormalizeNotificationTaskTemplate(req.EventType, req.Template)
-	if req.Template == "" {
-		req.Template = definition.DefaultTemplate
+	requestedEvents := []notificationTaskEventRequest{{EventType: req.EventType, Template: req.Template, FilterConfig: req.FilterConfig}}
+	if req.Events != nil {
+		requestedEvents = *req.Events
 	}
-	targetSample := invoicePendingTemplateTargetSample
-	if req.EventType == model.NotificationEventTypeTicketUserMessage {
-		// 工单正文占用较多预算，提及名称也按 HTML 转义膨胀后的最坏长度校验。
-		targetSample.MentionName = strings.Repeat("\"", 128)
+	if len(requestedEvents) == 0 || len(requestedEvents) > 64 {
+		return errors.New("请选择 1 到 64 个通知事件")
 	}
-	renderedTemplate, err := service.RenderNotificationTemplate(req.Template, definition.SamplePayload, &targetSample)
-	if err != nil {
-		return fmt.Errorf("消息模板无效: %w", err)
+	seenEvents := make(map[string]struct{}, len(requestedEvents))
+	req.validatedEvents = make([]notificationTaskEventRequest, 0, len(requestedEvents))
+	for _, event := range requestedEvents {
+		if err := validateNotificationTaskEvent(&event); err != nil {
+			return fmt.Errorf("%s: %w", strings.TrimSpace(event.EventType), err)
+		}
+		if _, exists := seenEvents[event.EventType]; exists {
+			return errors.New("通知事件不能重复选择")
+		}
+		seenEvents[event.EventType] = struct{}{}
+		req.validatedEvents = append(req.validatedEvents, event)
 	}
-	limit := 4096
-	if req.EventType == model.NotificationEventTypeTicketUserMessage {
-		limit -= utf8.RuneCountInString(model.NotificationTicketRepliedPrefix)
-	}
-	if utf8.RuneCountInString(renderedTemplate) > limit {
-		return errors.New("消息模板渲染后不能超过 Telegram 的 4096 字符限制")
-	}
+	primary := req.validatedEvents[0]
+	req.EventType, req.Template, req.FilterConfig = primary.EventType, primary.Template, primary.FilterConfig
 	if len(req.Targets) == 0 {
 		return errors.New("请至少添加一个接收目标")
 	}
@@ -682,6 +823,66 @@ func validateNotificationTaskRequest(req *notificationTaskRequest) error {
 			return fmt.Errorf("第 %d 个接收目标重复", index+1)
 		}
 		seen[key] = struct{}{}
+	}
+	return nil
+}
+
+func validateNotificationTaskEvent(event *notificationTaskEventRequest) error {
+	event.EventType = strings.TrimSpace(event.EventType)
+	definition, exists := findNotificationEventDefinition(event.EventType)
+	if !exists {
+		return errors.New("暂不支持该通知事件")
+	}
+	if err := validateNotificationTaskFilterConfig(event.EventType, event.FilterConfig); err != nil {
+		return err
+	}
+	if event.EventType == model.NotificationEventTypeChannelSpeedLow || event.EventType == model.NotificationEventTypeChannelTTFTSlow {
+		if event.AlertConfig == nil {
+			config, _, err := model.GetChannelSpeedMonitorConfig()
+			if err != nil {
+				config = model.DefaultChannelSpeedMonitorConfig()
+			}
+			event.AlertConfig = &model.NotificationSpeedAlertConfig{
+				OutputSpeedBelow: config.AlertOutputSpeedBelow, TTFTAboveSeconds: config.AlertTTFTAboveSeconds,
+				WindowMinutes: config.AlertWindowMinutes, SustainMinutes: config.AlertSustainMinutes,
+				MinimumSamples: config.AlertMinimumSamples, CooldownMinutes: config.AlertCooldownMinutes,
+			}
+		}
+		alert := event.AlertConfig
+		if math.IsNaN(alert.OutputSpeedBelow) || math.IsInf(alert.OutputSpeedBelow, 0) || alert.OutputSpeedBelow < 0 ||
+			math.IsNaN(alert.TTFTAboveSeconds) || math.IsInf(alert.TTFTAboveSeconds, 0) || alert.TTFTAboveSeconds < 0 {
+			return errors.New("速度与首字告警门槛必须为非负有限数")
+		}
+		if alert.WindowMinutes < 1 || alert.WindowMinutes > 1440 || alert.SustainMinutes < 1 || alert.SustainMinutes > 10080 ||
+			alert.MinimumSamples < 1 || alert.MinimumSamples > 100000 || alert.CooldownMinutes < 1 || alert.CooldownMinutes > 10080 {
+			return errors.New("告警窗口、持续时长、最少样本或冷却间隔超出范围")
+		}
+		bucketSeconds := service.ChannelSpeedBucketSeconds()
+		if bucketSeconds <= 0 || alert.WindowMinutes*60%bucketSeconds != 0 {
+			return fmt.Errorf("请将均值窗口改为当前采集桶（%d 秒）的整数倍；修改采集桶后需重启采集服务", bucketSeconds)
+		}
+	} else if event.AlertConfig != nil {
+		return errors.New("告警条件仅支持持续速度与首字事件")
+	}
+	event.Template = model.NormalizeNotificationTaskTemplate(event.EventType, event.Template)
+	if event.Template == "" {
+		event.Template = definition.DefaultTemplate
+	}
+	targetSample := invoicePendingTemplateTargetSample
+	if event.EventType == model.NotificationEventTypeTicketUserMessage {
+		// 工单正文占用较多预算，提及名称也按 HTML 转义膨胀后的最坏长度校验。
+		targetSample.MentionName = strings.Repeat("\"", 128)
+	}
+	renderedTemplate, err := service.RenderNotificationTemplate(event.Template, definition.SamplePayload, &targetSample)
+	if err != nil {
+		return fmt.Errorf("消息模板无效: %w", err)
+	}
+	limit := 4096
+	if event.EventType == model.NotificationEventTypeTicketUserMessage {
+		limit -= utf8.RuneCountInString(model.NotificationTicketRepliedPrefix)
+	}
+	if utf8.RuneCountInString(renderedTemplate) > limit {
+		return errors.New("消息模板渲染后不能超过 Telegram 的 4096 字符限制")
 	}
 	return nil
 }

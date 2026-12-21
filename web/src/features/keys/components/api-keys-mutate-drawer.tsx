@@ -109,12 +109,14 @@ import { SelectedGroupOrderList } from './selected-group-order-list'
 type ApiKeyMutateDrawerProps = {
   open: boolean
   onOpenChange: (open: boolean) => void
+  onCreated?: (id?: number) => void
   currentRow?: ApiKey
 }
 
 export function ApiKeysMutateDrawer({
   open,
   onOpenChange,
+  onCreated,
   currentRow,
 }: ApiKeyMutateDrawerProps) {
   const { t } = useTranslation()
@@ -367,6 +369,7 @@ export function ApiKeysMutateDrawer({
         // Create mode - handle batch creation
         const count = data.tokenCount || 1
         let successCount = 0
+        let firstCreatedId: number | undefined
 
         for (let i = 0; i < count; i++) {
           const result = await createApiKey({
@@ -375,11 +378,12 @@ export function ApiKeysMutateDrawer({
               i === 0 && data.name
                 ? data.name
                 : `${data.name || 'default'}-${Math.random().toString(36).slice(2, 8)}`,
-          })
-          if (result.success) {
+          }).catch(() => null)
+          if (result?.success) {
+            if (successCount === 0) firstCreatedId = result.data?.id
             successCount++
           } else {
-            toast.error(result.message || t(ERROR_MESSAGES.CREATE_FAILED))
+            toast.error(result?.message || t(ERROR_MESSAGES.CREATE_FAILED))
             break
           }
         }
@@ -390,6 +394,7 @@ export function ApiKeysMutateDrawer({
               count: successCount,
             })
           )
+          onCreated?.(firstCreatedId)
           onOpenChange(false)
           triggerRefresh()
         }

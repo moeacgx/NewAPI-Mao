@@ -190,10 +190,9 @@ func (a *TaskAdaptor) BuildRequestBody(c *gin.Context, info *relaycommon.RelayIn
 	if err != nil {
 		return nil, errors.Wrap(err, "convert request payload failed")
 	}
-	if info.IsModelMapped {
-		body.Model = info.UpstreamModelName
-	} else {
-		info.UpstreamModelName = body.Model
+	body.Model = info.UpstreamModelName
+	if info.ChannelEventCaptureModels {
+		info.ChannelEventRouteModel = body.Model
 	}
 	data, err := common.Marshal(body)
 	if err != nil {
