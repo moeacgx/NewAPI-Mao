@@ -94,11 +94,11 @@ export const DEFAULT_CONFIG = {
     stream: true,
   },
   parameterEnabled: {
-    temperature: true,
-    top_p: true,
+    temperature: false,
+    top_p: false,
     max_tokens: false,
-    frequency_penalty: true,
-    presence_penalty: true,
+    frequency_penalty: false,
+    presence_penalty: false,
     seed: false,
   },
   systemPrompt: '',
@@ -106,6 +106,8 @@ export const DEFAULT_CONFIG = {
   customRequestMode: false,
   customRequestBody: '',
 };
+
+export const PARAMETER_DEFAULTS_VERSION = 2;
 
 // ========== 正则表达式 ==========
 export const THINK_TAG_REGEX = /<think>([\s\S]*?)<\/think>/g;

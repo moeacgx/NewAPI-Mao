@@ -20,6 +20,7 @@ For commercial licensing, please contact support@quantumnous.com
 import {
   STORAGE_KEYS,
   DEFAULT_CONFIG,
+  PARAMETER_DEFAULTS_VERSION,
 } from '../../constants/playground.constants';
 
 const MESSAGES_STORAGE_KEY = 'playground_messages';
@@ -43,6 +44,7 @@ export const saveConfig = (config) => {
   try {
     const configToSave = {
       ...stripLegacyImageConfig(config),
+      parameterDefaultsVersion: PARAMETER_DEFAULTS_VERSION,
       timestamp: new Date().toISOString(),
     };
     localStorage.setItem(STORAGE_KEYS.CONFIG, JSON.stringify(configToSave));
@@ -86,10 +88,13 @@ export const loadConfig = () => {
             ? parsedConfig?.inputs?.max_tokens
             : parsedMaxTokens,
         },
-        parameterEnabled: {
-          ...DEFAULT_CONFIG.parameterEnabled,
-          ...parsedConfig.parameterEnabled,
-        },
+        parameterEnabled:
+          parsedConfig.parameterDefaultsVersion === PARAMETER_DEFAULTS_VERSION
+            ? {
+                ...DEFAULT_CONFIG.parameterEnabled,
+                ...parsedConfig.parameterEnabled,
+              }
+            : { ...DEFAULT_CONFIG.parameterEnabled },
         showDebugPanel:
           parsedConfig.showDebugPanel || DEFAULT_CONFIG.showDebugPanel,
         customRequestMode:

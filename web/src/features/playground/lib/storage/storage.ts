@@ -309,6 +309,9 @@ export function saveConfig(config: Partial<PlaygroundConfig>): void {
  */
 export function loadParameterEnabled(): Partial<ParameterEnabled> {
   try {
+    // 旧默认值曾开启 temperature/top_p/frequency_penalty/presence_penalty，
+    // 升级后清理旧键，避免历史浏览器继续把不支持的参数发送给模型。
+    localStorage.removeItem('playground_parameter_enabled')
     const saved = readStoredValue(STORAGE_KEYS.PARAMETER_ENABLED)
     if (!saved) return {}
 
