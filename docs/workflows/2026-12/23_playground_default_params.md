@@ -51,4 +51,4 @@ Default 与 Classic 操练场此前默认开启温度、Top P、频率惩罚和�
 - 已验证：Default 聚焦 Vitest 3 个文件 6 项通过；Classic 聚焦测试 3 项通过；
   Default `bun run typecheck`、改动文件 oxlint、生产构建与 Classic 生产构建
   通过；Classic 改动文件 eslint、Prettier 检查通过。
-- 未做真实浏览器与线上后端请求验证；发布与部署状态另行记录。
+- 未发送真实模型请求验证上游兼容性；线上 Default `/playground` 浏览器核验参数按钮角标为 0，旧存储键 `playground_parameter_enabled` 已清除。Classic 以兼容测试与生产构建为验证依据；正式发布与 maolaoapi 部署记录见 [.396 发布记录](23_release_396.md)。
