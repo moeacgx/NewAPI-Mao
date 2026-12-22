@@ -50,6 +50,15 @@ func addNewRecord[T walletQuotaValue](type_ int, id int, value T) {
 	}
 }
 
+// ClearBatchUpdateStores 丢弃尚未落库的配额/用量增量，用于数据库还原切换。
+func ClearBatchUpdateStores() {
+	for i := 0; i < BatchUpdateTypeCount; i++ {
+		batchUpdateLocks[i].Lock()
+		batchUpdateStores[i] = make(map[int]int64)
+		batchUpdateLocks[i].Unlock()
+	}
+}
+
 func batchUpdate() {
 	// check if there's any data to update
 	hasData := false

@@ -4303,6 +4303,12 @@
     "Compact database online?": "在线压缩数据库？",
     "Uses pg_repack to rebuild tables with minimal locks, so the service stays online. Runs automatically after cleanup at most once every 24 hours on PostgreSQL.": "使用 pg_repack 在线重建表，只产生短暂锁表，服务保持在线。PostgreSQL 上清理后会自动执行，最多每 24 小时一次。",
     "Online compaction currently supports PostgreSQL only.": "在线压缩目前仅支持 PostgreSQL。",
-    "Online compaction requires the pg_repack extension in PostgreSQL and the pg_repack client in the application image.": "在线压缩需要 PostgreSQL 安装 pg_repack 扩展，应用镜像内也需要包含 pg_repack 客户端。"
+    "Online compaction requires the pg_repack extension in PostgreSQL and the pg_repack client in the application image.": "在线压缩需要 PostgreSQL 安装 pg_repack 扩展，应用镜像内也需要包含 pg_repack 客户端。",
+    "Restore backup": "还原备份",
+    "Restore this backup?": "还原这个备份？",
+    "Restoring will replace the current business data with the selected backup point. Requests are paused briefly and in-flight requests may fail. Continue?": "还原将用所选备份点替换当前业务数据；切换期间会短暂暂停请求，进行中的请求可能失败。是否继续？",
+    "Restore": "确认还原",
+    "Restoring database": "正在还原数据库",
+    "Online restore is only available for a single PostgreSQL database.": "在线还原仅支持主库与日志库共用的同一 PostgreSQL 数据库。"
   }
 }

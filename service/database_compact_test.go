@@ -123,7 +123,7 @@ func TestPgRepackCommandUsesSanitizedDSNMinimalEnv(t *testing.T) {
 	}
 	cmd := pgRepackCommand(t.Context(), "pg_repack", dsn, `"tenant_a"."logs"`)
 	require.Equal(t, []string{
-		"pg_repack", "-d", dsn.sanitized, "-t", `"tenant_a"."logs"`, "-D", "-k",
+		"pg_repack", "-d", dsn.sanitized, "-t", `"tenant_a"."logs"`, "-D", "-k", "-T", "300",
 	}, cmd.Args)
 	joinedArgs := strings.Join(cmd.Args, " ")
 	assert.NotContains(t, joinedArgs, "cmd-secret")
@@ -170,6 +170,31 @@ func TestLimitedBufferCapsOutputAndDetectsMarkersAcrossWrites(t *testing.T) {
 	assert.True(t, markerBuffer.Matched())
 	assert.Contains(t, markerBuffer.matchedContext, "Skipping repack ")
 	assert.Len(t, markerBuffer.String(), 16)
+}
+
+func TestCompactFailureRetryableDistinguishesTimeoutFromInvalidIndex(t *testing.T) {
+	timeoutOutput := &limitedBuffer{matched: true, matchedContext: "Skipping repack public.logs due to timeout"}
+	assert.True(t, compactFailureRetryable(assert.AnError, timeoutOutput))
+
+	lockOutput := &limitedBuffer{matched: true, matchedContext: "WARNING: could not obtain lock on relation"}
+	assert.True(t, compactFailureRetryable(assert.AnError, lockOutput))
+
+	invalidIndex := &limitedBuffer{matched: true, matchedContext: "Invalid index: public.logs_pkey"}
+	assert.False(t, compactFailureRetryable(assert.AnError, invalidIndex))
+
+	permission := &limitedBuffer{}
+	assert.False(t, compactFailureRetryable(assert.AnError, permission))
+}
+
+func TestLimitedBufferTracksInvalidIndexAfterSkipMarker(t *testing.T) {
+	buffer := &limitedBuffer{limit: 4096, markers: []string{"Skipping repack ", "Invalid index:"}}
+	_, err := buffer.Write([]byte("WARNING: could not obtain lock\nSkipping repack public.logs due to timeout\n"))
+	require.NoError(t, err)
+	require.True(t, buffer.Matched())
+	_, err = buffer.Write([]byte("ERROR: Invalid index: public.logs_pkey\n"))
+	require.NoError(t, err)
+	assert.True(t, buffer.invalidIndex)
+	assert.False(t, compactFailureRetryable(assert.AnError, buffer))
 }
 
 func TestParseCompactPending(t *testing.T) {
@@ -289,4 +314,20 @@ func TestDatabaseCompactSupportedOnlyForPostgres(t *testing.T) {
 	assert.False(t, databaseCompactSupported())
 	common.SetDatabaseTypes(common.DatabaseTypeSQLite, common.DatabaseTypePostgreSQL)
 	assert.True(t, databaseCompactSupported())
+}
+
+func TestDatabaseRestoreSupportedRequiresSinglePostgresDatabase(t *testing.T) {
+	savedMain, savedLog := common.MainDatabaseType(), common.LogDatabaseType()
+	savedLogDB := model.LOG_DB
+	t.Cleanup(func() {
+		common.SetDatabaseTypes(savedMain, savedLog)
+		model.LOG_DB = savedLogDB
+	})
+	model.LOG_DB = model.DB
+	common.SetDatabaseTypes(common.DatabaseTypePostgreSQL, common.DatabaseTypePostgreSQL)
+	assert.True(t, databaseRestoreSupported())
+	common.SetDatabaseTypes(common.DatabaseTypePostgreSQL, common.DatabaseTypeClickHouse)
+	assert.False(t, databaseRestoreSupported())
+	common.SetDatabaseTypes(common.DatabaseTypeSQLite, common.DatabaseTypeSQLite)
+	assert.False(t, databaseRestoreSupported())
 }

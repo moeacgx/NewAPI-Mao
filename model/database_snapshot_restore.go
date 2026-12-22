@@ -24,6 +24,7 @@ type snapshotDestination struct {
 	pool    *sql.DB
 	tx      *gorm.DB
 	dialect common.DatabaseType
+	schema  string
 }
 
 type snapshotRestoreTable struct {
@@ -85,6 +86,37 @@ func openSnapshotDestination(ctx context.Context, dialector gorm.Dialector) (*sn
 	return dest, nil
 }
 
+func quoteSnapshotPgIdentifier(identifier string) string {
+	return `"` + strings.ReplaceAll(identifier, `"`, `""`) + `"`
+}
+
+// openSnapshotSchemaDestination 在已有运行库中为在线还原打开一个独立事务，
+// 只在该事务和指定 Schema 内建表、写入和校验，不连接新的空库。
+func openSnapshotSchemaDestination(ctx context.Context, schema string) (*snapshotDestination, error) {
+	if DB == nil || DB.Dialector.Name() != string(common.DatabaseTypePostgreSQL) {
+		return nil, errors.New("在线还原目前仅支持 PostgreSQL")
+	}
+	tx := DB.WithContext(ctx).Begin()
+	if tx.Error != nil {
+		return nil, sanitizeDBError(tx.Error)
+	}
+	dest := &snapshotDestination{db: DB.WithContext(ctx), tx: tx, dialect: common.DatabaseTypePostgreSQL, schema: schema}
+	ready := false
+	defer func() {
+		if !ready {
+			_ = tx.Rollback().Error
+		}
+	}()
+	if err := tx.Exec("SET LOCAL search_path TO " + quoteSnapshotPgIdentifier(schema)).Error; err != nil {
+		return nil, sanitizeDBError(err)
+	}
+	if err := dest.requireEmptySchema(ctx); err != nil {
+		return nil, err
+	}
+	ready = true
+	return dest, nil
+}
+
 func (dest *snapshotDestination) requireEmpty(ctx context.Context) error {
 	// SQLite 和 PostgreSQL 的建表与数据同事务，MySQL 建表隐式提交，单独在建表后开写事务。
 	reader := dest.db.Statement.ConnPool
@@ -127,6 +159,20 @@ func (dest *snapshotDestination) requireEmpty(ctx context.Context) error {
 	return nil
 }
 
+func (dest *snapshotDestination) requireEmptySchema(ctx context.Context) error {
+	var count int64
+	if err := dest.tx.WithContext(ctx).Raw(
+		`SELECT COUNT(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+		 WHERE n.nspname = ? AND c.relkind IN ('r','p','f','v','m','S')`, dest.schema,
+	).Scan(&count).Error; err != nil {
+		return fmt.Errorf("检查恢复目标 Schema 失败: %w", sanitizeDBError(err))
+	}
+	if count != 0 {
+		return errors.New("恢复目标 Schema 非空")
+	}
+	return nil
+}
+
 func (dest *snapshotDestination) close() {
 	if dest == nil {
 		return
@@ -134,7 +180,9 @@ func (dest *snapshotDestination) close() {
 	if dest.tx != nil {
 		_ = dest.tx.Rollback().Error
 	}
-	_ = dest.pool.Close()
+	if dest.pool != nil {
+		_ = dest.pool.Close()
+	}
 }
 
 func (target *snapshotRestore) close() {
@@ -144,7 +192,61 @@ func (target *snapshotRestore) close() {
 	target.main.close()
 }
 
-func openSnapshotRestore(ctx context.Context, info *SnapshotInfo, specs []*snapshotSpec, tables map[snapshotKey]SnapshotTable) (*snapshotRestore, error) {
+func (target *snapshotRestore) prepareTables(info *SnapshotInfo, specs []*snapshotSpec, tables map[snapshotKey]SnapshotTable) {
+	for _, spec := range specs {
+		table := target.tables[spec.name]
+		if table == nil {
+			table = &snapshotRestoreTable{spec: spec, dest: target.main}
+			if spec.isLog() {
+				table.dest = target.log
+			}
+			target.tables[spec.name] = table
+			target.order = append(target.order, table)
+		}
+		table.sequence = max(table.sequence, tables[spec.snapshotKey].Sequence)
+		if _, channel := spec.model.(*Channel); channel && len(info.MissingChannelIDs) > 0 {
+			// 防止恢复后新建的渠道取得旧任务仍在引用的编号。
+			table.sequence = max(table.sequence, info.MissingChannelIDs[len(info.MissingChannelIDs)-1])
+		}
+	}
+}
+
+func (target *snapshotRestore) createSnapshotTables(ctx context.Context) error {
+	for _, table := range target.order {
+		if err := table.dest.create(ctx, table.spec.model, table.sequence); err != nil {
+			return fmt.Errorf("创建 %s 失败: %w", table.spec.name, sanitizeDBError(err))
+		}
+	}
+	return nil
+}
+
+func openSnapshotSchemaRestore(ctx context.Context, info *SnapshotInfo, specs []*snapshotSpec, tables map[snapshotKey]SnapshotTable, schema string) (*snapshotRestore, error) {
+	if info.Separate || info.Main != common.DatabaseTypePostgreSQL || info.Log != common.DatabaseTypePostgreSQL {
+		return nil, errors.New("在线还原需要主库和日志库共用同一 PostgreSQL 数据库")
+	}
+	main, err := openSnapshotSchemaDestination(ctx, schema)
+	if err != nil {
+		return nil, fmt.Errorf("主库: %w", err)
+	}
+	target := &snapshotRestore{main: main, log: main, tables: make(map[string]*snapshotRestoreTable)}
+	ready := false
+	defer func() {
+		if !ready {
+			target.close()
+		}
+	}()
+	target.prepareTables(info, specs, tables)
+	if err := target.createSnapshotTables(ctx); err != nil {
+		return nil, err
+	}
+	ready = true
+	return target, nil
+}
+
+func openSnapshotRestore(ctx context.Context, info *SnapshotInfo, specs []*snapshotSpec, tables map[snapshotKey]SnapshotTable, schema string) (*snapshotRestore, error) {
+	if schema != "" {
+		return openSnapshotSchemaRestore(ctx, info, specs, tables, schema)
+	}
 	mainDSN, logDSN := os.Getenv("SQL_DSN"), os.Getenv("LOG_SQL_DSN")
 	if info.Separate != (logDSN != "") {
 		return nil, errors.New("LOG_SQL_DSN 与快照的分库布局不匹配")
@@ -179,26 +281,9 @@ func openSnapshotRestore(ctx context.Context, info *SnapshotInfo, specs []*snaps
 		}
 	}
 	// 先完成两个目标的空库检查，再进行任何 DDL。不同分段合并到一张物理表。
-	for _, spec := range specs {
-		table := target.tables[spec.name]
-		if table == nil {
-			table = &snapshotRestoreTable{spec: spec, dest: target.main}
-			if spec.isLog() {
-				table.dest = target.log
-			}
-			target.tables[spec.name] = table
-			target.order = append(target.order, table)
-		}
-		table.sequence = max(table.sequence, tables[spec.snapshotKey].Sequence)
-		if _, channel := spec.model.(*Channel); channel && len(info.MissingChannelIDs) > 0 {
-			// 防止恢复后新建的渠道取得旧任务仍在引用的编号。
-			table.sequence = max(table.sequence, info.MissingChannelIDs[len(info.MissingChannelIDs)-1])
-		}
-	}
-	for _, table := range target.order {
-		if err := table.dest.create(ctx, table.spec.model, table.sequence); err != nil {
-			return nil, fmt.Errorf("创建 %s 失败: %w", table.spec.name, sanitizeDBError(err))
-		}
+	target.prepareTables(info, specs, tables)
+	if err := target.createSnapshotTables(ctx); err != nil {
+		return nil, err
 	}
 	for _, model := range snapshotEmptyModels {
 		if err := target.main.create(ctx, model, 0); err != nil {
@@ -221,6 +306,35 @@ func openSnapshotRestore(ctx context.Context, info *SnapshotInfo, specs []*snaps
 	}
 	ready = true
 	return target, nil
+}
+
+// RestoreDatabaseSnapshotIntoSchema 将恢复点写入已有 PostgreSQL 数据库的新 Schema，
+// 由调用方在短暂维护窗口内把新表切换为当前表。它只创建快照表，保留目标库中
+// 会话、备份配置、系统任务等运行数据表。
+func RestoreDatabaseSnapshotIntoSchema(ctx context.Context, info *SnapshotInfo, load func(string) ([]byte, error), schema string) error {
+	if strings.TrimSpace(schema) == "" {
+		return errors.New("缺少在线还原目标 Schema")
+	}
+	if info == nil || load == nil {
+		return errors.New("缺少数据库快照或块读取函数")
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	specs, err := snapshotCatalog(info.Main, info.Log)
+	if err != nil {
+		return err
+	}
+	tables, err := info.validate(specs)
+	if err != nil {
+		return err
+	}
+	target, err := openSnapshotSchemaRestore(ctx, info, specs, tables, schema)
+	if err != nil {
+		return err
+	}
+	defer target.close()
+	return readDatabaseSnapshotTables(ctx, info, specs, tables, load, target)
 }
 
 // 使用 CreateTable 而非站点初始化流程，避免配置种子、分组迁移和账号钩子抢占原主键。

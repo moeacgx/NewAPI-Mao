@@ -53,6 +53,17 @@ new-api backup restore --version '恢复点编号'
 3. 恢复命令先将所选版本的压缩块下载到本机私有临时目录并校验。预留一份压缩快照的磁盘空间。全部通过后，命令从本地重新核对摘要、建表、分批写入并核对数量和自增序号，避免恢复中途遇到远端版本轮转。命令退出时清理暂存文件。MySQL 建表、ClickHouse 已写批次及跨库提交无法整体回滚。中断后检查目标，使用新的空库重试。命令会拒绝覆盖非空库。
 4. 沿用原站密钥或补配受影响的凭据。启用独立空 Redis 缓存，按支付平台交易号核对快照后的订单、消费差额和未结任务，再切换业务。新站使用新的备份前缀并重新校验启用。原库与旧目录可独立保留用于回退。
 
+## 在线一键还原（PostgreSQL）
+
+Root 可在「备份历史」的恢复点行点击「还原备份」，二次确认后创建 `database_restore` 系统任务。当前仅支持主库与日志库共用同一 PostgreSQL 数据库的部署；其他引擎、独立日志库或离线灾备仍使用上述 CLI。还原要求已有 R2 备份凭据和至少一个恢复点。
+
+- 还原与备份、校验共用 `database_backup` active key 串行创建；同时与清理、在线压缩、`log_cleanup` 通过维护检查互斥，并在主节点共用进程内维护锁。还原进行时拒绝备份、校验、清理和压缩，备份、校验或维护任务进行时也拒绝还原。
+- 还原先下载并校验快照块，在临时目录和安全的新 Schema 中建表、写入并核对行数与自增序列，此阶段不修改当前表，普通请求继续正常处理。快照与当前版本的列或数据库类型不匹配时，在切换前拒绝。
+- 准备完成后任务进入切换状态，所有节点的后台监听器进入维护门禁：普通 `/api/*` 与中转请求返回 503 和 `Retry-After: 5`，保留静态页面、`/api/status`、Root 的数据库管理及系统任务轮询接口。门禁传播并等待 5 秒后，在单个 PostgreSQL 事务中锁定当前 Schema（通常为 `public`）的原表，把旧表移动到 `newapi_old_<时间>_<随机>` Schema，再把新 Schema 中的快照表移动到当前 Schema；旧表移动会连同所属索引、约束和有归属关系的序列一起移动。`SET LOCAL lock_timeout` 为 30 秒，超时会回滚切换并保留原数据。
+- 切换提交后断开其他数据库客户端连接，迫使各节点重新连接并避免旧连接继续持有旧表；随后清空当前 Redis 数据库缓存（用户、令牌、订阅、限流和会话缓存），任务结束时各节点刷新渠道、选项、定价和授权策略缓存并解除门禁。保留 `database_management`、会话、系统任务等未纳入快照的运行表；快照范围内的业务表按原备份语义恢复，未备份的普通日志等仍按原范围处理。
+- 当前旧表 Schema 保留供人工回退，较旧的 `newapi_old_*` 与遗留 `newapi_restore_*` Schema 在后续还原中清理。还原会丢失恢复点之后的写入，切换期间在途请求可能失败或收到 503；Redis 缓存会清空，数据库中的登录会话表不被替换。任务超时 2 小时，完整备份块暂存在应用临时目录，需要预留与快照压缩体积相当的临时空间。
+- 在线切换只迁移快照表及其从属的索引、约束、序列，不复制或重建运维自定义视图、触发器、权限、注释或跨快照边界的外部外键；检测到未纳入还原的外部外键引用时会拒绝切换。当前应用模型中常见的干净依赖可自动迁移，仍应在首次启用前确认运维自定义对象。
+
 ## 清理与占用
 
 - 业务日志只清理普通消费、登录和报错。充值、退款、管理、系统赠送、未结算错误和图片任务扣款证据受保护。旧手动清理与旧 `LogRetentionDays` 也使用同样的保护条件。新自动策略启用时接管旧定时器，关闭时旧设置重新生效。
@@ -61,8 +72,9 @@ new-api backup restore --version '恢复点编号'
 - 默认轮流分批处理 7 天前的普通日志和可安全清理的已结清任务、90 天前的小时汇总和风控 IP。任务有下载依赖、待退款、对账标记或状态不明时保留。本地图片正文沿用独立期限。
 - 关系库先查询最多 5000 个主键，再按原条件复核删除。ClickHouse 以排序键同步提交变更，计数为估算，需关闭全表 TTL。表占用含索引，行数可为估算值，未知项显示为横线。释放的空间供数据库复用，物理缩容需另行维护。
 - PostgreSQL 支持在线空间回收：清理后或手动触发 `database_compact` 任务，使用 `pg_repack` 在线重建 `logs`（日志库）以及主库的 `tasks`、`midjourneys`、`quota_data`、`user_ip_records` 表，跳过小于 8 MiB 的表。自动任务只选择本轮清理实际删除过的 PostgreSQL 表；手动任务检查全部白名单表。清理与压缩共用系统任务 active key 和进程内维护锁，清理、旧日志清理与压缩不会并发执行；清理调度和手动入口也会拒绝对方进行中的操作。任务开始和结束只取短暂锁，不长时间独占表；执行使用 `-D`（不终止冲突会话）和 `-k`（跳过客户端超级用户检查）。
+- `pg_repack` 使用 `-T 300` 等待冲突事务释放锁，并在开始前取消目标表上仍在运行的 autovacuum；遇到超时、无法取得锁或 `Skipping repack` 时最多执行 3 次、每次间隔 10 秒。`Invalid index:`、检测到 repack 残留对象或其他非锁错误不重试。最终仍失败时保留其他已成功表的释放字节，并把失败表继续留在 `compact_pending`。
 - 在线压缩从 `SQL_DSN`（独立日志库使用 `LOG_SQL_DSN`）解析连接参数，转换为 libpq 关键字连接串后传给 `pg_repack`：保留标准连接选项（SSL、多主机、`options` 等），丢弃 pgx 专属或被限定的会话参数，拒绝重复的连接参数、当前客户端不支持的参数（`servicefile`、`sslnegotiation`、`krbspn`、`min_protocol_version`、`max_protocol_version`）和 `sslpassword`；密码仅通过子进程 `PGPASSWORD` 传递，子进程环境只继承显式白名单的 OS 与 PG 变量（不传 `PGHOSTADDR`、`PGSSLPASSWORD` 等），并拒绝相关不支持的环境变量。stderr 限制 4 KiB 并在读取时跨块匹配 `Skipping repack`/`Invalid index:`，保存命中上下文，持久化前脱敏。每张表通过应用连接解析实际 Schema 后以限定表名重建并校验压缩前后占用。执行前核对客户端、扩展目录与服务端库版本一致；执行期间检查任务租约，超时或租约丢失优先发送 SIGINT 并保留 30 秒宽限；中断后用独立 10 秒超时上下文检查 repack 临时对象并分别报告发现残留、未发现或无法检查。
-- 自动或手动压缩只要成功重建至少一张表，就会更新 `last_compact` 和 24 小时自动冷却时间，部分失败仍保留已成功表的释放字节并记录错误；全部跳过或失败只记录 `compact_error`，不占用冷却；手动压缩不受冷却限制。清理失败不会写入待压缩集合，清理成功但记录待压缩集合失败会让清理任务返回失败原因并写入 `cleanup_error`。`last_compacted` 为本次成功重建表的占用净减少字节数，多表增长会抵扣，净增长记 0。自动压缩待处理表以 CAS 写入 `compact_pending`：清理状态保存前就写入实际删除的 PostgreSQL 表；正常/恢复调度统一检查冷却、引擎、白名单与阈值，冷却期间保留记录；入队时暂不清除，自动压缩任务取得维护锁并复核最新冷却后先认领并移除目标表再执行（冷却跳过则保留并报告保存失败），手动压缩成功后移除已处理表。主节点调度心跳、旧日志清理结束以及成功结束的清理/压缩任务都会恢复待处理任务；压缩任务失败后由调度心跳按间隔恢复，避免认领失败导致无间隔重试。旧版本自动任务缺少目标表集合时跳过，手动任务仍检查全部白名单表。系统任务 `log_cleanup` 也共用数据库维护 active key。在线压缩需要应用镜像带有同版本 `pg_repack` 客户端（本仓库 Dockerfile 构建 1.5.3），目标 PostgreSQL 已安装并启用同版本扩展。MySQL、SQLite、ClickHouse 不执行在线压缩；单次任务超时 2 小时。
+- 自动或手动压缩只要成功重建至少一张表，就会更新 `last_compact` 和 24 小时自动冷却时间，部分失败仍保留已成功表的释放字节并记录错误；全部跳过或失败只记录 `compact_error`，不占用冷却；手动压缩不受冷却限制。清理失败不会写入待压缩集合，清理成功但记录待压缩集合失败会让清理任务返回失败原因并写入 `cleanup_error`。`last_compacted` 为本次成功重建表的占用净减少字节数，多表增长会抵扣，净增长记 0。自动压缩待处理表以 CAS 写入 `compact_pending`：清理状态保存前就写入实际删除的 PostgreSQL 表；正常/恢复调度统一检查冷却、引擎、白名单与阈值，冷却期间保留记录；入队时暂不清除，自动压缩任务取得维护锁并复核最新冷却后执行，成功后才移除已处理表，自动与手动压缩的失败表都会写回 `compact_pending`。主节点调度心跳、旧日志清理结束以及成功结束的清理/压缩任务都会恢复待处理任务；压缩任务失败后由调度心跳按间隔恢复，避免认领失败导致无间隔重试。旧版本自动任务缺少目标表集合时跳过，手动任务仍检查全部白名单表。系统任务 `log_cleanup` 也共用数据库维护 active key。在线压缩需要应用镜像带有同版本 `pg_repack` 客户端（本仓库 Dockerfile 构建 1.5.3），目标 PostgreSQL 已安装并启用同版本扩展。MySQL、SQLite、ClickHouse 不执行在线压缩；单次任务超时 2 小时。
 
 ## 管理 API
 
@@ -74,14 +86,17 @@ new-api backup restore --version '恢复点编号'
 | `PUT /config`、`POST /probe`                    | 提交完整配置和当前 `revision`，可附 `access_key, secret_key`。启用自动清理须带上最近预览的 `preview_at`。探测仅创建并清除独立探测对象                                                                                                     |
 | `POST /backup`、`POST /verify`、`POST /cleanup` | 分别提交 `{}`、`{version}`、`{revision, preview_at}`，返回 `task_id`，通过 `GET /api/system-task/:task_id` 查询                                                                                                                           |
 | `POST /compact`                                 | 提交 `{}`，在支持 PostgreSQL 时创建 `database_compact` 任务，返回 `task_id`；清理任务进行中或非 PostgreSQL 时拒绝                                                                                                                         |
+| `POST /restore`                                 | 提交 `{version}`，在支持在线还原时创建 `database_restore` 任务，返回 `task_id`；备份、校验或数据库维护任务进行中时拒绝                                                                                                                   |
 | `GET /history`                                  | 版本列表含 `version, created_at, log_at, usage_at, daily_at, rows, uploaded_bytes, duration_ms`。上传量按新增压缩块统计                                                                                                                   |
-| `GET /status`                                   | 返回 `last_success, last_attempt, failures, error, running, verified_version, last_cleanup, last_deleted, cleanup_error, cleanup_status, next_cleanup_at, last_compact, last_compacted, compact_error, compact_status, compact_supported` |
+| `GET /status`                                   | 返回 `last_success, last_attempt, failures, error, running, verified_version, last_cleanup, last_deleted, cleanup_error, cleanup_status, next_cleanup_at, last_compact, last_compacted, compact_error, compact_status, compact_supported, restore_supported, restore_status, restore_task_id` |
 | `POST /preview`                                 | 对已保存规则预览，返回 `revision, preview_at, total` 及 `items` 中的 `name, days, rows, oldest_at`                                                                                                                                        |
 | `GET /stats`                                    | 返回 `total_bytes` 和 `tables`，每项含 `database, name, bytes, index_bytes, rows`，未知值为 `-1`                                                                                                                                          |
 
 `cleanup_status` 使用 `waiting`、`pending`、`running` 表示等待调度、排队中和清理中，其他情况为空字符串。`next_cleanup_at` 为下一次可调度的 Unix 秒数，已到期、任务活跃或关闭自动清理时为 0。
 
 `compact_status` 使用 `pending`、`running` 表示排队中和在线压缩中；`last_compacted` 为上次实际重建的占用净减少字节数；`compact_supported` 仅在当前主库或日志库为 PostgreSQL 时为 true，前端只有收到 true 才启用在线压缩。Default 与 Classic 的「自动清理」页签共用「在线空间回收」卡片，展示上次压缩时间、释放空间、进度和错误，并提供手动「在线压缩」按钮。手动任务存在时卡片同步显示压缩中，并不再显示旧错误。
+
+`restore_supported` 仅在主库与日志库共用同一 PostgreSQL 数据库时为 true；`restore_status` 和 `restore_task_id` 表示当前排队或执行中的一键还原任务。Default 与 Classic 的「备份历史」共用恢复点列表，在支持时显示「还原备份」按钮及二次确认弹窗。
 
 `interval_minutes` 为 1 至 60，`usage_hours` 为 1 至 24，`daily_hour` 为 0 至 23，`retention_days` 为 1 至 90。`log_days, task_days, summary_days, ip_days` 均为 1 至 3650 天。主节点启动时迁移 `database_management` 单例表，回退版本前关闭新任务并核对旧日志保留策略。
 

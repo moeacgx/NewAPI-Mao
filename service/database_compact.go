@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -28,7 +29,11 @@ const (
 	databaseCompactTimeout       = 2 * time.Hour
 	databaseCompactStopGrace     = 30 * time.Second
 	databaseCompactStderrLimit   = 4096
+	databaseCompactWaitSeconds   = 300
+	databaseCompactMaxAttempts   = 3
 )
+
+var databaseCompactRetryDelay = 10 * time.Second
 
 var (
 	pgPasswordAssignmentPattern = regexp.MustCompile(`(?i)(password\s*=\s*)('(?:\\.|[^'])*'|\S+)`)
@@ -38,6 +43,7 @@ var (
 type databaseCompactResult struct {
 	FreedBytes int64    `json:"freed_bytes"`
 	Tables     []string `json:"tables"`
+	Failed     []string `json:"failed,omitempty"`
 	Skipped    string   `json:"skipped,omitempty"`
 }
 
@@ -68,20 +74,26 @@ type limitedBuffer struct {
 	tail           string
 	matched        bool
 	matchedContext string
+	invalidIndex   bool
 }
 
 func (b *limitedBuffer) Write(p []byte) (int, error) {
-	if len(b.markers) > 0 && !b.matched {
+	if len(b.markers) > 0 {
 		combined := b.tail + string(p)
-		for _, marker := range b.markers {
-			if index := strings.Index(combined, marker); index >= 0 {
-				b.matched = true
-				runes := []rune(combined)
-				markerStart := len([]rune(combined[:index]))
-				start := max(0, markerStart-100)
-				end := min(len(runes), markerStart+len([]rune(marker))+200)
-				b.matchedContext = string(runes[start:end])
-				break
+		if strings.Contains(combined, "Invalid index:") {
+			b.invalidIndex = true
+		}
+		if !b.matched {
+			for _, marker := range b.markers {
+				if index := strings.Index(combined, marker); index >= 0 {
+					b.matched = true
+					runes := []rune(combined)
+					markerStart := len([]rune(combined[:index]))
+					start := max(0, markerStart-100)
+					end := min(len(runes), markerStart+len([]rune(marker))+200)
+					b.matchedContext = string(runes[start:end])
+					break
+				}
 			}
 		}
 		if len(combined) > 64 {
@@ -477,7 +489,7 @@ func pgRepackEnv(password string) []string {
 }
 
 func pgRepackCommand(ctx context.Context, binary string, dsn pgRepackDSN, table string) *exec.Cmd {
-	cmd := exec.CommandContext(ctx, binary, "-d", dsn.sanitized, "-t", table, "-D", "-k")
+	cmd := exec.CommandContext(ctx, binary, "-d", dsn.sanitized, "-t", table, "-D", "-k", "-T", strconv.Itoa(databaseCompactWaitSeconds))
 	cmd.Env = pgRepackEnv(dsn.password)
 	cmd.Cancel = func() error {
 		if cmd.Process == nil {
@@ -487,6 +499,62 @@ func pgRepackCommand(ctx context.Context, binary string, dsn pgRepackDSN, table 
 	}
 	cmd.WaitDelay = databaseCompactStopGrace
 	return cmd
+}
+
+// 自动清理删除大量日志后，autovacuum 可能长时间持有 ShareUpdateExclusiveLock，
+// 与 pg_repack 所需的 AccessExclusiveLock 冲突。取消这一轮 autovacuum 是安全的，
+// pg_repack 会在重建结束时重新分析表；普通业务连接仍由等待和重试处理，不主动终止。
+func cancelAutovacuumForTable(ctx context.Context, db *gorm.DB, identity *pgTableIdentity) {
+	var serverVersion int
+	if err := db.WithContext(ctx).Raw("SELECT current_setting('server_version_num')::int").Scan(&serverVersion).Error; err != nil || serverVersion < 120000 {
+		return
+	}
+	var pids []int64
+	err := db.WithContext(ctx).Raw(
+		`SELECT a.pid FROM pg_stat_progress_vacuum p
+		 JOIN pg_stat_activity a ON a.pid = p.pid
+		 WHERE p.datname = current_database() AND p.relid = ?::oid AND a.query LIKE 'autovacuum:%'`,
+		identity.OID,
+	).Scan(&pids).Error
+	if err != nil {
+		return
+	}
+	for _, pid := range pids {
+		var cancelled bool
+		if err := db.WithContext(ctx).Raw("SELECT pg_cancel_backend(?)", pid).Scan(&cancelled).Error; err == nil && cancelled {
+			common.SysLog(fmt.Sprintf("数据库在线压缩已取消冲突的自动清理进程，表=%s", identity.Name))
+		}
+	}
+}
+
+func compactFailureRetryable(runErr error, output *limitedBuffer) bool {
+	if output != nil && (output.invalidIndex || strings.Contains(output.String(), "Invalid index:") || strings.Contains(output.matchedContext, "Invalid index:")) {
+		return false
+	}
+	var parts []string
+	if runErr != nil {
+		parts = append(parts, runErr.Error())
+	}
+	if output != nil {
+		parts = append(parts, output.String(), output.matchedContext)
+	}
+	text := strings.ToLower(strings.Join(parts, "\n"))
+	return strings.Contains(text, "timed out") ||
+		strings.Contains(text, "timeout") ||
+		strings.Contains(text, "skipping repack ") ||
+		strings.Contains(text, "lock timeout") ||
+		strings.Contains(text, "could not obtain lock")
+}
+
+func waitDatabaseCompactRetry(ctx context.Context) error {
+	timer := time.NewTimer(databaseCompactRetryDelay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
 }
 
 func parsePgRepackVersion(output string) (string, error) {
@@ -797,36 +865,61 @@ func runDatabaseCompact(ctx context.Context, lease func() error, tables []string
 			}
 			connections[target.source] = dsn
 		}
-		cmd := pgRepackCommand(ctx, binary, dsn, identity.Qualified)
-		output := &limitedBuffer{
-			limit:   databaseCompactStderrLimit,
-			markers: []string{"Skipping repack ", "Invalid index:"},
-		}
-		cmd.Stderr = output
-		if err := cmd.Run(); err != nil {
+		var failureDetail string
+		attempts := 0
+		for attempts < databaseCompactMaxAttempts {
+			attempts++
+			cancelAutovacuumForTable(ctx, target.db, identity)
+			cmd := pgRepackCommand(ctx, binary, dsn, identity.Qualified)
+			output := &limitedBuffer{
+				limit:   databaseCompactStderrLimit,
+				markers: []string{"Skipping repack ", "Invalid index:"},
+			}
+			cmd.Stderr = output
+			runErr := cmd.Run()
+			skipped := output.Matched()
+			if runErr == nil && !skipped {
+				failureDetail = ""
+				break
+			}
 			if leaseErr := lease(); leaseErr != nil {
 				report := pgRepackResidualReport(ctx, target.db, identity)
 				common.SysError("数据库在线压缩租约失效: " + report)
 				return result, fmt.Errorf("%w；%s", leaseErr, report)
 			}
-			detail := compactFailureMessage(err, output.String(), dsn.password)
-			report := pgRepackResidualReport(ctx, target.db, identity)
-			if ctx.Err() != nil {
-				return result, fmt.Errorf("%s 在线压缩中断: %s；%s", target.table, detail, report)
+			if runErr == nil {
+				runErr = errors.New("pg_repack skipped table")
 			}
-			if strings.HasPrefix(report, "检测到") || strings.HasPrefix(report, "无法") {
-				detail += "；" + report
-			}
-			failures = append(failures, fmt.Sprintf("%s: %s", target.table, detail))
-			continue
-		}
-		if output.Matched() {
 			matchText := output.matchedContext
 			if matchText == "" {
 				matchText = output.String()
 			}
-			detail := compactFailureMessage(errors.New("pg_repack skipped table"), matchText, dsn.password)
-			failures = append(failures, fmt.Sprintf("%s: %s", target.table, detail))
+			failureDetail = compactFailureMessage(runErr, matchText, dsn.password)
+			report := pgRepackResidualReport(ctx, target.db, identity)
+			if ctx.Err() != nil {
+				return result, fmt.Errorf("%s 在线压缩中断: %s；%s", target.table, failureDetail, report)
+			}
+			if strings.HasPrefix(report, "检测到") {
+				failureDetail += "；" + report
+				break
+			}
+			if strings.HasPrefix(report, "无法") {
+				failureDetail += "；" + report
+				break
+			}
+			if attempts >= databaseCompactMaxAttempts || !compactFailureRetryable(runErr, output) {
+				break
+			}
+			if err := waitDatabaseCompactRetry(ctx); err != nil {
+				return result, err
+			}
+		}
+		if failureDetail != "" {
+			if attempts > 1 {
+				failureDetail += fmt.Sprintf("（已执行 %d 次均失败）", attempts)
+			}
+			failures = append(failures, fmt.Sprintf("%s: %s", target.table, failureDetail))
+			result.Failed = append(result.Failed, string(target.table))
 			continue
 		}
 		if leaseErr := lease(); leaseErr != nil {
@@ -835,6 +928,7 @@ func runDatabaseCompact(ctx context.Context, lease func() error, tables []string
 		after, err := postgresTableBytes(ctx, target.db, identity.Schema, identity.Name)
 		if err != nil || after < 0 {
 			failures = append(failures, fmt.Sprintf("%s: 读取压缩后占用失败", target.table))
+			result.Failed = append(result.Failed, string(target.table))
 			continue
 		}
 		addCompactTableDelta(&result, &netFreed, identity.Bytes, after)
@@ -886,15 +980,20 @@ func executeDatabaseCompact(ctx context.Context, task *model.SystemTask, runnerI
 			}
 			return databaseCompactResult{Tables: []string{}, Skipped: "cooldown"}, nil
 		}
-		if err := removeCompactPendingTables(ctx, tables); err != nil {
-			return nil, fmt.Errorf("认领待压缩表失败: %w", err)
-		}
 	}
 	runCtx, cancel := context.WithTimeout(ctx, databaseCompactTimeout)
 	defer cancel()
 	result, runErr := runDatabaseCompact(runCtx, lease, tables, manual)
 	if ctx.Err() != nil {
 		return result, runErr
+	}
+	if len(result.Failed) > 0 {
+		if err := addCompactPendingTables(ctx, result.Failed); err != nil {
+			common.SysError("记录失败待压缩表失败: " + err.Error())
+			if runErr == nil {
+				runErr = fmt.Errorf("记录失败待压缩表失败: %w", err)
+			}
+		}
 	}
 	if saveErr := saveDatabaseCompactResult(ctx, task.TaskID, runnerID, result, runErr); saveErr != nil {
 		if errors.Is(saveErr, model.ErrSystemTaskLockLost) {
@@ -936,6 +1035,10 @@ func persistDeletedCompactTables(ctx context.Context, deletedTables map[string]i
 }
 
 func schedulePendingDatabaseCompact(ctx context.Context, c model.DatabaseManagement) {
+	restore, err := model.GetActiveSystemTask(databaseRestoreTask)
+	if err != nil || restore != nil {
+		return
+	}
 	pending, err := parseCompactPending(c.CompactPending)
 	if err != nil {
 		common.SysError("解析待压缩表失败: " + err.Error())

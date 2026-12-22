@@ -86,7 +86,7 @@ export function useDatabase(tab: Tab) {
   const lock = useRef(false)
   const busy = submitting || !!task || config.loading
   const running = !!status.data?.running
-  const pollFrequently = running || !!status.data?.cleanup_status || !!status.data?.compact_status
+  const pollFrequently = running || !!status.data?.cleanup_status || !!status.data?.compact_status || !!status.data?.restore_status
   const lastSuccess = status.data?.last_success
   const { load: getStatus } = status
   const { load: getConfig } = config
@@ -107,6 +107,7 @@ export function useDatabase(tab: Tab) {
   }, [getStatus, pollFrequently, task, status.loading])
 
   const previousSuccess = useRef(lastSuccess)
+  const previousRestore = useRef(status.data?.restore_status)
   useEffect(() => {
     if (
       previousSuccess.current !== undefined && previousSuccess.current !== lastSuccess &&
@@ -116,6 +117,17 @@ export function useDatabase(tab: Tab) {
     }
     previousSuccess.current = lastSuccess
   }, [lastSuccess, tab, task, getHistory, config.data?.has_credentials])
+
+  useEffect(() => {
+    const restoreWasRunning = !!previousRestore.current
+    const restoreNowIdle = !status.data?.restore_status
+    if (restoreWasRunning && restoreNowIdle && !task) {
+      void getHistory()
+      void getConfig()
+      void getStats()
+    }
+    previousRestore.current = status.data?.restore_status
+  }, [status.data?.restore_status, task, getHistory, getConfig, getStats])
 
   useEffect(() => {
     if (!task) return
@@ -154,6 +166,11 @@ export function useDatabase(tab: Tab) {
       setTask(undefined)
       void getStatus()
       if (active.job === 'verify' || active.job === 'backup') void getConfig()
+      if (active.job === 'restore') {
+        void getConfig()
+        void getHistory()
+        void getStats()
+      }
       if ((active.job === 'cleanup' || active.job === 'compact') && tab === 'overview') void getStats()
     }
     void poll(task)
@@ -161,7 +178,7 @@ export function useDatabase(tab: Tab) {
       controller.abort()
       window.clearTimeout(timer)
     }
-  }, [api, task, tab, getStatus, getConfig, getStats, success, showError, t])
+  }, [api, task, tab, getStatus, getConfig, getHistory, getStats, success, showError, t])
 
   async function submit(action: () => Promise<void>) {
     if (busy || lock.current) return

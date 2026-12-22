@@ -172,6 +172,8 @@ func StartLogCleanupTask(targetTimestamp int64) (*model.SystemTask, error) {
 	if targetTimestamp <= 0 {
 		return nil, errors.New("target timestamp is required")
 	}
+	databaseTaskEnqueueMu.Lock()
+	defer databaseTaskEnqueueMu.Unlock()
 
 	activeTask, err := model.GetActiveSystemTaskByActiveKey(model.DatabaseMaintenanceActiveKey)
 	if err != nil {
@@ -182,6 +184,13 @@ func StartLogCleanupTask(targetTimestamp int64) (*model.SystemTask, error) {
 			return activeTask, nil
 		}
 		return nil, errors.New("数据库维护任务正在进行，请稍后重试")
+	}
+	restore, err := model.GetActiveSystemTask(databaseRestoreTask)
+	if err != nil {
+		return nil, err
+	}
+	if restore != nil {
+		return nil, errors.New("数据库正在还原，请稍后重试")
 	}
 
 	payload := LogCleanupPayload{
@@ -277,6 +286,8 @@ func runSystemTaskClaimPass(runnerID string) {
 // row. The task active_key unique index deduplicates concurrent creation while
 // the per-type lock guarantees only one runner executes the task.
 func runSystemTaskScheduler() {
+	databaseTaskEnqueueMu.Lock()
+	defer databaseTaskEnqueueMu.Unlock()
 	now := common.GetTimestamp()
 	handlers := registeredSystemTaskHandlers()
 	scheduledHandlers := make([]ScheduledSystemTaskHandler, 0, len(handlers))
@@ -345,12 +356,28 @@ func runWithLeaseHeartbeat(task *model.SystemTask, runnerID string, fn func(ctx 
 	done := make(chan struct{})
 
 	go func() {
+		var failingSince time.Time
 		for {
 			select {
 			case <-done:
 				return
 			case <-ticker.C:
-				if err := model.RenewSystemTaskLock(task.TaskID, runnerID, systemTaskLockUntil()); err != nil {
+				err := model.RenewSystemTaskLock(task.TaskID, runnerID, systemTaskLockUntil())
+				if err == nil {
+					failingSince = time.Time{}
+					continue
+				}
+				if errors.Is(err, model.ErrSystemTaskLockLost) {
+					cancel()
+					return
+				}
+				// 数据库还原切换会短暂断开旧连接，普通网络/断连错误不应立即放弃
+				// 仍在有效期内的任务租约；持续超过三分之一 TTL 才取消任务上下文，
+				// 为其他节点判定租约过期前保留充足余量。
+				if failingSince.IsZero() {
+					failingSince = time.Now()
+				}
+				if time.Since(failingSince) >= systemTaskLockTTL/3 {
 					cancel()
 					return
 				}

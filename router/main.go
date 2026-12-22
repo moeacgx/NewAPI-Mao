@@ -15,6 +15,7 @@ import (
 
 func SetRouter(router *gin.Engine, assets ThemeAssets) {
 	router.Use(corsPreflightBoundary())
+	router.Use(middleware.DatabaseRestoreGuard())
 	SetApiRouter(router)
 	SetDashboardRouter(router)
 	SetRelayRouter(router)
