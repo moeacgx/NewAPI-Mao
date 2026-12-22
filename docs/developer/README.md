@@ -1,6 +1,7 @@
 # NewAPI-Mao 开发文档
 
 - [数据库管理与灾难恢复](database-management.md) 涵盖 R2 备份、在线一键还原、离线恢复、分类保留和占用分析。
+- [.397 模型调用分析 404 修复发布](../workflows/2026-12/23_release_397.md)：管理员配额数据根路径修复、后端双路径兼容、GHCR 固定摘要及 maolaoapi 三节点验收。
 - [Default 模型调用分析 404 修复](../workflows/2026-12/23_dashboard_data_root_404.md)：管理员配额数据改走尾斜杠路径，后端补齐 `/api/data` 与 `/api/data/` 兼容路由，保持管理员鉴权。
 - [.396 操练场默认关闭可选参数发布](../workflows/2026-12/23_release_396.md)：双模板默认关闭可选参数与旧存储迁移、GHCR 固定摘要及 maolaoapi 三节点更新验收。
 - [操练场默认关闭可选参数](../workflows/2026-12/23_playground_default_params.md)：Default 与 Classic 的温度、Top P、最大 Tokens、频率/存在惩罚、Seed 默认全关，旧浏览器已保存的旧默认状态自动失效一次。

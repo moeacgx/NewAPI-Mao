@@ -26,4 +26,4 @@ Default `web/src/features/dashboard/api.ts` 的 `getUserQuotaDates()` 在管理�
 - 后端定向测试 `go test ./router -run TestSetApiRouterRegistersDataRootWithAndWithoutTrailingSlash$ -v -count=1 -timeout 60s`：通过。
 - Default 前端定向测试 `bunx vitest run src/features/dashboard/__tests__/api.test.ts`：2 项通过。
 - Default `bun run typecheck`、改动文件 oxlint、`bun run build`：通过；`gofmt -l` 与 `git diff --check` 通过。
-- 页面与生产部署验收另行记录；本记录不宣称已完成线上验证。
+- 生产部署与浏览器验收见 [.397 发布记录](23_release_397.md)：三节点更新至 `.397`，线上 Default `/dashboard/models` 数据正常加载，`GET /api/data/?...` 返回 200。
