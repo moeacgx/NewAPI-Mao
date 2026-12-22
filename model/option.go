@@ -300,13 +300,12 @@ func InitOptionMap() {
 	loadOptionsFromDatabase()
 }
 
-func loadOptionsFromDatabase() {
+func ReloadOptionsFromDatabase() error {
 	optionWriteMutex.Lock()
 	defer optionWriteMutex.Unlock()
 	options, err := AllOption()
 	if err != nil {
-		common.SysLog("failed to load options from database: " + err.Error())
-		return
+		return err
 	}
 	rateLimitValues := make(map[string]string)
 	builtinValues := make(map[string]string)
@@ -336,6 +335,13 @@ func loadOptionsFromDatabase() {
 		if err := updateOptionMapWithModelRateLimit(option.Key, option.Value, false); err != nil {
 			common.SysLog("failed to update option map: " + err.Error())
 		}
+	}
+	return nil
+}
+
+func loadOptionsFromDatabase() {
+	if err := ReloadOptionsFromDatabase(); err != nil {
+		common.SysLog("failed to load options from database: " + err.Error())
 	}
 }
 

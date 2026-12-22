@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"sync"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -18,6 +19,9 @@ const (
 )
 
 var backupVersionPattern = regexp.MustCompile("^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{32}$")
+
+// 同节点创建数据库任务时串行化检查与入队，active key 继续负责跨节点互斥。
+var databaseTaskEnqueueMu sync.Mutex
 
 type databaseTaskHandler struct{ kind string }
 type databaseTaskInput struct {
@@ -37,6 +41,7 @@ func RegisterDatabaseManagementTasks() {
 	RegisterSystemTaskHandler(databaseTaskHandler{kind: databaseBackupTask})
 	RegisterSystemTaskHandler(databaseTaskHandler{kind: databaseCleanupTask})
 	RegisterSystemTaskHandler(databaseTaskHandler{kind: databaseCompactTask})
+	RegisterSystemTaskHandler(databaseTaskHandler{kind: databaseRestoreTask})
 }
 
 func (h databaseTaskHandler) Type() string { return h.kind }
@@ -44,6 +49,9 @@ func (h databaseTaskHandler) Type() string { return h.kind }
 func (h databaseTaskHandler) ActiveKey() string {
 	if h.kind == databaseCleanupTask || h.kind == databaseCompactTask {
 		return databaseMaintenanceActiveKey
+	}
+	if h.kind == databaseRestoreTask {
+		return databaseBackupTask
 	}
 	return h.kind
 }
@@ -59,6 +67,10 @@ func activeDatabaseMaintenanceTask(ctx context.Context) (*model.SystemTask, erro
 			return active, err
 		}
 	}
+	active, err = model.GetActiveSystemTask(databaseRestoreTask)
+	if err != nil || active != nil {
+		return active, err
+	}
 	return nil, nil
 }
 
@@ -66,6 +78,9 @@ func activeDatabaseMaintenanceTask(ctx context.Context) (*model.SystemTask, erro
 func (h databaseTaskHandler) Interval() time.Duration { return 0 }
 func (h databaseTaskHandler) NewPayload() any         { return databaseTaskInput{} }
 func (h databaseTaskHandler) Enabled() bool {
+	if h.kind == databaseRestoreTask {
+		return false
+	}
 	c, err := model.LoadDatabaseManagement(context.Background())
 	if err != nil {
 		return false
@@ -85,6 +100,12 @@ func (h databaseTaskHandler) Enabled() bool {
 		}
 		active, err := activeDatabaseMaintenanceTask(context.Background())
 		return err == nil && active == nil
+	}
+	if h.kind == databaseBackupTask {
+		restore, err := model.GetActiveSystemTask(databaseRestoreTask)
+		if err != nil || restore != nil {
+			return false
+		}
 	}
 	if !c.Enabled {
 		return false
@@ -130,6 +151,8 @@ func checkDatabaseAlert(c model.DatabaseManagement, now int64) {
 }
 
 func StartDatabaseTask(ctx context.Context, action, version string, revision, previewAt int64) (*model.SystemTask, error) {
+	databaseTaskEnqueueMu.Lock()
+	defer databaseTaskEnqueueMu.Unlock()
 	c, err := model.EnsureDatabaseManagement(ctx)
 	if err != nil {
 		return nil, err
@@ -148,6 +171,9 @@ func StartDatabaseTask(ctx context.Context, action, version string, revision, pr
 			return nil, err
 		}
 		if active != nil {
+			if active.Type == databaseRestoreTask {
+				return nil, errors.New("数据库正在还原，请稍后再清理")
+			}
 			if active.Type == databaseCompactTask {
 				return nil, errors.New("在线压缩正在进行，请稍后再清理")
 			}
@@ -163,17 +189,68 @@ func StartDatabaseTask(ctx context.Context, action, version string, revision, pr
 			return nil, err
 		}
 		if active != nil {
+			if active.Type == databaseRestoreTask {
+				return nil, errors.New("数据库正在还原，请稍后再在线压缩")
+			}
 			if active.Type == databaseCleanupTask {
 				return nil, errors.New("清理任务正在进行，请稍后再在线压缩")
 			}
 			return nil, errors.New("在线压缩任务正在执行，请稍后重试")
 		}
 		kind = databaseCompactTask
+	case "restore":
+		if !databaseRestoreSupported() {
+			return nil, errors.New("在线还原目前仅支持主库与日志库共用同一 PostgreSQL 数据库")
+		}
+		if !backupVersionPattern.MatchString(version) {
+			return nil, errors.New("恢复点编号无效")
+		}
+		if _, err = databaseTarget(c); err != nil {
+			return nil, err
+		}
+		if _, _, err = databaseCredentials(c); err != nil {
+			return nil, err
+		}
+		active, err := activeDatabaseMaintenanceTask(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if active != nil {
+			if active.Type == databaseRestoreTask {
+				return nil, errors.New("数据库还原任务正在执行，请稍后重试")
+			}
+			return nil, errors.New("数据库维护任务正在进行，请稍后重试")
+		}
+		backupActive, err := model.GetActiveSystemTaskByActiveKey(databaseBackupTask)
+		if err != nil {
+			return nil, err
+		}
+		if backupActive != nil {
+			if backupActive.Type == databaseRestoreTask {
+				return nil, errors.New("数据库还原任务正在执行，请稍后重试")
+			}
+			return nil, errors.New("备份或校验任务正在进行，请稍后重试")
+		}
+		kind = databaseRestoreTask
 	case "verify":
+		restore, err := model.GetActiveSystemTask(databaseRestoreTask)
+		if err != nil {
+			return nil, err
+		}
+		if restore != nil {
+			return nil, errors.New("数据库正在还原，请稍后重试")
+		}
 		if !backupVersionPattern.MatchString(version) {
 			return nil, errors.New("恢复点编号无效")
 		}
 	case "backup":
+		restore, err := model.GetActiveSystemTask(databaseRestoreTask)
+		if err != nil {
+			return nil, err
+		}
+		if restore != nil {
+			return nil, errors.New("数据库正在还原，请稍后重试")
+		}
 		if _, err = databaseTarget(c); err != nil {
 			return nil, err
 		}
@@ -186,6 +263,8 @@ func StartDatabaseTask(ctx context.Context, action, version string, revision, pr
 	activeKey := kind
 	if kind == databaseCleanupTask || kind == databaseCompactTask {
 		activeKey = databaseMaintenanceActiveKey
+	} else if kind == databaseRestoreTask {
+		activeKey = databaseBackupTask
 	}
 	task, created, err := EnqueueSystemTaskWithActiveKey(kind, activeKey, databaseTaskInput{Manual: true, Revision: c.Revision, Version: version, PreviewAt: previewAt})
 	if err == nil && !created {
@@ -225,6 +304,12 @@ func (h databaseTaskHandler) execute(ctx context.Context, task *model.SystemTask
 	}
 	if h.kind == databaseCompactTask {
 		return executeDatabaseCompact(ctx, task, runnerID, input.Tables, input.Manual)
+	}
+	if h.kind == databaseRestoreTask {
+		if !backupVersionPattern.MatchString(input.Version) {
+			return nil, errors.New("恢复点编号无效")
+		}
+		return executeDatabaseRestore(ctx, task, runnerID, input.Version)
 	}
 	if input.Manual && input.Revision != c.Revision {
 		return nil, errors.New("数据库配置已改变，请重新提交")
@@ -353,6 +438,10 @@ func DatabaseManagementStatus(ctx context.Context) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
+	restore, err := model.GetActiveSystemTask(databaseRestoreTask)
+	if err != nil {
+		return nil, err
+	}
 	// 到期仅表示等待主节点调度，只有任务被认领后才显示为执行中。
 	var cleanupStatus string
 	var nextCleanupAt int64
@@ -369,9 +458,16 @@ func DatabaseManagementStatus(ctx context.Context) (map[string]any, error) {
 	if compact != nil {
 		compactStatus = string(compact.Status)
 	}
+	restoreStatus := ""
+	restoreTaskID := ""
+	if restore != nil {
+		restoreStatus = string(restore.Status)
+		restoreTaskID = restore.TaskID
+	}
 	return map[string]any{
 		"cleanup_status": cleanupStatus, "next_cleanup_at": nextCleanupAt,
 		"compact_status": compactStatus, "compact_supported": databaseCompactSupported(),
+		"restore_status": restoreStatus, "restore_task_id": restoreTaskID, "restore_supported": databaseRestoreSupported(),
 		"last_compact": c.LastCompact, "last_compacted": c.LastCompacted, "compact_error": c.CompactError,
 		"last_success": c.LastSuccess, "last_attempt": c.LastAttempt, "last_cleanup": c.LastCleanup, "last_deleted": c.LastDeleted,
 		"error": c.BackupError, "cleanup_error": c.CleanupError, "running": active != nil, "failures": c.Failures, "verified_version": c.VerifiedVersion,

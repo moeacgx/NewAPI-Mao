@@ -60,6 +60,9 @@ export type DatabaseStatus = {
   verified_version: string
   cleanup_error: string
   compact_error?: string
+  restore_status?: '' | 'pending' | 'running'
+  restore_task_id?: string
+  restore_supported?: boolean
 }
 
 export type DatabaseStats = {
@@ -91,7 +94,7 @@ export type CleanupPreview = {
   items: { name: string; days: number; rows: number; oldest_at: number }[]
 }
 
-export type Job = 'backup' | 'verify' | 'cleanup' | 'compact'
+export type Job = 'backup' | 'verify' | 'cleanup' | 'compact' | 'restore'
 export class DatabaseRequestError extends Error {}
 
 export type Request = (options: {
@@ -133,7 +136,9 @@ export function databaseApi(request: Request) {
       skipBusinessError: true,
       skipErrorHandler: true,
     })
-    if (!response.data.success) throw new DatabaseRequestError(response.data.message)
+    if (!response.data.success) {
+      throw new DatabaseRequestError(response.data.message)
+    }
     return response.data.data as T
   }
 

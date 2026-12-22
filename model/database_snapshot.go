@@ -278,12 +278,16 @@ func ReadDatabaseSnapshot(ctx context.Context, info *SnapshotInfo, load func(str
 	}
 	var target *snapshotRestore
 	if restore {
-		target, err = openSnapshotRestore(ctx, info, specs, tables)
+		target, err = openSnapshotRestore(ctx, info, specs, tables, "")
 		if err != nil {
 			return err
 		}
 		defer target.close()
 	}
+	return readDatabaseSnapshotTables(ctx, info, specs, tables, load, target)
+}
+
+func readDatabaseSnapshotTables(ctx context.Context, info *SnapshotInfo, specs []*snapshotSpec, tables map[snapshotKey]SnapshotTable, load func(string) ([]byte, error), target *snapshotRestore) error {
 	state := newSnapshotState(info)
 	for _, spec := range specs {
 		table, present := tables[spec.snapshotKey]

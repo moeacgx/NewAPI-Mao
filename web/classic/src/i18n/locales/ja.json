@@ -7292,6 +7292,12 @@
     "Compact database online?": "データベースをオンラインで圧縮しますか？",
     "Uses pg_repack to rebuild tables with minimal locks, so the service stays online. Runs automatically after cleanup at most once every 24 hours on PostgreSQL.": "pg_repack で短いロックのみでテーブルを再構築し、サービスを止めずに実行します。PostgreSQL ではクリーンアップ後に最大 24 時間に 1 回自動実行されます。",
     "Online compaction currently supports PostgreSQL only.": "オンライン圧縮は現在 PostgreSQL のみ対応しています。",
-    "Online compaction requires the pg_repack extension in PostgreSQL and the pg_repack client in the application image.": "オンライン圧縮には PostgreSQL の pg_repack 拡張と、アプリケーションイメージ内の pg_repack クライアントが必要です。"
+    "Online compaction requires the pg_repack extension in PostgreSQL and the pg_repack client in the application image.": "オンライン圧縮には PostgreSQL の pg_repack 拡張と、アプリケーションイメージ内の pg_repack クライアントが必要です。",
+    "Restore backup": "バックアップを復元",
+    "Restore this backup?": "このバックアップを復元しますか？",
+    "Restoring will replace the current business data with the selected backup point. Requests are paused briefly and in-flight requests may fail. Continue?": "復元すると、現在の業務データが選択したバックアップ時点に置き換わります。切り替え中はリクエストが一時停止され、処理中のリクエストは失敗する可能性があります。続行しますか？",
+    "Restore": "復元する",
+    "Restoring database": "データベースを復元中",
+    "Online restore is only available for a single PostgreSQL database.": "オンライン復元は、メインとログが同じ PostgreSQL データベースを共有している場合のみ利用できます。"
   }
 }

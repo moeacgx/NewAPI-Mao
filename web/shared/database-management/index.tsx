@@ -42,6 +42,7 @@ function Status(props: { db: DatabaseState }) {
     verify: t('Verifying backup'),
     cleanup: t('Cleaning...'),
     compact: t('Compacting database'),
+    restore: t('Restoring database'),
   }
   return (
     <Card>
@@ -79,6 +80,7 @@ function Status(props: { db: DatabaseState }) {
       )}
       {db.task && <Notice loading>{jobNames[db.task.job]} · {db.task.id}</Notice>}
       {!db.task && db.running && <Notice loading>{t('Backing up')}</Notice>}
+      {!db.task && status?.restore_status && <Notice loading>{t('Restoring database')}</Notice>}
       {!db.task && db.busy && !db.config.loading && <Notice loading>{t('Processing...')}</Notice>}
       {db.config.error && <Notice error>{db.config.error}</Notice>}
       {db.status.error && <Notice error>{db.status.error}</Notice>}

@@ -94,3 +94,9 @@ Codex 第六次复审确认无 P1 并可提交；额外将压缩失败后的恢�
 - 二次发布前核对无活跃维护任务；主节点 zzapi 先更新以自动迁移 `compact_pending`，确认新列存在后依次更新 zzapi-slave-1、zzapi-slave-2。三节点均 healthy、零重启，镜像 ID `sha256:044f9409ece7`，版本 `kettu-r2-3eaa4ca3a8fc`，主题 `default`；PostgreSQL 与 Redis 容器 ID/启动时间未变。
 - 部署前备份位于 `/home/docker/zzapi/backups/kettu-r2-960dafafef87`；回退应用镜像为 `sha256:14e03462871e64df3a083ac44bf05bd374e31d0358278b5a29514b26c4d21a3b`。扩展表版本与服务端库均为 `pg_repack 1.5.3`。
 - 公网 `https://zzapi.maolaoapi.com/api/status` 返回版本 `kettu-r2-3eaa4ca3a8fc`、主题 `default`；未登录访问用户信息、数据库配置与 `POST /api/database/compact` 均为 401。真实大于 8 MiB 表重建、并发写入、锁冲突、中断及多 Schema 验收仍待隔离环境完成。
+
+## 生产超时重试修复（2026-12-22）
+
+- maolaoapi 手工压缩 `logs` 首次成功（释放约 5.7 GB），清理删除 568 万行后再次压缩时 `logs` 被 `pg_repack` 超时跳过；此时默认等待时间只有 60 秒，且清理后的 autovacuum 长时间占用冲突锁。
+- 修复后每张表使用 `-T 300` 并最多执行 3 次、每次间隔 10 秒；开始前取消目标表冲突 autovacuum，超时/锁冲突/`Skipping repack` 才重试，`Invalid index:`、残留对象或其他错误立即停止该表；失败表保留在 `compact_pending`。
+- 已补充命令参数和失败分类测试；真实生产 `logs` 重试待部署后验证。详细获取与在线还原记录见[在线一键还原与压缩超时重试](22_database_online_restore.md)。

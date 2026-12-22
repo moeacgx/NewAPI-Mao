@@ -8517,6 +8517,12 @@
     "Compact database online?": "Compacter la base de données en ligne ?",
     "Uses pg_repack to rebuild tables with minimal locks, so the service stays online. Runs automatically after cleanup at most once every 24 hours on PostgreSQL.": "Utilise pg_repack pour reconstruire les tables avec des verrous minimaux, le service reste en ligne. S'exécute automatiquement après le nettoyage au maximum une fois toutes les 24 heures sur PostgreSQL.",
     "Online compaction currently supports PostgreSQL only.": "La compaction en ligne ne prend en charge que PostgreSQL.",
-    "Online compaction requires the pg_repack extension in PostgreSQL and the pg_repack client in the application image.": "La compaction en ligne nécessite l'extension pg_repack dans PostgreSQL et le client pg_repack dans l'image de l'application."
+    "Online compaction requires the pg_repack extension in PostgreSQL and the pg_repack client in the application image.": "La compaction en ligne nécessite l'extension pg_repack dans PostgreSQL et le client pg_repack dans l'image de l'application.",
+    "Restore backup": "Restaurer la sauvegarde",
+    "Restore this backup?": "Restaurer cette sauvegarde ?",
+    "Restoring will replace the current business data with the selected backup point. Requests are paused briefly and in-flight requests may fail. Continue?": "La restauration remplacera les données métier actuelles par le point de sauvegarde sélectionné. Les requêtes seront brièvement suspendues et les requêtes en cours peuvent échouer. Continuer ?",
+    "Restore": "Restaurer",
+    "Restoring database": "Restauration de la base de données",
+    "Online restore is only available for a single PostgreSQL database.": "La restauration en ligne est uniquement disponible pour une base PostgreSQL unique partagée par la base principale et la base de journaux."
   }
 }

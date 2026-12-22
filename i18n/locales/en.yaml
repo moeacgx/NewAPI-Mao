@@ -3,6 +3,7 @@
 # Common messages
 common.invalid_params: "Invalid parameters"
 common.database_error: "Database error, please contact the administrator"
+common.database_restore_in_progress: "Database restore is in progress. Please try again shortly."
 common.retry_later: "Please try again later"
 common.generate_failed: "Generation failed"
 common.not_found: "Not found"

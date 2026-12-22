@@ -105,18 +105,26 @@ export function Overview(props: { stats: DatabaseState['stats'] }) {
 
 export function History(props: { db: DatabaseState }) {
   const { t } = useTranslation()
-  const { Card, Button } = useDatabaseHost()
+  const { Card, Button, Confirm } = useDatabaseHost()
   const format = useDisplay()
   const db = props.db
+  const [pendingRestore, setPendingRestore] = useState<{ version: string }>()
   const { data, error, loading } = db.history
+  const restoreBlocked =
+    db.busy || db.running || !!db.status.data?.cleanup_status ||
+    !!db.status.data?.compact_status || !!db.status.data?.restore_status
   const sorted = useMemo(
     () => [...(data || [])].sort((a, b) => b.created_at - a.created_at),
     [data]
   )
   return (
-    <Card>
+    <>
+      <Card>
       <h3>{t('Backup history')}</h3>
       {!db.config.data?.has_credentials && <Notice>{t('Configure R2 before backing up.')}</Notice>}
+      {db.status.data && !db.status.data.restore_supported && (
+        <Notice>{t('Online restore is only available for a single PostgreSQL database.')}</Notice>
+      )}
       {error && <Notice error>{error}</Notice>}
       {loading && <Notice loading>{t('Loading...')}</Notice>}
       {data && (
@@ -145,15 +153,40 @@ export function History(props: { db: DatabaseState }) {
                   {db.status.data?.verified_version === entry.version && (
                     <span className='dbm-good'><ShieldCheck size={15} aria-hidden />{t('Verified')}</span>
                   )}
-                  <Button disabled={db.busy || db.running} onClick={() => db.start('verify', entry.version)}>
+                  <Button disabled={db.busy || db.running || restoreBlocked} onClick={() => db.start('verify', entry.version)}>
                     {t('Verify backup')}
                   </Button>
+                  {db.status.data?.restore_supported && (
+                    <Button
+                      kind='danger'
+                      disabled={restoreBlocked || !db.config.data?.has_credentials}
+                      onClick={() => setPendingRestore({ version: entry.version })}
+                    >
+                      {t('Restore backup')}
+                    </Button>
+                  )}
                 </div>,
               ],
             })}
           />
         </>
       )}
-    </Card>
+      </Card>
+      {pendingRestore && (
+        <Confirm
+          title={t('Restore this backup?')}
+          description={
+            `${t('Restoring will replace the current business data with the selected backup point. Requests are paused briefly and in-flight requests may fail. Continue?')}\n${pendingRestore.version}`
+          }
+          confirmText={t('Restore')}
+          onCancel={() => setPendingRestore(undefined)}
+          onConfirm={() => {
+            const version = pendingRestore.version
+            setPendingRestore(undefined)
+            void db.start('restore', version)
+          }}
+        />
+      )}
+    </>
   )
 }

@@ -194,6 +194,7 @@ func main() {
 	service.RegisterImageTaskMaintenanceSystemTask()
 	service.RegisterDatabaseManagementTasks()
 	service.RegisterTicketArchiveSystemTask()
+	service.StartDatabaseRestoreWatcher()
 	service.StartSystemTaskRunner()
 
 	if os.Getenv("BATCH_UPDATE_ENABLED") == "true" {

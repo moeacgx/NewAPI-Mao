@@ -35,15 +35,20 @@ func (e ChannelSelectionExclusions) excludes(channelID int) bool {
 	return excluded || (e.RequiredChannelID > 0 && channelID != e.RequiredChannelID)
 }
 
-func InitChannelCache() {
+func ReloadChannelCache() error {
+	if DB == nil {
+		return errors.New("database is nil")
+	}
 	if !common.MemoryCacheEnabled {
 		InvalidatePricingCache()
-		return
+		return nil
 	}
 	newChannelId2channel := make(map[int]*Channel)
 	newChannel2advancedCustomConfig := make(map[int]*dto.AdvancedCustomConfig)
 	var channels []*Channel
-	DB.Find(&channels)
+	if err := DB.Find(&channels).Error; err != nil {
+		return fmt.Errorf("加载渠道缓存失败: %w", err)
+	}
 	for _, channel := range channels {
 		newChannelId2channel[channel.Id] = channel
 		if channel.Type == constant.ChannelTypeAdvancedCustom {
@@ -53,7 +58,9 @@ func InitChannelCache() {
 		}
 	}
 	var abilities []*Ability
-	DB.Find(&abilities)
+	if err := DB.Find(&abilities).Error; err != nil {
+		return fmt.Errorf("加载渠道能力缓存失败: %w", err)
+	}
 	groups := make(map[string]bool)
 	for _, ability := range abilities {
 		groups[ability.Group] = true
@@ -113,6 +120,13 @@ func InitChannelCache() {
 	// invalidating the pricing cache, otherwise the reversed order deadlocks.
 	InvalidatePricingCache()
 	common.SysLog("channels synced from database")
+	return nil
+}
+
+func InitChannelCache() {
+	if err := ReloadChannelCache(); err != nil {
+		common.SysError("failed to sync channels from database: " + err.Error())
+	}
 }
 
 func SyncChannelCache(frequency int) {

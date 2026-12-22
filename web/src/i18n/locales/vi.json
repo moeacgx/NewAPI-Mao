@@ -8517,6 +8517,12 @@
     "Compact database online?": "Nén cơ sở dữ liệu trực tuyến?",
     "Uses pg_repack to rebuild tables with minimal locks, so the service stays online. Runs automatically after cleanup at most once every 24 hours on PostgreSQL.": "Dùng pg_repack để dựng lại bảng với khóa tối thiểu, dịch vụ vẫn trực tuyến. Trên PostgreSQL tự động chạy sau khi dọn dẹp, tối đa 24 giờ một lần.",
     "Online compaction currently supports PostgreSQL only.": "Nén trực tuyến hiện chỉ hỗ trợ PostgreSQL.",
-    "Online compaction requires the pg_repack extension in PostgreSQL and the pg_repack client in the application image.": "Nén trực tuyến cần tiện ích mở rộng pg_repack trong PostgreSQL và ứng dụng khách pg_repack trong ảnh ứng dụng."
+    "Online compaction requires the pg_repack extension in PostgreSQL and the pg_repack client in the application image.": "Nén trực tuyến cần tiện ích mở rộng pg_repack trong PostgreSQL và ứng dụng khách pg_repack trong ảnh ứng dụng.",
+    "Restore backup": "Khôi phục từ bản sao lưu",
+    "Restore this backup?": "Khôi phục bản sao lưu này?",
+    "Restoring will replace the current business data with the selected backup point. Requests are paused briefly and in-flight requests may fail. Continue?": "Khôi phục sẽ thay thế dữ liệu nghiệp vụ hiện tại bằng mốc sao lưu đã chọn. Các yêu cầu sẽ tạm dừng ngắn và yêu cầu đang xử lý có thể thất bại. Tiếp tục?",
+    "Restore": "Khôi phục",
+    "Restoring database": "Đang khôi phục cơ sở dữ liệu",
+    "Online restore is only available for a single PostgreSQL database.": "Khôi phục trực tuyến chỉ hỗ trợ một cơ sở dữ liệu PostgreSQL dùng chung cho cơ sở dữ liệu chính và nhật ký."
   }
 }
