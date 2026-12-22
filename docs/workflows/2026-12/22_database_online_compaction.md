@@ -99,4 +99,4 @@ Codex 第六次复审确认无 P1 并可提交；额外将压缩失败后的恢�
 
 - maolaoapi 手工压缩 `logs` 首次成功（释放约 5.7 GB），清理删除 568 万行后再次压缩时 `logs` 被 `pg_repack` 超时跳过；此时默认等待时间只有 60 秒，且清理后的 autovacuum 长时间占用冲突锁。
 - 修复后每张表使用 `-T 300` 并最多执行 3 次、每次间隔 10 秒；开始前取消目标表冲突 autovacuum，超时/锁冲突/`Skipping repack` 才重试，`Invalid index:`、残留对象或其他错误立即停止该表；失败表保留在 `compact_pending`。
-- 已补充命令参数和失败分类测试；真实生产 `logs` 重试待部署后验证。详细获取与在线还原记录见[在线一键还原与压缩超时重试](22_database_online_restore.md)。
+- 已补充命令参数和失败分类测试；部署 .395 后手动压缩重试成功（任务 `systask_manual395compact_20261222011103`）：`logs`、`tasks`、`quota_data` 重建完成，释放 7,585,087,488 字节，`logs` 降至 5,061 MB，`compact_error` 清空。详细记录见[在线一键还原与压缩超时重试](22_database_online_restore.md)和[.395 发布记录](22_release_395.md)。

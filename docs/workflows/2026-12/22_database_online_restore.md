@@ -26,4 +26,7 @@
 - 中间件：`TestDatabaseRestoreGuardTogglesMaintenanceResponses` 与 `TestDatabaseRestoreGuardAllowsAdminPollingAndStaticPages` 覆盖普通请求 503、静态/管理轮询放行、门禁关闭后放行。
 - PostgreSQL 机制探针：在 maolaoapi 生产容器内使用临时 Schema 验证 GORM 事务 `SET LOCAL search_path` 建表、显式主键插入、`pg_get_serial_sequence` 与 `setval`，并回滚清理；`ALTER TABLE ... SET SCHEMA` 迁移序列的 SQL 事务验证成功。未改动业务表。
 - 前端：Default 4 项在线还原交互/禁用/不支持/无凭据测试与 5 项压缩测试通过；`bun run typecheck`、受影响文件 oxlint、Default/Classic 生产构建通过；15 份语言包补齐 6 个键。
-- 尚未在真实 R2 恢复点上执行完整在线还原；首次生产验证需先配置 R2 并生成至少一份快照。压缩超时重试需要在部署后对 maolaoapi 的 `logs` 待压缩表做一次真实验证。
+- 发布：PR #465 合并到 `custom-main`（`6f56ae5e5c6534f775824fe42109d1cc5ade3a73`），标签 `v1.0.0-rc.10.1.10.395`，GitHub Release 与 GHCR 镜像发布成功；GHCR 固定摘要 `sha256:cf5245d274638b6b07c8b6bed89801d815e1d78f32b99479f28ee8ffe0cf68a1`。
+- maolaoapi 三节点已滚动更新至 `.395`，healthy、零重启，版本与公网状态正确，PostgreSQL/Redis 及同主机其余 30 个容器未变；部署前备份位于 `/apps/maolaoapi/backups/pre-maolaoapi-395-20261222T0055Z`。
+- 部署后手动压缩重试成功（任务 `systask_manual395compact_20261222011103`）：重建 `logs`、`tasks`、`quota_data`，释放 7,585,087,488 字节，`logs` 降至 5,061 MB，`compact_error` 清空，`user_ip_records` 因小于阈值保留待处理。
+- 线上尚未配置 R2 凭据和恢复点，因此尚未执行真实 R2 在线一键还原；首次使用前需先在数据库管理页配置 R2 并生成至少一份快照。详见[.395 发布记录](22_release_395.md)。

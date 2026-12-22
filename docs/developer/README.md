@@ -4,6 +4,7 @@
 - [数据库在线空间回收](../workflows/2026-12/22_database_online_compaction.md)：PostgreSQL 使用 pg_repack 在线压缩清理表，包含任务契约、界面、依赖与验证边界。
 - [.394 数据库备份清理与在线压缩发布](../workflows/2026-12/22_release_394.md)：R2 分层备份、分类清理、pg_repack 在线压缩与发行边界。
 - [数据库在线一键还原与压缩超时重试](../workflows/2026-12/22_database_online_restore.md)：Root 在备份历史点击还原、PostgreSQL 临时 Schema 切换与维护门禁，以及 pg_repack 超时重试修复。
+- [.395 在线一键还原与压缩超时重试发布](../workflows/2026-12/22_release_395.md)：.395 合并、GHCR 固定摘要、maolaoapi 三节点更新和压缩重试验收。
 
 - [接入指南](connect-guide.md) 涵盖两套控制台的客户端配置、密钥选择、模型权限和导入协议。
 
