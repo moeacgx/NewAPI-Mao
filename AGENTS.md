@@ -56,6 +56,29 @@ web/           — Frontend (React 19, Rsbuild, Base UI, Tailwind)
 
 ## Rules
 
+### 上线与部署授权门禁（正式站红线，最高优先级）
+
+- **环境边界：**
+  - **正式站（生产环境）**：`maolaoapi`、`maolaoapi.com` 及所有生产节点、生产容器、生产数据库、生产 Redis、生产配置，以及 `custom-main` 发布合并、正式版本 Tag、GitHub Release / GHCR 正式镜像发布和 `mao-*` 等生产升级脚本。
+  - **测试站（测试环境）**：`zzapi` 及其对应的测试节点、测试容器、测试数据库与预览/测试镜像。
+- **正式站绝对禁止未经明确授权上线：**
+  - 严禁未经用户在**当前任务、当前轮次中明确点名授权**，对正式站执行任何写操作或上线动作（包括但不限于：合并 PR 到 `custom-main`、打正式 Tag、发布 Release / 镜像、拉取更新容器/二进制、执行生产备份/迁移/升级脚本、修改生产环境变量或数据库、重启正式站服务）。
+  - **以下情形一律不构成正式站上线授权：**
+    - 用户要求排查正式站故障、修复线上 Bug、优化功能、提交代码或创建 PR；
+    - 用户授权对正式站进行只读排查（查日志、查状态、查容器/数据库只读信息）；
+    - 用户在**历史会话、过往任务或之前轮次**给过其他版本的上线授权；
+    - `docs/workflows/` 中的历史发布记录或现有脚本（如 `mao-backup-*.sh`、`mao-prepare-*.sh`、`mao-verify-*.sh`）写有完整上线流程——这些仅作为**获批后的参考**，禁止照搬自动执行；
+    - 用户仅授权部署或验证**测试站（`zzapi`）**——测试站授权**绝不可外推**到正式站（`maolaoapi`）。
+  - **默认交付停止点：** 修复或开发完成后，默认停在「本地修改 / 推送功能分支 / 创建 PR」阶段，向用户汇报改了什么、验证范围与待确认项。
+  - **申请上线正式站的必填确认：** 若需要上线正式站，必须先停止所有发布与远程写操作，向用户明确列出：① 目标环境（`maolaoapi` 正式站）、② 拟执行步骤（合并/发版/镜像或二进制版本/备份与更新节点）、③ 影响范围与回滚方案，**等待用户明确回复同意后方可执行**。
+- **测试站（`zzapi`）操作边界：**
+  - 仅在当前任务明确以测试站验证为目标、或用户明确允许/要求部署到测试站时，才可更新 `zzapi`。
+  - 执行前必须核对目标主机、容器、镜像与数据库确属 `zzapi`，严禁误操作 `maolaoapi`；测试站更新完成后只汇报测试站结果，**绝不顺手推进到正式站**。
+- **远程操作通道：**
+  - 主机、容器、部署或生产排查优先使用 `cloudssh-agent` / CloudSSH；不得从探测本地 `ssh`、`sshpass`、SSH 私钥或凭据文件开始。
+  - 仅在 CloudSSH 不可用且用户在当前任务明确授权回退时，才允许使用直接 SSH 工具。
+  - 未获对应环境的部署/写操作授权前，对正式站的一切远程访问仅限**只读诊断**。
+
 ### Task Plugin Development Skill
 
 开发、同步、修复或审查 JS 任务插件及其宿主接入时，先读取
@@ -79,11 +102,6 @@ web/           — Frontend (React 19, Rsbuild, Base UI, Tailwind)
 - Avoid adding package-level or module-level helper functions that have only one caller and do not express a stable business concept. Inline that logic at the call site instead.
 - A separate function is appropriate when it represents reusable behavior, a required interface/framework callback, an exported API, a test fixture, or complex business logic that deserves direct tests.
 - If a single-use helper is kept, its name must describe a durable domain concept rather than a mechanical step extracted only to shorten the caller.
-
-### Remote Operations
-
-- For host, container, deployment, or production diagnostics, use the `cloudssh-agent` skill / CloudSSH first. Do not start by probing local `ssh`, `sshpass`, SSH keys, or credential files.
-- Only fall back to direct SSH tooling when CloudSSH is unavailable and the user explicitly authorizes that fallback for the current task.
 
 ### 分组显示名称（全局规则）
 
@@ -127,11 +145,11 @@ Do NOT directly import or call `encoding/json` in business code. `json.RawMessag
 **Relay and provider behavior:**
 
 - When implementing a new channel, confirm whether the provider supports `StreamOptions`; if supported, add the channel to `streamSupportedChannels`.
-- For request structs parsed from client JSON and re-marshaled to upstream providers, optional scalar fields MUST use pointer types with `omitempty` (for example, `*int`, `*uint`, `*float64`, `*bool`).
-- Preserve explicit zero values in upstream relay request DTOs: absent client JSON fields must become `nil` and be omitted, while explicit `0`, `0.0`, or `false` values must remain non-`nil` and be sent upstream.
-- Avoid non-pointer scalars with `omitempty` for optional request parameters, because zero values will be silently dropped during marshal.
+- For request structs parsed from client JSON and re-marshaled to upstream providers (especially relay/convert paths), optional scalar fields MUST use pointer types with `omitempty` (for example, `*int`, `*uint`, `*float64`, `*bool`), not non-pointer scalars.
+- Preserve explicit zero values in upstream relay request DTOs: absent client JSON fields must become `nil` and be omitted on marshal, while explicit `0`, `0.0`, or `false` values must remain non-`nil` and still be sent upstream.
+- Avoid non-pointer scalars with `omitempty` for optional request parameters, because zero values (`0`, `0.0`, `false`) will be silently dropped during marshal.
 
-**Billing expression system:** When working on tiered/dynamic billing (expression-based pricing), MUST read `pkg/billingexpr/expr.md` first. It documents the design philosophy, expression language, full architecture, token normalization rules, quota conversion, and expression versioning. All billing expression changes must follow that document.
+**Billing expression system:** When working on tiered/dynamic billing (expression-based pricing), MUST read `pkg/billingexpr/expr.md` first. It documents the design philosophy, expression language (variables, functions, examples), full system architecture (editor → storage → pre-consume → settlement → log display), token normalization rules (`p`/`c` auto-exclusion), quota conversion, and expression versioning. All billing expression changes must follow that document.
 
 **Billing safety invariants:** Quota/billing code MUST never produce a negative charge (a credit) from arithmetic overflow or unvalidated input. Apply defense in depth:
 
@@ -187,21 +205,7 @@ Do NOT directly import or call `encoding/json` in business code. `json.RawMessag
 - If the current git user is not one of those historical core developers, explicitly state in the PR body that the code was AI-generated or AI-assisted.
 - Always use the repository PR template at `.github/PULL_REQUEST_TEMPLATE.md` when drafting the PR title/body. Preserve the template structure and fill in the relevant sections instead of replacing it with an ad hoc format.
 
-### Rule 6: Upstream Relay Request DTOs — Preserve Explicit Zero Values
-
-For request structs that are parsed from client JSON and then re-marshaled to upstream providers (especially relay/convert paths):
-
-- Optional scalar fields MUST use pointer types with `omitempty` (e.g. `*int`, `*uint`, `*float64`, `*bool`), not non-pointer scalars.
-- Semantics MUST be:
-  - field absent in client JSON => `nil` => omitted on marshal;
-  - field explicitly set to zero/false => non-`nil` pointer => must still be sent upstream.
-- Avoid using non-pointer scalars with `omitempty` for optional request parameters, because zero values (`0`, `0.0`, `false`) will be silently dropped during marshal.
-
-### Rule 7: Billing Expression System — Read `pkg/billingexpr/expr.md`
-
-When working on tiered/dynamic billing (expression-based pricing), you MUST read `pkg/billingexpr/expr.md` first. It documents the design philosophy, expression language (variables, functions, examples), full system architecture (editor → storage → pre-consume → settlement → log display), token normalization rules (`p`/`c` auto-exclusion), quota conversion, and expression versioning. All code changes to the billing expression system must follow the patterns described in that document.
-
-### Rule 8: Documentation-First Development — 开发文档优先
+### Documentation-First Development（开发文档优先）
 
 任何程序变更都必须把开发文档视为同一项交付内容。程序变更包括代码、接口、数据模型、配置、权限、安全边界、后台任务、页面流程、扩展契约和部署流程；不得只修改实现而不留下可供后续开发复用的准确文档。
 
@@ -224,7 +228,7 @@ When working on tiered/dynamic billing (expression-based pricing), you MUST read
 - 核对文档中的 API 路径、请求示例、配置名、权限、数据生命周期、迁移或回滚注意事项、测试方法和已知限制与当前实现一致。
 - 使用仓库现有格式化工具格式化修改过的 Markdown，并执行链接、示例和 `git diff --check` 检查；无法执行的检查必须在交付说明中明确记录。
 
-### Rule 9: Cross-Project Impact Notes
+### Cross-Project Impact Notes
 
 NewAPI is the billing and distribution plane, but completed work items no longer trigger automatic GitHub Issue notifications to sibling projects.
 
@@ -234,7 +238,7 @@ Do not create Issues in `moeacgx/tokens-pro` or `moeacgx/sub2api` unless the use
 
 Detailed lifecycle and message semantics are maintained by the coordination-main policy in the private Knowledge Vault. Repository code and tests remain the implementation Source of Truth.
 
-### Rule 10: 兄弟项目功能分享提醒
+### 兄弟项目功能分享提醒
 
 每项功能实现并验证后，分别评估 `NewAPIForDouDi`、`NewAPIModifyByGang` 是否值得分享，交付时逐项向用户说明建议及理由。考虑功能价值、接口兼容性、依赖和适用范围；不得仅因同属 new-api 二开就建议照搬。
 

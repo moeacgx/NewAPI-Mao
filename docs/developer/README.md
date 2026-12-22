@@ -1,5 +1,7 @@
 # NewAPI-Mao 开发文档
 
+- [AGENTS.md 上线与部署授权门禁优化](../workflows/2026-12/23_agents_md_production_deploy_guard.md)：在根目录 `AGENTS.md` 顶部新增正式站（`maolaoapi`）与测试站（`zzapi`）环境边界及上线红线，同步补充 `web/AGENTS.md` 并清理重复规则。
+
 - [接入指南](connect-guide.md) 涵盖两套控制台的客户端配置、密钥选择、模型权限和导入协议。
 
 - [使用日志缓存 Token 百分比](../workflows/2026-12/14_usage_log_cache_token_percentage.md)：Default 使用日志 Token 列按总输入 Token 显示缓存读取比例，并记录字段语义、异常值与未知态边界。
