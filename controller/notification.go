@@ -28,11 +28,12 @@ type notificationBotRequest struct {
 }
 
 type notificationTargetRequest struct {
-	Id            int    `json:"id"`
-	ChatId        string `json:"chat_id"`
-	MentionUserId string `json:"mention_user_id"`
-	MentionName   string `json:"mention_name"`
-	Enabled       *bool  `json:"enabled"`
+	Id              int    `json:"id"`
+	ChatId          string `json:"chat_id"`
+	MessageThreadID *int32 `json:"message_thread_id"`
+	MentionUserId   string `json:"mention_user_id"`
+	MentionName     string `json:"mention_name"`
+	Enabled         *bool  `json:"enabled"`
 }
 
 type notificationTaskEventRequest struct {
@@ -372,14 +373,19 @@ func TestNotificationBot(c *gin.Context) {
 		return
 	}
 	var req struct {
-		ChatId  string `json:"chat_id"`
-		Message string `json:"message"`
+		ChatId          string `json:"chat_id"`
+		MessageThreadID *int32 `json:"message_thread_id"`
+		Message         string `json:"message"`
 	}
 	if !decodeNotificationRequest(c, &req, "请填写用于测试的 Chat ID") {
 		return
 	}
 	if strings.TrimSpace(req.ChatId) == "" {
 		common.ApiErrorMsg(c, "请填写用于测试的 Chat ID")
+		return
+	}
+	if req.MessageThreadID != nil && *req.MessageThreadID <= 0 {
+		common.ApiErrorMsg(c, "话题 ID 必须是正整数")
 		return
 	}
 	id, err := notificationParamId(c)
@@ -404,7 +410,7 @@ func TestNotificationBot(c *gin.Context) {
 	if message == "" {
 		message = "Telegram 通知机器人测试成功"
 	}
-	sendErr := service.SendTelegramNotification(token, req.ChatId, message)
+	sendErr := service.SendTelegramNotificationToTopic(token, req.ChatId, message, req.MessageThreadID)
 	if err := model.RecordNotificationBotTestResult(id, sendErr == nil); err != nil {
 		notificationInternalError(c)
 		return
@@ -803,6 +809,9 @@ func validateNotificationTaskRequest(req *notificationTaskRequest) error {
 		if target.ChatId == "" {
 			return fmt.Errorf("第 %d 个接收目标缺少 Chat ID", index+1)
 		}
+		if target.MessageThreadID != nil && *target.MessageThreadID <= 0 {
+			return fmt.Errorf("第 %d 个接收目标的话题 ID 必须是正整数", index+1)
+		}
 		if err := validateNotificationString(target.ChatId, fmt.Sprintf("第 %d 个 Chat ID", index+1), 128); err != nil {
 			return err
 		}
@@ -905,8 +914,12 @@ func replaceNotificationTargetsTx(tx *gorm.DB, taskId int, targets []notificatio
 			enabled = *item.Enabled
 		}
 		updates := map[string]any{
-			"chat_id": item.ChatId, "mention_user_id": item.MentionUserId,
-			"mention_name": item.MentionName, "enabled": enabled, "updated_at": now,
+			"chat_id":           item.ChatId,
+			"message_thread_id": item.MessageThreadID,
+			"mention_user_id":   item.MentionUserId,
+			"mention_name":      item.MentionName,
+			"enabled":           enabled,
+			"updated_at":        now,
 		}
 		if item.Id > 0 {
 			var existing model.NotificationTarget
@@ -931,8 +944,14 @@ func replaceNotificationTargetsTx(tx *gorm.DB, taskId int, targets []notificatio
 			return findErr
 		}
 		target := model.NotificationTarget{
-			TaskId: taskId, ChatId: item.ChatId, MentionUserId: item.MentionUserId,
-			MentionName: item.MentionName, Enabled: enabled, CreatedAt: now, UpdatedAt: now,
+			TaskId:          taskId,
+			ChatId:          item.ChatId,
+			MessageThreadID: item.MessageThreadID,
+			MentionUserId:   item.MentionUserId,
+			MentionName:     item.MentionName,
+			Enabled:         enabled,
+			CreatedAt:       now,
+			UpdatedAt:       now,
 		}
 		if err := tx.Create(&target).Error; err != nil {
 			return err

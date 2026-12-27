@@ -79,10 +79,12 @@ export async function deleteNotificationBot(
 
 export async function testNotificationBot(
   id: number,
-  chatId: string
+  chatId: string,
+  topicId?: number
 ): Promise<NotificationApiResponse> {
   const response = await api.post(`/api/notification/bots/${id}/test`, {
     chat_id: chatId,
+    ...(topicId !== undefined && { message_thread_id: topicId }),
   })
   return response.data
 }

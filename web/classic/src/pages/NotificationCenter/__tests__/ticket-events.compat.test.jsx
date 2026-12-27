@@ -91,10 +91,14 @@ beforeEach(() => {
           bot_id: 1,
           template: events[0].default_template,
           enabled: true,
-          targets: [{ id: 3, chat_id: '-1001', enabled: true }],
+          targets: [
+            { id: 3, chat_id: '-1001', enabled: true, message_thread_id: 123 },
+            { id: 4, chat_id: '-1002', enabled: true },
+          ],
         },
       ];
-    else if (config.method === 'put') saved = JSON.parse(config.data);
+    else if (config.method === 'put' || config.url.endsWith('/bots/1/test'))
+      saved = JSON.parse(config.data);
     return {
       data: { success: true, data },
       status: 200,
@@ -113,14 +117,12 @@ test('通知中心只提供合并后的工单事件，切换使用其默认模�
   await screen.findByText('Support notifications');
   await userEvent.click(screen.getByRole('button', { name: '编辑' }));
   await screen.findByText('{{channel_name}}');
-  await userEvent.click(screen.getByRole('combobox', { name: '事件类型' }));
+  await userEvent.click(screen.getByRole('checkbox', { name: events[0].label }));
   expect(screen.queryByText('Ticket administrator replied')).toBeNull();
   expect(screen.queryByText('Ticket status changed')).toBeNull();
   await userEvent.click(
-    screen.getByRole('option', { name: /Ticket created or user replied$/ }),
+    screen.getByRole('checkbox', { name: events[1].label }),
   );
-  // jsdom 不执行 CSS 动画，显式完成下拉框关闭动画。
-  fireEvent.animationEnd(screen.getByRole('listbox'));
   await screen.findByDisplayValue(events[1].default_template, {
     normalizer: (value) => value,
   });
@@ -135,18 +137,59 @@ test('通知中心只提供合并后的工单事件，切换使用其默认模�
   ).toBeTruthy();
   expect(screen.getByText('{{content}}')).toBeTruthy();
   expect(
-    screen.getByText(
+    screen.getAllByText(
       'Triggered when a user creates a support ticket or adds a reply.',
-    ),
-  ).toBeTruthy();
+    ).length,
+  ).toBeGreaterThan(0);
   await userEvent.click(screen.getByRole('button', { name: 'confirm' }));
   await waitFor(() =>
     expect(saved).toMatchObject({
       event_type: 'ticket_user_message',
       bot_id: 1,
       template: events[1].default_template,
-      targets: [{ id: 3, chat_id: '-1001', enabled: true }],
+      targets: [
+        { id: 3, chat_id: '-1001', enabled: true, message_thread_id: 123 },
+        { id: 4, chat_id: '-1002', enabled: true },
+      ],
     }),
   );
   expect(saved).not.toHaveProperty('filter_config');
+});
+
+test('编辑任务可清空原话题并给另一群设置话题，非法值禁止提交', async () => {
+  render(<NotificationCenter />);
+  await screen.findByText('Support notifications');
+  await userEvent.click(screen.getByRole('button', { name: '编辑' }));
+  const [first, second] = await screen.findAllByLabelText('话题 ID（选填）');
+  expect(first.value).toBe('123');
+  expect(second.value).toBe('');
+  fireEvent.change(first, { target: { value: '' } });
+  fireEvent.change(second, { target: { value: '-1' } });
+  await userEvent.click(screen.getByRole('button', { name: 'confirm' }));
+  expect(saved).toBeNull();
+  fireEvent.change(second, { target: { value: '456' } });
+  await userEvent.click(screen.getByRole('button', { name: 'confirm' }));
+  await waitFor(() =>
+    expect(saved?.targets).toEqual([
+      { id: 3, chat_id: '-1001', enabled: true },
+      { id: 4, chat_id: '-1002', enabled: true, message_thread_id: 456 },
+    ]),
+  );
+});
+
+test('测试机器人时按指定群和话题发送', async () => {
+  render(<NotificationCenter />);
+  await screen.findByText('Support notifications');
+  await userEvent.click(screen.getByRole('tab', { name: 'Telegram Bot' }));
+  await userEvent.click(await screen.findByRole('button', { name: '测试' }));
+  fireEvent.change(await screen.findByPlaceholderText('Chat ID'), {
+    target: { value: '-1001' },
+  });
+  fireEvent.change(screen.getByLabelText('话题 ID（选填）'), {
+    target: { value: '123' },
+  });
+  await userEvent.click(screen.getByRole('button', { name: 'confirm' }));
+  await waitFor(() =>
+    expect(saved).toEqual({ chat_id: '-1001', message_thread_id: 123 }),
+  );
 });

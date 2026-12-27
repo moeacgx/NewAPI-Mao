@@ -57,6 +57,42 @@ import TelegramTemplateEditor from './TelegramTemplateEditor';
 
 const { Text, Title } = Typography;
 
+function validTopicId(value) {
+  const id = String(value ?? '').trim();
+  return (
+    !id || (/^[0-9]+$/.test(id) && Number(id) > 0 && Number(id) <= 2147483647)
+  );
+}
+
+function TopicIdInput({ value, onChange }) {
+  const { t } = useTranslation();
+  const [draft, setDraft] = useState('');
+  const topicId = value ?? draft;
+  const invalid = !validTopicId(topicId);
+  return (
+    <div className='mt-3'>
+      <Text size='small'>{t('话题 ID（选填）')}</Text>
+      <Input
+        className='mt-1'
+        aria-label={t('话题 ID（选填）')}
+        aria-invalid={invalid}
+        validateStatus={invalid ? 'error' : 'default'}
+        inputMode='numeric'
+        value={String(topicId)}
+        onChange={(next) => {
+          if (value === undefined) setDraft(next);
+          onChange(next);
+        }}
+      />
+      <Text type={invalid ? 'danger' : 'tertiary'} size='small'>
+        {invalid
+          ? t('话题 ID 请输入有效的正整数。')
+          : t('留空则发送到默认会话。')}
+      </Text>
+    </div>
+  );
+}
+
 const FALLBACK_EVENT = {
   value: 'invoice_pending',
   label: '新的待开票订单',
@@ -299,10 +335,17 @@ const NotificationCenter = () => {
             },
           ]
         : taskForm.targets;
+    if (sourceTargets.some((target) => !validTopicId(target.message_thread_id))) {
+      Toast.warning({ content: t('话题 ID 请输入有效的正整数。') });
+      return;
+    }
     const targets = sourceTargets
       .map((target) => ({
         ...(target.id ? { id: target.id } : {}),
         chat_id: String(target.chat_id || '').trim(),
+        ...(String(target.message_thread_id ?? '').trim()
+          ? { message_thread_id: Number(target.message_thread_id) }
+          : {}),
         ...(String(target.mention_user_id || '').trim()
           ? { mention_user_id: String(target.mention_user_id).trim() }
           : {}),
@@ -391,6 +434,7 @@ const NotificationCenter = () => {
 
   const testBot = (bot) => {
     let chatId = '';
+    let topicId = '';
     Modal.confirm({
       title: t('测试 Telegram Bot'),
       content: (
@@ -405,6 +449,11 @@ const NotificationCenter = () => {
               chatId = value.trim();
             }}
           />
+          <TopicIdInput
+            onChange={(value) => {
+              topicId = value.trim();
+            }}
+          />
         </div>
       ),
       onOk: async () => {
@@ -412,11 +461,18 @@ const NotificationCenter = () => {
           Toast.warning({ content: t('请输入 Chat ID') });
           return Promise.reject();
         }
+        if (!validTopicId(topicId)) {
+          Toast.warning({ content: t('话题 ID 请输入有效的正整数。') });
+          return Promise.reject();
+        }
         setTestingId(bot.id);
         try {
           const response = await API.post(
             `/api/notification/bots/${bot.id}/test`,
-            { chat_id: chatId },
+            {
+              chat_id: chatId,
+              ...(topicId && { message_thread_id: Number(topicId) }),
+            },
           );
           if (response.data?.success === false) {
             throw new Error(response.data?.message || t('测试失败'));
@@ -962,6 +1018,12 @@ const NotificationCenter = () => {
               className='classic-notification-target-card min-w-0 max-w-full rounded border p-3'
             >
               <Tag>{target.chat_id}</Tag>
+              <TopicIdInput
+                value={target.message_thread_id ?? ''}
+                onChange={(value) =>
+                  updateTarget(target.chat_id, 'message_thread_id', value)
+                }
+              />
               <div className='mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2'>
                 <div>
                   <Text size='small'>{t('提及用户 ID')}</Text>

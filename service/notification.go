@@ -180,7 +180,9 @@ func dispatchNotificationDelivery(ctx context.Context, work model.NotificationDe
 		logNotificationTransitionError(work.Delivery.Id, "mark dead", model.MarkNotificationDeliveryDead(work.Delivery.Id, "ticket notification exceeds reserved reply marker budget"))
 		return
 	}
-	sent, err := telegramMessageContext(ctx, token, work.Target.ChatId, content, 0)
+	sent, err := telegramMessageContext(ctx, token, telegramMessageRequest{
+		ChatID: work.Target.ChatId, MessageThreadID: work.Target.MessageThreadID, Text: content,
+	})
 	if err != nil {
 		if retryErr, ok := err.(*telegramDeliveryError); ok && retryErr.retryable && work.Delivery.AttemptCount < notificationMaxAttempts {
 			delay := notificationRetryDelay(work.Delivery.AttemptCount)
@@ -272,6 +274,7 @@ func (e *telegramDeliveryError) Unwrap() error { return e.err }
 
 type telegramMessageRequest struct {
 	ChatID                string `json:"chat_id"`
+	MessageThreadID       *int32 `json:"message_thread_id,omitempty"`
 	MessageID             int    `json:"message_id,omitempty"`
 	Text                  string `json:"text"`
 	ParseMode             string `json:"parse_mode"`
@@ -295,29 +298,27 @@ type telegramMessageResponse struct {
 	} `json:"parameters"`
 }
 
-func sendTelegramMessageContext(parent context.Context, token, chatID, content string) error {
-	_, err := telegramMessageContext(parent, token, chatID, content, 0)
-	return err
-}
-
 // telegramMessageContext 共用发送与编辑的 SSRF 防护、期限和脱敏响应处理。
-func telegramMessageContext(parent context.Context, token, chatID, content string, messageID int) (telegramMessageResult, error) {
+func telegramMessageContext(parent context.Context, token string, message telegramMessageRequest) (telegramMessageResult, error) {
 	token = strings.TrimSpace(token)
-	chatID = strings.TrimSpace(chatID)
-	if token == "" || chatID == "" {
+	message.ChatID = strings.TrimSpace(message.ChatID)
+	if token == "" || message.ChatID == "" {
 		return telegramMessageResult{}, &telegramDeliveryError{err: errors.New("telegram token and chat id are required")}
 	}
-	if utf8.RuneCountInString(content) > 4096 {
+	if utf8.RuneCountInString(message.Text) > 4096 {
 		return telegramMessageResult{}, &telegramDeliveryError{err: errors.New("telegram message exceeds 4096 characters")}
 	}
-	if err := ValidateTelegramHTML(content); err != nil {
+	if err := ValidateTelegramHTML(message.Text); err != nil {
 		return telegramMessageResult{}, &telegramDeliveryError{err: errors.New("invalid Telegram HTML message")}
 	}
-	payload, err := common.Marshal(telegramMessageRequest{ChatID: chatID, MessageID: messageID, Text: content, ParseMode: "HTML", DisableWebPagePreview: true})
+	message.ParseMode = "HTML"
+	message.DisableWebPagePreview = true
+	payload, err := common.Marshal(message)
 	if err != nil {
 		return telegramMessageResult{}, &telegramDeliveryError{err: errors.New("marshal telegram message failed")}
 	}
 	method := "sendMessage"
+	messageID := message.MessageID
 	if messageID > 0 {
 		method = "editMessageText"
 	}
@@ -376,13 +377,17 @@ func telegramMessageContext(parent context.Context, token, chatID, content strin
 	return result.Result, nil
 }
 
-func sendTelegramMessage(token, chatID, content string) error {
-	return sendTelegramMessageContext(context.Background(), token, chatID, content)
+// SendTelegramNotificationToTopic 按接收目标发送消息，话题为空时使用默认会话。
+func SendTelegramNotificationToTopic(token, chatID, content string, threadID *int32) error {
+	_, err := telegramMessageContext(context.Background(), token, telegramMessageRequest{
+		ChatID: chatID, MessageThreadID: threadID, Text: content,
+	})
+	return err
 }
 
 // SendTelegramNotification sends pre-rendered HTML content through Telegram.
 func SendTelegramNotification(token, chatID, content string) error {
-	return sendTelegramMessage(token, chatID, content)
+	return SendTelegramNotificationToTopic(token, chatID, content, nil)
 }
 
 // TestTelegramNotification validates mention/template rendering and sends one test message.
@@ -396,7 +401,7 @@ func TestTelegramNotification(token, chatID, mentionUserID, mentionName, templat
 	if err != nil {
 		return err
 	}
-	return sendTelegramMessage(token, chatID, content)
+	return SendTelegramNotification(token, chatID, content)
 }
 
 // RenderNotificationTemplate renders a restricted HTML template and escapes all payload values.

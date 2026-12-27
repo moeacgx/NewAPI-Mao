@@ -52,7 +52,10 @@ beforeEach(() => {
           bot_id: 1,
           template: 'Custom {{ticket_id}}',
           enabled: true,
-          targets: [{ chat_id: '-1001', enabled: true }],
+          targets: [
+            { chat_id: '-1001', enabled: true, message_thread_id: 123 },
+            { chat_id: '-1002', enabled: true },
+          ],
         },
       ]
     }
@@ -98,7 +101,70 @@ test('工单模板展示正文摘要说明及示例，编辑自定义模板可�
       '/api/notification/tasks/2',
       expect.objectContaining({
         template: 'Custom {{ticket_id}}{{content}}',
-        targets: [{ chat_id: '-1001', enabled: true }],
+        targets: [
+          { chat_id: '-1001', enabled: true, message_thread_id: 123 },
+          { chat_id: '-1002', enabled: true },
+        ],
+      })
+    )
+  )
+})
+
+test('测试机器人时拦截无效话题，发送时提交数字话题 ID', async () => {
+  const post = vi.spyOn(api, 'post').mockResolvedValue({ data: { success: true } })
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <NotificationCenter />
+    </QueryClientProvider>
+  )
+  await screen.findByText('Support notifications')
+  fireEvent.click(screen.getByRole('tab', { name: 'Telegram Bots' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Test' }))
+  fireEvent.change(await screen.findByLabelText('Enter a Chat ID for the test message'), {
+    target: { value: '-1001' },
+  })
+  const topic = screen.getByLabelText('Topic ID (optional)')
+  const send = screen.getByRole('button', { name: 'Send' })
+  expect(send).toBeEnabled()
+  fireEvent.change(topic, { target: { value: '0' } })
+  expect(send).toBeDisabled()
+  fireEvent.change(topic, { target: { value: '123' } })
+  fireEvent.click(send)
+  await waitFor(() =>
+    expect(post).toHaveBeenCalledWith('/api/notification/bots/1/test', {
+      chat_id: '-1001',
+      message_thread_id: 123,
+    })
+  )
+})
+
+test('编辑任务时独立清空和设置各群话题，拦截无效话题 ID', async () => {
+  const client = new QueryClient()
+  render(
+    <QueryClientProvider client={client}>
+      <NotificationCenter />
+    </QueryClientProvider>
+  )
+  await screen.findByText('Support notifications')
+  fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
+  const [first, second] = await screen.findAllByLabelText('Topic ID (optional)')
+  expect(first).toHaveValue('123')
+  expect(second).toHaveValue('')
+  fireEvent.change(first, { target: { value: '' } })
+  fireEvent.change(second, { target: { value: '1.2' } })
+  expect(second).toHaveAttribute('aria-invalid', 'true')
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+  expect(api.put).not.toHaveBeenCalled()
+  fireEvent.change(second, { target: { value: '456' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+  await waitFor(() =>
+    expect(api.put).toHaveBeenCalledWith(
+      '/api/notification/tasks/2',
+      expect.objectContaining({
+        targets: [
+          { chat_id: '-1001', enabled: true },
+          { chat_id: '-1002', enabled: true, message_thread_id: 456 },
+        ],
       })
     )
   )

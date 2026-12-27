@@ -220,12 +220,14 @@ func TestMCPFullOperationsNotificationControllerRoundTrip(t *testing.T) {
 	require.NoError(t, mockDB.First(&storedBot).Error)
 	assert.NotEqual(t, "write-only-test-token", storedBot.Token)
 	taskBody := map[string]any{"name": "故障提醒", "bot_id": storedBot.Id, "event_type": "channel_disabled", "template": "<b>{{channel_name}}</b>", "enabled": false, "targets": []any{map[string]any{"chat_id": "-1001", "mention_name": "值班人员", "enabled": true}}, "filter_config": map[string]any{"status_codes": "429", "error_keywords": []string{"余额不足"}, "prefix_dedup_seconds": 60}}
+	taskBody["targets"].([]any)[0].(map[string]any)["message_thread_id"] = 123
 	created := mcpOperationControllerCall(t, engine, "newapi_notification_task_create", map[string]any{"request_id": "task-create", "body": taskBody})
 	id := fmt.Sprintf("%.0f", created["data"].(float64))
 	listed := mcpOperationControllerCall(t, engine, "newapi_notification_tasks_edit_list", map[string]any{})
 	item := listed["data"].([]any)[0].(map[string]any)
 	assert.Equal(t, taskBody["template"], item["template"])
 	assert.Equal(t, "-1001", item["targets"].([]any)[0].(map[string]any)["chat_id"])
+	assert.Equal(t, float64(123), item["targets"].([]any)[0].(map[string]any)["message_thread_id"])
 	assert.Equal(t, "429", item["filter_config"].(map[string]any)["status_codes"])
 	taskBody["template"] = "提醒：{{channel_name}}"
 	mcpOperationControllerCall(t, engine, "newapi_notification_task_update", map[string]any{"request_id": "task-update", "path": map[string]string{"id": id}, "body": taskBody})

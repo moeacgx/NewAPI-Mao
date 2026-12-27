@@ -20,7 +20,7 @@ import {
   Send,
   XCircle,
 } from 'lucide-react'
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useId, useMemo, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -39,6 +39,13 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui/card'
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import {
@@ -246,8 +253,16 @@ const EMPTY_BOT_FORM: NotificationBotInput = {
   enabled: true,
 }
 
-const EMPTY_TARGET: NotificationTarget = {
+type TargetDraft = Omit<NotificationTarget, 'message_thread_id'> & {
+  topicId: string
+}
+type TaskDraft = Omit<NotificationTaskInput, 'targets'> & {
+  targets: TargetDraft[]
+}
+
+const EMPTY_TARGET: TargetDraft = {
   chat_id: '',
+  topicId: '',
   mention_user_id: '',
   mention_name: '',
 }
@@ -421,9 +436,46 @@ function BotSheet(props: {
   )
 }
 
+function validTopicId(value: string) {
+  const id = value.trim()
+  return (
+    !id || (/^[0-9]+$/.test(id) && Number(id) > 0 && Number(id) <= 2147483647)
+  )
+}
+
+function TopicIdInput(props: {
+  value: string
+  onChange: (value: string) => void
+}) {
+  const { t } = useTranslation()
+  const id = useId()
+  const invalid = !validTopicId(props.value)
+  return (
+    <div className='grid gap-2 sm:col-span-2'>
+      <Label htmlFor={id}>{t('Topic ID (optional)')}</Label>
+      <Input
+        id={id}
+        inputMode='numeric'
+        value={props.value}
+        onChange={(event) => props.onChange(event.target.value)}
+        aria-invalid={invalid}
+        aria-describedby={`${id}-hint`}
+      />
+      <p
+        id={`${id}-hint`}
+        className={invalid ? 'text-destructive text-xs' : 'text-muted-foreground text-xs'}
+      >
+        {invalid
+          ? t('Enter a valid positive integer for the topic ID.')
+          : t('Leave blank to send to the default chat.')}
+      </p>
+    </div>
+  )
+}
+
 function TargetEditor(props: {
-  targets: NotificationTarget[]
-  onChange: (targets: NotificationTarget[]) => void
+  targets: TargetDraft[]
+  onChange: (targets: TargetDraft[]) => void
 }) {
   const { t } = useTranslation()
   const chatIds = props.targets.map((target) => target.chat_id).filter(Boolean)
@@ -442,7 +494,7 @@ function TargetEditor(props: {
 
   const updateTarget = (
     chatId: string,
-    field: 'mention_user_id' | 'mention_name',
+    field: 'topicId' | 'mention_user_id' | 'mention_name',
     value: string
   ) => {
     props.onChange(
@@ -475,6 +527,10 @@ function TargetEditor(props: {
           <div className='sm:col-span-2'>
             <Badge variant='outline'>{target.chat_id}</Badge>
           </div>
+          <TopicIdInput
+            value={target.topicId}
+            onChange={(value) => updateTarget(target.chat_id, 'topicId', value)}
+          />
           <div className='grid gap-2'>
             <Label>{t('Mention user ID')}</Label>
             <Input
@@ -533,7 +589,7 @@ function TaskSheet(props: {
     () => (props.events.length > 0 ? props.events : [FALLBACK_EVENT]),
     [props.events]
   )
-  const [form, setForm] = useState<NotificationTaskInput>(() => {
+  const [form, setForm] = useState<TaskDraft>(() => {
 
     return props.task
       ? {
@@ -541,7 +597,12 @@ function TaskSheet(props: {
           event_type: props.task.event_type,
           events: taskEventsFromTask(props.task),
           bot_id: props.task.bot_id,
-          targets: props.task.targets ?? [],
+          targets: (props.task.targets ?? []).map(
+            ({ message_thread_id, ...target }) => ({
+              ...target,
+              topicId: String(message_thread_id ?? ''),
+            })
+          ),
           template: props.task.template,
           enabled: props.task.enabled,
           filter_config: props.task.filter_config,
@@ -628,6 +689,10 @@ function TaskSheet(props: {
       toast.error(t('Please add at least one recipient Chat ID'))
       return
     }
+    if (form.targets.some((target) => !validTopicId(target.topicId))) {
+      toast.error(t('Enter a valid positive integer for the topic ID.'))
+      return
+    }
     if (selectedEvents.some(e=>isSpeedEvent(e.event_type)&&(!bucket||!defaults||((e.alert_config??defaults).window_minutes*60)%bucket!==0))) {
       toast.error(t('Window must be a multiple of {{seconds}} seconds',{seconds:bucket}))
       return
@@ -661,6 +726,9 @@ function TaskSheet(props: {
       targets: form.targets.map((target) => ({
         ...(target.id ? { id: target.id } : {}),
         chat_id: target.chat_id.trim(),
+        ...(target.topicId.trim()
+          ? { message_thread_id: Number(target.topicId) }
+          : {}),
         ...(target.mention_user_id?.trim()
           ? { mention_user_id: target.mention_user_id.trim() }
           : {}),
@@ -1249,6 +1317,11 @@ export function NotificationCenter() {
   const [editingBot, setEditingBot] = useState<NotificationBot | null>(null)
   const [editingTask, setEditingTask] = useState<NotificationTask | null>(null)
   const [testingId, setTestingId] = useState<number | null>(null)
+  const [testTarget, setTestTarget] = useState<{
+    botId: number
+    chatId: string
+    topicId: string
+  } | null>(null)
 
   const botsQuery = useQuery({
     queryKey: ['notification-bots'],
@@ -1338,18 +1411,27 @@ export function NotificationCenter() {
     }
   }
 
-  const testBot = async (bot: NotificationBot) => {
-    const chatId = window
-      .prompt(t('Enter a Chat ID for the test message'))
-      ?.trim()
-    if (!chatId) return
-    setTestingId(bot.id)
+  const canTest =
+    testingId === null &&
+    testTarget !== null &&
+    testTarget.chatId.trim() !== '' &&
+    validTopicId(testTarget.topicId)
+
+  const testBot = async () => {
+    if (!testTarget || !canTest) return
+    const { botId, chatId, topicId } = testTarget
+    setTestingId(botId)
     try {
-      const response = await testNotificationBot(bot.id, chatId)
+      const response = await testNotificationBot(
+        botId,
+        chatId.trim(),
+        topicId.trim() ? Number(topicId) : undefined
+      )
       if (response.success === false) {
         toast.error(response.message || t('Bot test failed'))
       } else {
         toast.success(t('Bot test succeeded'))
+        setTestTarget(null)
       }
       await invalidate('notification-bots')
     } catch {
@@ -1452,7 +1534,9 @@ export function NotificationCenter() {
                     setBotSheetOpen(true)
                   }}
                   onDelete={(bot) => void removeBot(bot)}
-                  onTest={(bot) => void testBot(bot)}
+                  onTest={(bot) =>
+                    setTestTarget({ botId: bot.id, chatId: '', topicId: '' })
+                  }
                 />
               </TabsContent>
               <TabsContent value='deliveries'>
@@ -1468,8 +1552,60 @@ export function NotificationCenter() {
         </SectionPageLayout.Content>
       </SectionPageLayout>
 
+      {testTarget && (
+        <Dialog
+          open
+          onOpenChange={(open) => {
+            if (!open && testingId === null) setTestTarget(null)
+          }}
+        >
+          <DialogContent showCloseButton={testingId === null}>
+            <DialogHeader>
+              <DialogTitle>{t('Test Telegram Bot')}</DialogTitle>
+            </DialogHeader>
+            <form
+              className='grid gap-4 sm:grid-cols-2'
+              onSubmit={(event) => {
+                event.preventDefault()
+                void testBot()
+              }}
+            >
+              <div className='grid gap-2 sm:col-span-2'>
+                <Label htmlFor='test-chat-id'>
+                  {t('Enter a Chat ID for the test message')}
+                </Label>
+                <Input
+                  id='test-chat-id'
+                  value={testTarget.chatId}
+                  onChange={(event) =>
+                    setTestTarget({ ...testTarget, chatId: event.target.value })
+                  }
+                />
+              </div>
+              <TopicIdInput
+                value={testTarget.topicId}
+                onChange={(topicId) => setTestTarget({ ...testTarget, topicId })}
+              />
+              <DialogFooter className='sm:col-span-2'>
+                <Button
+                  type='button'
+                  variant='outline'
+                  disabled={testingId !== null}
+                  onClick={() => setTestTarget(null)}
+                >
+                  {t('Cancel')}
+                </Button>
+                <Button type='submit' disabled={!canTest}>
+                  {testingId !== null && <Loader2 className='animate-spin' />}
+                  {t('Send')}
+                </Button>
+              </DialogFooter>
+            </form>
+          </DialogContent>
+        </Dialog>
+      )}
       <BotSheet
-        key={`${botSheetOpen ? 'open' : 'closed'}-${editingBot?.id ?? 'new'}`}
+        key={`bot-${botSheetOpen ? 'open' : 'closed'}-${editingBot?.id ?? 'new'}`}
         open={botSheetOpen}
         bot={editingBot}
         saving={saveBot.isPending}
@@ -1480,7 +1616,7 @@ export function NotificationCenter() {
         onSave={(input) => saveBot.mutate(input)}
       />
       <TaskSheet
-        key={`${taskSheetOpen ? 'open' : 'closed'}-${editingTask?.id ?? 'new'}`}
+        key={`task-${taskSheetOpen ? 'open' : 'closed'}-${editingTask?.id ?? 'new'}`}
         open={taskSheetOpen}
         task={editingTask}
         bots={botsQuery.data ?? []}

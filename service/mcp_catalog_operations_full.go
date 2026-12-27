@@ -10,11 +10,12 @@ import (
 
 // 以下结构只描述可提交的管理合同，不从数据库模型推导写入字段。
 type mcpNotificationTargetInput struct {
-	ID            int    `json:"id,omitempty"`
-	ChatID        string `json:"chat_id"`
-	MentionUserID string `json:"mention_user_id,omitempty"`
-	MentionName   string `json:"mention_name,omitempty"`
-	Enabled       *bool  `json:"enabled,omitempty"`
+	ID              int    `json:"id,omitempty"`
+	ChatID          string `json:"chat_id"`
+	MessageThreadID *int32 `json:"message_thread_id,omitempty"`
+	MentionUserID   string `json:"mention_user_id,omitempty"`
+	MentionName     string `json:"mention_name,omitempty"`
+	Enabled         *bool  `json:"enabled,omitempty"`
 }
 
 type mcpNotificationFilterInput struct {
@@ -222,8 +223,9 @@ func mcpFullOperationBodySchema(name string) map[string]any {
 		}{}
 	case "newapi_notification_bot_test":
 		input = struct {
-			ChatID  string `json:"chat_id"`
-			Message string `json:"message,omitempty"`
+			ChatID          string `json:"chat_id"`
+			MessageThreadID *int32 `json:"message_thread_id,omitempty"`
+			Message         string `json:"message,omitempty"`
 		}{}
 	case "newapi_notification_task_create", "newapi_notification_task_update":
 		input = mcpNotificationTaskInput{}
@@ -297,7 +299,7 @@ func mcpFullOperationBodySchema(name string) map[string]any {
 func mcpBoundOperationSchema(schema map[string]any, field string) {
 	if schema["type"] == "integer" {
 		minimum := 0
-		if field == "bot_id" || field == "hardware_id" || field == "location_ids" || field == "duration_hours" || field == "gpus_per_container" || field == "replica_count" || field == "tier" {
+		if field == "bot_id" || field == "message_thread_id" || field == "hardware_id" || field == "location_ids" || field == "duration_hours" || field == "gpus_per_container" || field == "replica_count" || field == "tier" {
 			minimum = 1
 		}
 		schema["minimum"] = minimum

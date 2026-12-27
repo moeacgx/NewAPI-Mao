@@ -118,6 +118,34 @@ func TestNotificationTaskControllerRequestAndResponseSchema(t *testing.T) {
 	require.Contains(t, response, `"targets":[{"id":1,"task_id":1,"chat_id":"-10001","mention_user_id":"42","mention_name":"Ops","enabled":true`)
 }
 
+func TestNotificationTaskTopicCanBeSetAndCleared(t *testing.T) {
+	setupNotificationControllerTestDB(t)
+	bot := &model.NotificationBot{Name: "bot", Token: "secret", Enabled: true}
+	require.NoError(t, model.CreateNotificationBot(bot))
+	body := fmt.Sprintf(`{"name":"topics","event_type":"invoice_pending","bot_id":%d,"template":"{{invoice_id}}","targets":[{"chat_id":"-10001","message_thread_id":123},{"chat_id":"-10002"}]}`, bot.Id)
+	create := invokeNotificationHandler(CreateNotificationTask, common.RoleRootUser, http.MethodPost, "/api/notification/tasks", body, 0)
+	require.Contains(t, create.Body.String(), `"success":true`)
+	list := invokeNotificationHandler(ListNotificationTasks, common.RoleRootUser, http.MethodGet, "/api/notification/tasks", "", 0)
+	require.Contains(t, list.Body.String(), `"chat_id":"-10001","message_thread_id":123`)
+	require.Equal(t, 1, strings.Count(list.Body.String(), `"message_thread_id"`))
+
+	body = strings.Replace(body, `,"message_thread_id":123`, "", 1)
+	update := invokeNotificationHandler(UpdateNotificationTask, common.RoleRootUser, http.MethodPut, "/api/notification/tasks/1", body, 1)
+	require.Contains(t, update.Body.String(), `"success":true`)
+	targets, err := model.ListNotificationTargets(1)
+	require.NoError(t, err)
+	require.Len(t, targets, 2)
+	require.Nil(t, targets[0].MessageThreadID)
+}
+
+func TestNotificationBotRejectsNonPositiveTopic(t *testing.T) {
+	for _, id := range []int{0, -1} {
+		body := fmt.Sprintf(`{"chat_id":"-10001","message_thread_id":%d}`, id)
+		response := invokeNotificationHandler(TestNotificationBot, common.RoleRootUser, http.MethodPost, "/api/notification/bots/1/test", body, 1)
+		require.Contains(t, response.Body.String(), "话题 ID 必须是正整数")
+	}
+}
+
 func TestNotificationEventDefinitionsIncludeChannelStatusEvents(t *testing.T) {
 	disabled, ok := findNotificationEventDefinition(model.NotificationEventTypeChannelDisabled)
 	require.True(t, ok)

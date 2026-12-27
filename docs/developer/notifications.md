@@ -189,6 +189,19 @@ Default 与 Classic 均提供 HTML 源码编辑、选区格式工具栏、变量
 
 早期前端曾在从 `invoice_pending` 切换到渠道事件时保留发票默认模板。升级后的后端对核心渠道事件的空模板和这一个完整的历史默认模板做按事件归一化：渠道禁用和渠道启用分别替换为各自默认模板；发票事件仍使用包含 `total_amount` 的发票默认模板。该兼容处理覆盖保存、管理端加载和异步发送，但不会放行任意自定义的 `{{total_amount}}` 或其他未知变量。
 
+## Telegram 话题投递
+
+Root 可在 Default 和 Classic 的通知任务中为每个 Chat ID 选填一个话题 ID。先添加群，再填写话题。每条规则中同一群使用一个话题，需要向同群多个话题发送时可分别创建规则。
+
+- 新建和更新任务时，在 `targets[]` 中传入接收目标，例如 `{"chat_id":"-10001","message_thread_id":123,"enabled":true}`。保存后通过 `GET /api/notification/tasks` 回显。更新目标时省略话题字段或传入 `null` 会清空已保存的话题。
+- 测试机器人时向 `POST /api/notification/bots/:id/test` 提交 `{"chat_id":"-10001","message_thread_id":123}`。测试只使用本次填写的接收目标。
+- MCP 的 `newapi_notification_tasks_edit_list` 会返回各目标的话题 ID。创建、更新任务及测试机器人时使用相同的字段。通过 MCP 完整替换规则时，需带回要保留的话题 ID。
+- `message_thread_id` 为 1 到 2147483647 的整数。发送新消息时使用 Telegram 的同名字段，留空时省略。工单回复编辑通过原消息的 Chat ID 和消息 ID 定位。
+
+升级时由主节点为 `notification_targets` 增加可空列 `message_thread_id`，旧记录按原方式投递。回滚可保留该列。旧版本会忽略话题，回退前先停用只允许发到指定话题的规则。
+
+验收时用两个群分别检查指定话题和留空的请求，清空后保存并重新打开，确认原话题已移除。机器人测试与任务编辑均应拒绝零、负数和小数。
+
 ## 渠道事件接入
 
 渠道状态实际改变后，在业务代码中调用通知事件入队。`channel_disabled` 负载应包含渠道名称、渠道 ID、状态码、错误码、错误消息和禁用原因；`channel_enabled` 负载包含渠道名称和渠道 ID。通知表尚未迁移时，入队应静默跳过，不影响渠道状态变更。
