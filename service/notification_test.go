@@ -269,7 +269,8 @@ func TestDispatchChannelNotificationMigratesLegacyTemplateAndSendsPayload(t *tes
 		BotId: bot.Id, Template: model.NotificationTaskDefaultTemplate, Enabled: true,
 	}
 	require.NoError(t, model.DB.Create(task).Error)
-	target := &model.NotificationTarget{TaskId: task.Id, ChatId: "-10001", Enabled: true}
+	threadID := int32(123)
+	target := &model.NotificationTarget{TaskId: task.Id, ChatId: "-10001", MessageThreadID: &threadID, Enabled: true}
 	require.NoError(t, model.CreateNotificationTarget(target))
 	require.NoError(t, model.DB.Transaction(func(tx *gorm.DB) error {
 		return model.EnqueueNotificationEventTx(tx, model.NotificationEventTypeChannelDisabled, "channel:42:disabled", map[string]any{
@@ -289,6 +290,7 @@ func TestDispatchChannelNotificationMigratesLegacyTemplateAndSendsPayload(t *tes
 	require.NotContains(t, request.Text, "{{")
 	require.NotContains(t, request.Text, "total_amount")
 	require.Equal(t, "-10001", request.ChatID)
+	require.Equal(t, &threadID, request.MessageThreadID)
 	require.Equal(t, "HTML", request.ParseMode)
 	require.True(t, request.DisableWebPagePreview)
 

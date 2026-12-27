@@ -174,14 +174,15 @@ type NotificationSpeedAlertConfig struct {
 func (NotificationTaskEvent) TableName() string { return "notification_task_events" }
 
 type NotificationTarget struct {
-	Id            int    `json:"id" gorm:"primaryKey"`
-	TaskId        int    `json:"task_id" gorm:"not null;uniqueIndex:idx_notification_target,priority:1;index"`
-	ChatId        string `json:"chat_id" gorm:"type:varchar(128);not null;uniqueIndex:idx_notification_target,priority:2"`
-	MentionUserId string `json:"mention_user_id,omitempty" gorm:"type:varchar(128);uniqueIndex:idx_notification_target,priority:3"`
-	MentionName   string `json:"mention_name,omitempty" gorm:"type:varchar(128)"`
-	Enabled       bool   `json:"enabled" gorm:"not null;index"`
-	CreatedAt     int64  `json:"created_at" gorm:"index"`
-	UpdatedAt     int64  `json:"updated_at"`
+	Id              int    `json:"id" gorm:"primaryKey"`
+	TaskId          int    `json:"task_id" gorm:"not null;uniqueIndex:idx_notification_target,priority:1;index"`
+	ChatId          string `json:"chat_id" gorm:"type:varchar(128);not null;uniqueIndex:idx_notification_target,priority:2"`
+	MessageThreadID *int32 `json:"message_thread_id,omitempty"`
+	MentionUserId   string `json:"mention_user_id,omitempty" gorm:"type:varchar(128);uniqueIndex:idx_notification_target,priority:3"`
+	MentionName     string `json:"mention_name,omitempty" gorm:"type:varchar(128)"`
+	Enabled         bool   `json:"enabled" gorm:"not null;index"`
+	CreatedAt       int64  `json:"created_at" gorm:"index"`
+	UpdatedAt       int64  `json:"updated_at"`
 }
 
 type NotificationEvent struct {
@@ -1132,11 +1133,12 @@ func UpdateNotificationTarget(target *NotificationTarget) error {
 			return err
 		}
 		result := tx.Model(&NotificationTarget{}).Where("id = ?", target.Id).Updates(map[string]interface{}{
-			"chat_id":         strings.TrimSpace(target.ChatId),
-			"mention_user_id": strings.TrimSpace(target.MentionUserId),
-			"mention_name":    strings.TrimSpace(target.MentionName),
-			"enabled":         target.Enabled,
-			"updated_at":      nowUnix(),
+			"chat_id":           strings.TrimSpace(target.ChatId),
+			"message_thread_id": target.MessageThreadID,
+			"mention_user_id":   strings.TrimSpace(target.MentionUserId),
+			"mention_name":      strings.TrimSpace(target.MentionName),
+			"enabled":           target.Enabled,
+			"updated_at":        nowUnix(),
 		})
 		if result.Error != nil {
 			return result.Error

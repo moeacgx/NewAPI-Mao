@@ -109,6 +109,7 @@ Default 和 Classic 共用[接入指南](connect-guide.md)，支持 CC Switch、
 
 ## 工单中心
 
+- Default 和 Classic 的通知任务及机器人测试支持按群填写 [Telegram 话题 ID](notifications.md#telegram-话题投递)。每条规则可为每个群指定一个话题，留空使用默认会话。实际投递依赖群内话题存在且机器人有发言权限。
 - Telegram 原通知在人工回复后自动编辑为「✅ 已回复」加原文，成功立即清理跟踪记录，失败异步有限重试；系统自动确认与单独改状态不打标。独立回执表不受最近五条历史清理影响，超过三天或停用/删除规则后自动清理；清理后及升级前已发消息不可补标。
 - Default 与 Classic 的通知任务均支持 Telegram HTML 格式工具栏、emoji/变量光标插入、引用工单预设及服务端样例实时预览。普通文字前缀完全由模板决定，自定义模板保留；精确旧默认升级为 emoji、加粗和引用样式。预览、保存和发送共用格式与长度校验。数据、安全及验证边界见[本轮记录](../workflows/2026-11/02_ticket_notification_replied.md)。
 

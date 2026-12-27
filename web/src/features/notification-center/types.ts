@@ -22,6 +22,7 @@ export interface NotificationBot {
 export interface NotificationTarget {
   id?: number
   chat_id: string
+  message_thread_id?: number
   mention_user_id?: string
   mention_name?: string
   enabled?: boolean

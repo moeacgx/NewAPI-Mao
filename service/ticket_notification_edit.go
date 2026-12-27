@@ -67,7 +67,9 @@ func dispatchTicketNotificationEdits(ctx context.Context) error {
 		if err != nil {
 			err = &telegramDeliveryError{err: errors.New("notification bot unavailable for ticket message edit"), retryable: true}
 		} else {
-			_, err = telegramMessageContext(ctx, token, message.ChatId, model.NotificationTicketRepliedPrefix+message.Content, message.MessageId)
+			_, err = telegramMessageContext(ctx, token, telegramMessageRequest{
+				ChatID: message.ChatId, MessageID: message.MessageId, Text: model.NotificationTicketRepliedPrefix + message.Content,
+			})
 		}
 		if err == nil {
 			// 群内的勾选标记保留，后台成功后立即释放跟踪状态和原文快照。

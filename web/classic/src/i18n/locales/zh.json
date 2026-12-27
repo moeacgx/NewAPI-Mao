@@ -4309,6 +4309,9 @@
     "Restoring will replace the current business data with the selected backup point. Requests are paused briefly and in-flight requests may fail. Continue?": "还原将用所选备份点替换当前业务数据；切换期间会短暂暂停请求，进行中的请求可能失败。是否继续？",
     "Restore": "确认还原",
     "Restoring database": "正在还原数据库",
-    "Online restore is only available for a single PostgreSQL database.": "在线还原仅支持主库与日志库共用的同一 PostgreSQL 数据库。"
+    "Online restore is only available for a single PostgreSQL database.": "在线还原仅支持主库与日志库共用的同一 PostgreSQL 数据库。",
+    "话题 ID（选填）": "话题 ID（选填）",
+    "留空则发送到默认会话。": "留空则发送到默认会话。",
+    "话题 ID 请输入有效的正整数。": "话题 ID 请输入有效的正整数。"
   }
 }

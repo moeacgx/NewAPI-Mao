@@ -53,7 +53,7 @@ func mcpFullOperationResponseShape(name string) *mcpOperationProjection {
 	scalar := &mcpOperationProjection{scalar: true}
 	bot := mcpOperationFields("id name username type enabled last_test_at created_at updated_at token_configured")
 	task := mcpOperationFields("id name event_type bot_id template enabled created_at updated_at bot_name event_name last_triggered_at")
-	target := mcpOperationFields("id task_id chat_id mention_user_id mention_name enabled created_at updated_at")
+	target := mcpOperationFields("id task_id chat_id message_thread_id mention_user_id mention_name enabled created_at updated_at")
 	task.fields["targets"] = mcpOperationList(target)
 	filter := mcpOperationFields("status_codes prefix_dedup_seconds")
 	filter.fields["error_keywords"] = mcpOperationList(scalar)
